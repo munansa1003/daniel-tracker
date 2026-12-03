@@ -13,11 +13,11 @@ const MY_EX = [{ n: "근력 운동", m: 5 }, { n: "걷기", m: 4 }, { n: "실내
 const SHARED_EX = [{ n: "달리기", m: 8 }, { n: "수영", m: 6 }, { n: "요가", m: 2.5 }];
 const exKcal = (m, min) => Math.round(m * 0.945 * min);
 
-const pill = { height: 44, borderRadius: 22, padding: "0 16px", display: "flex", alignItems: "center", gap: 8, background: C.chip, fontSize: 14, color: C.text, border: "none", fontFamily: "inherit", cursor: "pointer" };
-const field = { width: "100%", height: 48, borderRadius: 24, background: C.chip, border: "none", color: C.text, fontSize: 15, padding: "0 20px", boxSizing: "border-box", fontFamily: "inherit", outline: "none" };
-const lab = { fontSize: 12, color: C.sub, margin: "16px 4px 8px" };
-const Btn = ({ children, onClick, kind = "ghost", style }) => <button onClick={onClick} style={{ ...pill, justifyContent: "center", height: 52, borderRadius: 26, fontSize: 15, fontWeight: 600, background: kind === "gold" ? C.gold : kind === "danger" ? "rgba(229,72,77,0.16)" : C.chip, color: kind === "gold" ? C.bg : kind === "danger" ? C.bad : C.text, ...style }}>{children}</button>;
-const Stepper = ({ v, set, step, min, unit }) => (
+export const pill = { height: 44, borderRadius: 22, padding: "0 16px", display: "flex", alignItems: "center", gap: 8, background: C.chip, fontSize: 14, color: C.text, border: "none", fontFamily: "inherit", cursor: "pointer" };
+export const field = { width: "100%", height: 48, borderRadius: 24, background: C.chip, border: "none", color: C.text, fontSize: 15, padding: "0 20px", boxSizing: "border-box", fontFamily: "inherit", outline: "none" };
+export const lab = { fontSize: 12, color: C.sub, margin: "16px 4px 8px" };
+export const Btn = ({ children, onClick, kind = "ghost", style }) => <button onClick={onClick} style={{ ...pill, justifyContent: "center", height: 52, borderRadius: 26, fontSize: 15, fontWeight: 600, background: kind === "gold" ? C.gold : kind === "danger" ? "rgba(229,72,77,0.16)" : C.chip, color: kind === "gold" ? C.bg : kind === "danger" ? C.bad : C.text, ...style }}>{children}</button>;
+export const Stepper = ({ v, set, step, min, unit }) => (
   <span style={{ display: "inline-flex", alignItems: "center", height: 40, borderRadius: 20, background: C.chip, ...num }}>
     <button onClick={() => set(Math.max(min, +(v - step).toFixed(1)))} style={{ width: 40, height: 40, border: "none", background: "none", color: C.sub, fontSize: 20, cursor: "pointer" }}>−</button>
     <span style={{ minWidth: 44, textAlign: "center", fontSize: 14 }}>{v}{unit}</span>
@@ -33,7 +33,7 @@ const HourPick = ({ hour, setHour, label }) => (
     <button onClick={() => setHour(new Date().getHours())} style={{ ...pill, color: C.sub, fontSize: 13 }}>지금</button>
   </div>
 );
-function Sheet({ title, onClose, children }) {
+export function Sheet({ title, onClose, children }) {
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 9000 }}>
       <div onClick={onClose} style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.6)" }} />
@@ -50,8 +50,8 @@ function Sheet({ title, onClose, children }) {
     </div>
   );
 }
-const Toast = ({ t }) => t ? <div style={{ position: "fixed", left: 0, right: 0, bottom: 88, zIndex: 9500, display: "flex", justifyContent: "center", pointerEvents: "none" }}><span style={{ ...pill, background: C.text, color: C.bg, fontWeight: 600 }}>{t}</span></div> : null;
-function useToast() { const [t, setT] = useState(""); return [t, (m) => { setT(m); setTimeout(() => setT(""), 1600); }]; }
+export const Toast = ({ t }) => t ? <div style={{ position: "fixed", left: 0, right: 0, bottom: 88, zIndex: 9500, display: "flex", justifyContent: "center", pointerEvents: "none" }}><span style={{ ...pill, background: C.text, color: C.bg, fontWeight: 600 }}>{t}</span></div> : null;
+export function useToast() { const [t, setT] = useState(""); return [t, (m) => { setT(m); setTimeout(() => setT(""), 1600); }]; }
 const SrcLabel = ({ c, children }) => <div style={{ fontSize: 12, color: C.sub, margin: "16px 4px 4px", display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 6, height: 6, borderRadius: 3, background: c }} />{children}</div>;
 const Copy = ({ label, items, onOne, onAll, onDate }) => (
   <>
