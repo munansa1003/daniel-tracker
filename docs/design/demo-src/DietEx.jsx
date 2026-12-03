@@ -35,7 +35,8 @@ function data() {
     yesterday: [...new Set(day(1).meals.map((m) => m.n))].slice(0, 6), month: d.getMonth() + 1, date: d.getDate(), dow: DOW[d.getDay()] + "요일",
     exs: t.exercises, exMin: mins(0), exKcal: ex, met: t.exercises.length ? (t.exercises.reduce((s, e) => s + e.m * e.duration, 0) / mins(0)).toFixed(1) : "–",
     streak, best, week, byDow: [1, 2, 3, 4, 5, 6, 0].map((i) => ({ d: DOW[i], v: byDow[i], we: i === 0 || i === 6 })), weekend: Math.round(((byDow[0] + byDow[6]) / dowTotal) * 100),
-    yEx: day(1).exercises, cal };
+    yEx: day(1).exercises, cal,
+    exBuckets: BUCKET.map(([l, a, b]) => ({ l, v: t.exercises.filter((e) => e.hour >= a && e.hour < b).reduce((s2, e) => s2 + e.duration, 0), hot: true })) };
 }
 
 function Shell({ tab, title, D, children }) {
@@ -250,6 +251,154 @@ export function ExB() {
       <Search ph="운동 검색" /><Chips items={D.yEx.map((e) => `${e.n} ${e.duration}분`)} />
       <H right={`소모 ${fmt(D.exKcal)} kcal`}>오늘 운동</H>
       <ExList D={D} />
+    </Shell>
+  );
+}
+
+const Fab = () => <div style={{ position: "fixed", left: 0, right: 0, bottom: 84, pointerEvents: "none" }}><div style={{ maxWidth: 480, margin: "0 auto", display: "flex", justifyContent: "flex-end", padding: "0 20px" }}><span style={{ width: 56, height: 56, borderRadius: 28, background: C.gold, color: C.bg, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 8px 24px rgba(0,0,0,0.4)" }}><Icon d={X.plus} size={26} sw={2} /></span></div></div>;
+const arcPath = (cx, cy, r, a0, a1) => { const p = (a) => [cx + r * Math.cos((a - 90) * Math.PI / 180), cy + r * Math.sin((a - 90) * Math.PI / 180)]; const [x0, y0] = p(a0), [x1, y1] = p(a1); return `M ${x0} ${y0} A ${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`; };
+
+/* 식단 3 — 큰 링 하나: 구성 비율이 링, 끼니는 옆으로 넘기는 카드, 추가는 떠 있는 + 버튼 */
+export function DietC() {
+  const D = data(); const sh = [C.text, C.sub, C.fill]; let acc = 0;
+  return (
+    <Shell tab={1} title="식단" D={D}>
+      <div style={{ position: "relative", width: 240, height: 240, margin: "8px auto 0", ...rise(0) }}>
+        <svg width="240" height="240" viewBox="0 0 240 240" aria-hidden="true">
+          {D.ratio.map(([l, v], i) => { const a0 = acc * 3.6 + 5, a1 = (acc + v) * 3.6 - 5; acc += v; return <path key={l} d={arcPath(120, 120, 102, a0, a1)} fill="none" stroke={sh[i]} strokeWidth="16" strokeLinecap="round" />; })}
+        </svg>
+        <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ fontSize: 12, color: C.muted }}>오늘 섭취</div>
+          <div style={{ fontSize: 48, fontWeight: 400, letterSpacing: "-0.03em", lineHeight: 1.1, ...num }}>{fmt(D.intake)}</div>
+          <div style={{ fontSize: 12, color: C.muted }}>kcal</div>
+        </div>
+      </div>
+      <div style={{ display: "flex", justifyContent: "center", gap: 16, marginTop: 16, ...rise(1) }}>
+        {D.ratio.map(([l, v, t], i) => <span key={l} style={{ fontSize: 12, color: C.sub, display: "flex", alignItems: "center", gap: 6, ...num }}><span style={{ width: 8, height: 8, borderRadius: 4, background: sh[i] }} />{l} <b style={{ color: C.text, fontWeight: 600 }}>{v}%</b><span style={{ color: C.muted }}>/{t}</span></span>)}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: 56, borderRadius: 28, background: C.tile, padding: "0 8px 0 20px", marginTop: 24, ...rise(2) }}>
+        <span style={{ fontSize: 14 }}>다음 끼니 권장</span>
+        <span style={{ height: 40, padding: "0 16px", borderRadius: 20, background: C.gold, color: C.bg, fontSize: 15, fontWeight: 600, display: "flex", alignItems: "center", ...num }}>{fmt(D.left / 2)} kcal</span>
+      </div>
+      <H right="옆으로 넘기기">끼니</H>
+      <div style={{ display: "flex", gap: 12, overflowX: "auto", margin: "0 -20px", padding: "0 20px 4px", scrollSnapType: "x mandatory", ...rise(3) }}>
+        {[...D.groups, { p: "저녁", items: [], k: 0 }].map((g) => (
+          <div key={g.p} style={{ ...tile, flex: "0 0 62%", scrollSnapAlign: "start", minHeight: 168, display: "flex", flexDirection: "column", border: g.items.length ? "none" : `1.5px dashed ${C.fill}`, background: g.items.length ? C.tile : "transparent" }}>
+            <div style={{ fontSize: 13, color: C.sub }}>{g.p}</div>
+            {g.items.length ? <>
+              <div style={{ fontSize: 28, fontWeight: 500, marginTop: 4, ...num }}>{fmt(g.k)}<span style={{ fontSize: 12, color: C.muted }}> kcal</span></div>
+              <div style={{ marginTop: 12, fontSize: 13, color: C.sub, lineHeight: 1.7 }}>{g.items.map((m) => <div key={m.n}>{m.n}</div>)}</div>
+            </> : <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, color: C.muted, fontSize: 13 }}><span style={{ width: 40, height: 40, borderRadius: 20, background: C.chip, color: C.text, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon d={X.plus} /></span>아직 기록 없음</div>}
+          </div>
+        ))}
+      </div>
+      <H right={`초과 ${D.over}일 / 30일`}>한 달 흐름</H>
+      <div style={{ ...tile, ...rise(4) }}><Spark D={D} /></div>
+      <Fab />
+    </Shell>
+  );
+}
+/* 식단 4 — 끼니 칸 4개: 하루를 네 칸으로, 빈 칸에 권장량이 들어간다 */
+export function DietD() {
+  const D = data(); const r = 20, len = 2 * Math.PI * r;
+  const slots = ["아침", "점심", "간식", "저녁"].map((p) => D.groups.find((g) => g.p === p) || { p, items: [], k: 0 });
+  const next = slots.findIndex((g) => !g.items.length);
+  return (
+    <Shell tab={1} title="식단" D={D}>
+      <div style={{ ...rise(0) }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "0 4px" }}>
+          <span style={num}><span style={{ fontSize: 40, fontWeight: 400, letterSpacing: "-0.03em" }}>{fmt(D.intake)}</span><span style={{ fontSize: 14, color: C.muted }}> kcal 섭취</span></span>
+          <span style={{ fontSize: 13, color: C.sub, ...num }}>목표까지 {fmt(D.left)}</span>
+        </div>
+        <div style={{ height: 16, borderRadius: 8, background: C.tile, marginTop: 12, overflow: "hidden" }}><div style={{ width: `${Math.min(100, (D.adj / D.T) * 100)}%`, height: "100%", borderRadius: 8, background: C.text }} /></div>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 24 }}>
+        {slots.map((g, i) => g.items.length ? (
+          <div key={g.p} style={{ ...tile, padding: 16, display: "flex", alignItems: "center", gap: 16, ...rise(1 + i) }}>
+            <span style={{ position: "relative", width: 52, height: 52, flexShrink: 0 }}>
+              <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden="true" style={{ transform: "rotate(-90deg)" }}><circle cx="26" cy="26" r={r} fill="none" stroke={C.chip} strokeWidth="6" /><circle cx="26" cy="26" r={r} fill="none" stroke={C.text} strokeWidth="6" strokeLinecap="round" strokeDasharray={`${len * (g.k / D.intake)} ${len}`} /></svg>
+              <span style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: C.sub, ...num }}>{Math.round((g.k / D.intake) * 100)}%</span>
+            </span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: "block", fontSize: 15, fontWeight: 600 }}>{g.p}</span>
+              <span style={{ display: "block", fontSize: 12, color: C.muted, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{g.items.map((m) => m.n.split(" ")[0]).join(" · ")}</span>
+            </span>
+            <span style={{ fontSize: 18, fontWeight: 600, ...num }}>{fmt(g.k)}</span>
+            <span style={{ width: 36, height: 36, borderRadius: 18, background: C.chip, display: "flex", alignItems: "center", justifyContent: "center", color: C.sub }}><Icon d={X.plus} size={18} /></span>
+          </div>
+        ) : (
+          <div key={g.p} style={{ borderRadius: 24, padding: 16, display: "flex", alignItems: "center", gap: 16, border: `1.5px dashed ${i === next ? C.gold : C.fill}`, ...rise(1 + i) }}>
+            <span style={{ width: 52, height: 52, borderRadius: 26, background: i === next ? C.gold : C.chip, color: i === next ? C.bg : C.text, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon d={X.plus} size={24} sw={2} /></span>
+            <span style={{ flex: 1 }}><span style={{ display: "block", fontSize: 15, fontWeight: 600 }}>{g.p}</span><span style={{ display: "block", fontSize: 12, color: C.sub, marginTop: 2, ...num }}>권장 {fmt(D.left / 2)} kcal · 단백질 {Math.round((148 - D.P) / 2)}g</span></span>
+          </div>
+        ))}
+      </div>
+      <H>살펴보기</H>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {[`단백질 ${D.ratio[0][1]}% (목표 40)`, `탄수 ${D.ratio[1][1]}%`, `지방 ${D.ratio[2][1]}%`, `한 달 초과 ${D.over}일`].map((t) => <span key={t} style={{ height: 36, padding: "0 14px", borderRadius: 18, background: C.tile, fontSize: 13, color: C.sub, display: "flex", alignItems: "center", ...num }}>{t}</span>)}
+      </div>
+    </Shell>
+  );
+}
+/* 운동 3 — 일주일 링: 일곱 조각 링이 주인공 */
+export function ExC() {
+  const D = data();
+  return (
+    <Shell tab={2} title="운동" D={D}>
+      <div style={{ position: "relative", width: 260, height: 260, margin: "8px auto 0", ...rise(0) }}>
+        <svg width="260" height="260" viewBox="0 0 260 260" aria-hidden="true">
+          {D.week.map((w, i) => { const a0 = i * (360 / 7) + 6, a1 = (i + 1) * (360 / 7) - 6; const mid = ((a0 + a1) / 2 - 90) * Math.PI / 180;
+            return <g key={i}><path d={arcPath(130, 130, 104, a0, a1)} fill="none" stroke={w.ex ? C.gold : C.chip} strokeOpacity={w.ex && !w.today ? 0.55 : 1} strokeWidth={w.today ? 20 : 14} strokeLinecap="round" />
+              <text x={130 + 78 * Math.cos(mid)} y={130 + 78 * Math.sin(mid) + 4} fill={w.today ? C.text : C.muted} fontSize="11" textAnchor="middle">{w.today ? "오늘" : w.d}</text></g>; })}
+        </svg>
+        <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ fontSize: 52, fontWeight: 500, color: C.gold, lineHeight: 1, letterSpacing: "-0.03em", ...num }}>{D.streak}일</div>
+          <div style={{ fontSize: 13, color: C.sub, marginTop: 6 }}>연속</div>
+        </div>
+      </div>
+      <div style={{ textAlign: "center", fontSize: 13, color: C.sub, marginTop: 8, ...num, ...rise(1) }}>이번 주 {D.week.filter((w) => w.ex).length}일 · 가장 길었던 연속 {D.best}일</div>
+      <div style={{ marginTop: 24, ...rise(2) }}><ExTiles D={D} /></div>
+      <H right={`소모 ${fmt(D.exKcal)} kcal`}>오늘 운동</H>
+      <ExList D={D} />
+      <H right={`최근 4주 · 주말 ${D.weekend}%`}>요일별</H>
+      <Pillars items={D.byDow.map((b) => ({ l: b.d, v: b.v, dim: b.we }))} unit="분" h={72} />
+      <Fab />
+    </Shell>
+  );
+}
+/* 운동 4 — 오늘 카드: 오늘 한 운동이 큰 카드, 연속은 캡슐 막대, 요일은 가로 캡슐 */
+export function ExD() {
+  const D = data(); const mx = Math.max(...D.byDow.map((b) => b.v));
+  return (
+    <Shell tab={2} title="운동" D={D}>
+      {D.exs.map((e, i) => (
+        <div key={i} style={{ ...tile, padding: 24, background: C.gold, color: C.bg, ...rise(0) }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ width: 48, height: 48, borderRadius: 24, background: "rgba(22,21,19,0.14)", display: "flex", alignItems: "center", justifyContent: "center" }}><Icon d={I.ex} size={24} sw={2} /></span>
+            <span><span style={{ display: "block", fontSize: 18, fontWeight: 700 }}>{e.n}</span><span style={{ display: "block", fontSize: 12, opacity: 0.7, ...num }}>오늘 {String(e.hour).padStart(2, "0")}시</span></span>
+          </div>
+          <div style={{ display: "flex", gap: 24, marginTop: 20, ...num }}>
+            {[[e.duration, "분"], ["−" + fmt(e.kcal), "kcal"], [e.m.toFixed(1), "MET"]].map(([v, u]) => <span key={u}><span style={{ fontSize: 32, fontWeight: 600, letterSpacing: "-0.02em" }}>{v}</span><span style={{ fontSize: 12, opacity: 0.7 }}> {u}</span></span>)}
+          </div>
+        </div>
+      ))}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, height: 52, borderRadius: 26, background: C.tile, marginTop: 12, fontSize: 14, ...rise(1) }}><Icon d={X.plus} size={18} />운동 추가</div>
+      <H right={`최장 ${D.best}일`}>연속 {D.streak}일</H>
+      <div style={{ display: "flex", gap: 6, ...rise(2) }}>
+        {Array.from({ length: D.best }, (_, i) => <span key={i} style={{ flex: 1, height: 16, borderRadius: 8, background: i < D.streak ? C.gold : C.tile }} />)}
+      </div>
+      <H right="분">오늘 시간대</H>
+      <div style={rise(3)}><Pillars items={D.exBuckets} h={72} /></div>
+      <H right={`최근 4주 · 주말 ${D.weekend}%`}>요일별</H>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, ...rise(4) }}>
+        {D.byDow.map((b) => (
+          <div key={b.d} style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ width: 16, fontSize: 12, color: b.we ? C.muted : C.sub }}>{b.d}</span>
+            <span style={{ flex: 1, height: 28, borderRadius: 14, background: C.tile, overflow: "hidden" }}><span style={{ display: "block", width: `${(b.v / mx) * 100}%`, height: "100%", borderRadius: 14, background: C.fill }} /></span>
+            <span style={{ width: 44, textAlign: "right", fontSize: 12, color: C.sub, ...num }}>{b.v ? b.v + "분" : "–"}</span>
+          </div>
+        ))}
+      </div>
     </Shell>
   );
 }
