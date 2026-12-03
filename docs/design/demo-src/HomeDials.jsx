@@ -156,7 +156,8 @@ export function HomeTape() {
 }
 
 /* ───────── F. 다이얼 + 일지 — 바늘 달린 반원 계기 위, 장부 줄과 시간순 기록 아래 ───────── */
-export function HomeDialLog() {
+export const HomeDialLogA = () => <HomeDialLog cols />;
+export function HomeDialLog({ cols = false }) {
   const D = homeData();
   const C = { bg: "#161513", line: "rgba(239,233,222,0.12)", text: "#efe9de", sub: "#b0a99b", muted: "#857f73", gold: "#d4af37", track: "#2a2824" };
   const W = 320, R = 136, cx = W / 2, cy = 152;
@@ -192,11 +193,22 @@ export function HomeDialLog() {
       <div style={{ textAlign: "center", fontSize: 13, color: C.sub, marginTop: 4, ...num, ...rise(1) }}>보정 섭취 · <span style={{ color: C.gold }}>{D.zoneName}</span> · 목표까지 <span style={{ color: C.text }}>{leftText(D)}</span></div>
 
       <div style={{ marginTop: 28, borderTop: `1px solid ${C.text}`, ...rise(2) }}>
-        {[["섭취", fmt(D.intake)], [`운동 반영 (소모 ${fmt(D.exTotal)}의 50%)`, "−" + fmt(D.eatback)], ...D.macros.map((m) => [`${m.l} ${m.t}g 중`, `${m.v}g`])].map(([l, v], i) => (
+        {[["섭취", fmt(D.intake)], [`운동 반영 (소모 ${fmt(D.exTotal)}의 50%)`, "−" + fmt(D.eatback)], ...(cols ? [] : D.macros.map((m) => [`${m.l} ${m.t}g 중`, `${m.v}g`]))].map(([l, v], i) => (
           <div key={l} style={{ display: "flex", alignItems: "baseline", height: 44, paddingTop: 12, borderTop: i === 2 ? `1px solid ${C.line}` : "none", boxSizing: "border-box" }}>
             <span style={{ fontSize: 14, color: i < 2 ? C.text : C.sub }}>{l}</span><Leader /><span style={{ fontSize: 15, ...num }}>{v}</span>
           </div>
         ))}
+        {cols && (
+          <div style={{ display: "flex", gap: 20, marginTop: 12, padding: "20px 0 4px", borderTop: `1px solid ${C.line}` }}>
+            {D.macros.map((m) => { const left = m.t - m.v; return (
+              <div key={m.l} style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 12, color: C.sub }}>{m.l}</div>
+                <div style={{ marginTop: 8, ...num }}><span style={{ fontSize: 24, fontWeight: 500, lineHeight: 1 }}>{m.v}</span><span style={{ fontSize: 12, color: C.muted }}> / {m.t}g</span></div>
+                <div style={{ height: 4, background: C.track, borderRadius: 2, marginTop: 12, overflow: "hidden" }}><div style={{ width: `${Math.min(100, (m.v / m.t) * 100)}%`, height: "100%", background: left < 0 ? "#e5484d" : C.sub, borderRadius: 2 }} /></div>
+                <div style={{ fontSize: 11, color: left < 0 ? "#e5484d" : C.muted, marginTop: 8, ...num }}>{left < 0 ? `${-left}g 초과` : `${left}g 남음`}{m.note ? ` · ${m.note}` : ""}</div>
+              </div>); })}
+          </div>
+        )}
       </div>
 
       <div style={{ marginTop: 28, ...rise(3) }}>
