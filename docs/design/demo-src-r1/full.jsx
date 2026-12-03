@@ -1,4 +1,4 @@
-// 시연 전용(병합 금지 브랜치) — R1 전/후를 로그인 없이 눌러 본다.
+// 시연 전용(병합 금지 브랜치) — R1~R6(홈·식단·운동·체성분·통계·관리) 전/후를 로그인 없이 눌러 본다.
 // "전" = main의 실제 앱(pv/before/src), "후" = 이 브랜치의 실제 앱(src). 둘 다 가짜 인증·가짜 저장소·지어낸 샘플.
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,8 +20,8 @@ function Shell() {
     <div>
       <div style={{ position: "sticky", top: 0, zIndex: 9999, background: "#0f0e0d", borderBottom: "1px solid rgba(239,233,222,0.08)" }}>
         <div style={{ maxWidth: 480, margin: "0 auto", padding: "8px 16px 10px" }}>
-          <div style={{ fontSize: 11, color: "#857f73", marginBottom: 6 }}>R1 홈 시연 · 지어낸 샘플 · 로그인 없음 · 새로고침하면 처음으로</div>
-          <div style={{ display: "flex", gap: 4, background: "#211f1c", borderRadius: 20, padding: 4 }}>{seg("before", "전 (지금 앱)")}{seg("after", "후 (R1)")}</div>
+          <div style={{ fontSize: 11, color: "#857f73", marginBottom: 6 }}>R1~R6 전체 시연 · 지어낸 샘플 · 로그인 없음 · 새로고침하면 처음으로</div>
+          <div style={{ display: "flex", gap: 4, background: "#211f1c", borderRadius: 20, padding: 4 }}>{seg("before", "전 (지금 앱)")}{seg("after", "후 (새 디자인)")}</div>
         </div>
       </div>
       <App key={v} />
