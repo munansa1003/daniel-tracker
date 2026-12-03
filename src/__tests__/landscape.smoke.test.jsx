@@ -66,7 +66,7 @@ describe("App 가로모드 렌더 스모크", () => {
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
 
     // 홈 콘텐츠가 렌더됨
-    expect(div.textContent).toContain("보정 섭취");   // NetCalCard
+    expect(div.textContent).toContain("보정 섭취");   // 홈 보정 섭취 다이얼
     expect(div.textContent).toContain("Daniel");      // 슬림 헤더 사용자명
 
     // 내비가 하단 탭바가 아니라 "세로 레일"로 렌더됨 (flexDirection: column)
@@ -77,8 +77,10 @@ describe("App 가로모드 렌더 스모크", () => {
     // 홈 2컬럼 그리드 래퍼 존재
     const grid = [...div.querySelectorAll("div")].find(el => el.style.display === "grid" && el.style.gridTemplateColumns === "1fr 1fr");
     expect(grid, "홈 2컬럼 그리드").toBeTruthy();
-    expect(grid.textContent).toContain("오늘의 요약");
-    expect(grid.textContent).toContain("오늘 먹은 것");
+    // R1(2026-12): 홈 제목이 "오늘의 요약" → 날짜, 기록 카드가 "오늘 먹은 것" → 시간순 "오늘의 기록"으로 바뀜.
+    // 확인하는 것은 그대로: 그리드 안에 요약 열(보정 섭취 다이얼)과 기록 열이 함께 있다.
+    expect(grid.textContent).toContain("보정 섭취");
+    expect(grid.textContent).toContain("오늘의 기록");
 
     // 전 탭 전환 — 각 탭의 가로 레이아웃 렌더 경로에서 ReferenceError가 없는지 확인
     const clickTab = async (label) => {

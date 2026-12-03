@@ -150,7 +150,7 @@ describe("인증 상태 기계 (경로 B)", () => {
     holder.membership = { joinedAt: "2026-07-01" };
     holder.profile = { name: "친구", height: 170, age: 30, targetFat: 18, color: "#4a8fc9" };
     const { div, root } = await render();
-    expect(div.textContent).toContain("보정 섭취"); // NetCalCard = MainApp 홈
+    expect(div.textContent).toContain("보정 섭취"); // 홈 보정 섭취 다이얼 = MainApp 홈
     expect(div.textContent).toContain("친구");      // 헤더 사용자명
     await act(async () => { root.unmount(); });
   });

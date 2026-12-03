@@ -1,23 +1,12 @@
-import { exFeedback } from "../utils.js";
+import { netCalStatus } from "../netCal.js";
 
 // 칼로리 카드 (신호등 + 진행막대) — 운동 되먹기를 '보정 섭취' 한 기준으로 일관 표시
 // 판정/막대/신호등 모두 (섭취 − 운동되먹기) vs 휴식일 목표 로 통일하여 혼란을 제거한다.
 // 되먹기 계수는 모드별(감량 0.5 / 유지 1.0). targetK(effectiveTargetK)와 같은 계수를 써야
 // t = targetK − eatback 역산이 정확히 휴식일 목표(TARGETS.k)로 떨어진다.
 export function NetCalCard({ intake, exercise, targetK, mode = "cut" }) {
-  const fb = exFeedback(mode);
-  const fbPct = Math.round(fb * 100);
-  const intk = Math.round(intake);
-  const ex = Math.round(exercise);
-  const eatback = Math.round(ex * fb);         // 운동 되먹기 (모드별 계수)
-  const adj = intk - eatback;                  // 보정 섭취 (이 값으로 모든 판정)
-  const t = (targetK || 1800) - eatback;       // 휴식일 기본 목표 (effectiveTargetK에서 역산)
-  const z1 = Math.round(t * 0.75), z2 = Math.round(t * 0.90);
-  let status, color, emoji;
-  if (adj < z1) { status = "너무 적음"; color = "#e05252"; emoji = "🔴"; }
-  else if (adj < z2) { status = "공격적"; color = "#d4af37"; emoji = "🟡"; }
-  else if (adj <= t) { status = "적정"; color = "#5a9e6f"; emoji = "🟢"; }
-  else { status = "초과"; color = "#d4af37"; emoji = "🟠"; }
+  // 판정은 src/netCal.js의 순수 함수 하나로(홈 다이얼과 공용). 표시는 예전 그대로.
+  const { fbPct, intk, ex, eatback, adj, t, z1, z2, status, color, emoji } = netCalStatus({ intake, exercise, targetK, mode });
 
   const pct = Math.min((adj / t) * 100, 100);
   const over = adj > t;

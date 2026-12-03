@@ -8,8 +8,8 @@ import { mergeImports, recalcExerciseKcal, findWatchOverlap } from "./importMerg
 import { mergeBodyDrafts, draftToRecord, autoConfirmDrafts, lastMeasuredDate } from "./bodyDraft.js";
 import { planAutoDelete } from "./bulkDelete.js";
 import { shiftDays } from "./analysisExport.js";   // 순수 날짜 유틸 — ClaudeExport가 이미 쓰는 모듈
-import { APP_NAME, DEFAULT_FOODS, DEFAULT_EX, TARGETS as DEFAULT_TARGETS, COLORS } from "./data.js";
-import { THEME, GlobalStyles } from "./theme.jsx";
+import { APP_NAME, DEFAULT_FOODS, DEFAULT_EX, TARGETS as DEFAULT_TARGETS } from "./data.js";
+import { THEME, UI, GlobalStyles } from "./theme.jsx";
 import { today, nowHour, isCompletedDay, calcTargets, sortByHour, periodOf, groupMealsByTime, groupExercisesByTime, aggregateDay, exFeedback, isCalOk, adjustForDate, effectiveTdeeHistory, REST_K, restTargets, effectiveDayMode, isRestStamp, makeDayTargets } from "./utils.js";
 import { estimateTDEE } from "./adaptiveTDEE.js";
 import { pendingReminders } from "./reminders.js";
@@ -20,9 +20,8 @@ import { useLongPress } from "./hooks/useLongPress.js";
 import { useOrientation } from "./hooks/useOrientation.js";
 import { LongPressActionBar } from "./components/LongPressActionBar.jsx";
 import { Modal } from "./components/Modal.jsx";
-import { ProgressBar } from "./components/ProgressBar.jsx";
-import { MiniDonut } from "./components/MiniDonut.jsx";
-import { NetCalCard } from "./components/NetCalCard.jsx";
+import { HomeTab } from "./components/HomeTab.jsx";
+import { Icon } from "./components/ui/Icon.jsx";
 import { NextMealTip } from "./components/NextMealTip.jsx";
 import { MacroRatioBar } from "./components/MacroRatioBar.jsx";
 import { IntakeRhythm } from "./components/IntakeRhythm.jsx";
@@ -1110,29 +1109,26 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 가로모드 여부 — true면 하단 탭바 대신 좌측 레일 + 넓은 콘텐츠 레이아웃 (세로 UI는 불변)
   const landscape = useOrientation();
 
+  // 아래 탭 메뉴(R1) — 떠 있는 알약. 아이콘 5개, 선택된 탭만 밝은 바탕에 글자 표시.
+  // 선택 안 된 탭의 이름은 화면에서 숨긴 글자로 남겨 둔다(화면 읽기·테스트가 이름으로 찾는다).
+  // ⚠️ iOS 사파리: border 축약형과 개별형을 섞으면 UA 테두리가 되살아난다(IMG_2861) — 변별 속성 + appearance none.
+  const NAV_TABS = [["home", "홈"], ["diet", "식단"], ["exercise", "운동"], ["body", "체성분"], ["stats", "통계"]];
+  const navReset = { WebkitAppearance: "none", appearance: "none", margin: 0, borderTop: "none", borderRight: "none", borderBottom: "none", borderLeft: "none", cursor: "pointer", fontFamily: THEME.font };
+  const srOnly = { position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 };
   const tabStyle = (t) => ({
-    flex: 1, padding: "14px 0", textAlign: "center", fontSize: 13, fontWeight: 500,
-    color: tab === t ? "#d4af37" : "#4a4a4a", background: "transparent",
-    WebkitAppearance: "none", appearance: "none", margin: 0,
-    borderRight: "none", borderBottom: "none", borderLeft: "none",
-    borderTop: tab === t ? "2px solid #d4af37" : "2px solid transparent", cursor: "pointer",
-    fontFamily: "'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif",
-    transition: "color 0.15s ease, border-color 0.15s ease"
+    ...navReset, height: 44, padding: tab === t ? "0 16px" : "0 14px", borderRadius: 22,
+    display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500,
+    background: tab === t ? UI.text : "transparent", color: tab === t ? UI.bg : UI.muted,
+    transition: "background-color 0.15s ease, color 0.15s ease",
   });
-  // 가로모드 좌측 레일 버튼 (tabStyle의 가로판 — 활성 표시가 borderTop 대신 borderLeft)
-  // ⚠️ border 축약형(border)과 개별형(borderLeft)을 혼용하면 iOS 사파리에서 버튼의
-  //    기본(UA) 테두리가 나머지 변에 되살아나 탭 경계에 밝은 선이 보인다(IMG_2861 버그).
-  //    변별 속성으로만 명시하고 appearance도 꺼서 UA 스타일 개입을 차단한다.
+  // 가로모드 좌측 레일 버튼 — 아이콘 위, 이름 아래. 선택된 탭만 밝은 둥근 바탕.
   const railStyle = (t) => ({
-    padding: "15px 0", textAlign: "center", fontSize: 12, fontWeight: 500,
-    color: tab === t ? "#d4af37" : "#4a4a4a",
-    background: tab === t ? "rgba(212,175,55,0.05)" : "transparent",
-    WebkitAppearance: "none", appearance: "none", margin: 0,
-    borderTop: "none", borderRight: "none", borderBottom: "none",
-    borderLeft: tab === t ? "2px solid #d4af37" : "2px solid transparent", cursor: "pointer",
-    fontFamily: "'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif",
-    transition: "color 0.15s ease, border-color 0.15s ease"
+    ...navReset, width: 56, height: 56, borderRadius: 18, padding: 0,
+    display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, fontSize: 11, fontWeight: 500,
+    background: tab === t ? UI.text : "transparent", color: tab === t ? UI.bg : UI.muted,
+    transition: "background-color 0.15s ease, color 0.15s ease",
   });
+  const navIcon = { home: "home", diet: "diet", exercise: "exercise", body: "body", stats: "stats" };
 
   // 자주 사용하는 음식/운동 집계
   const freqData = useMemo(() => {
@@ -1151,15 +1147,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   if (!loaded) return <div style={{ color: "#888", padding: 40, textAlign: "center" }}>Loading...</div>;
 
   return (
-    <div style={{ background: THEME.bg, color: THEME.text, minHeight: "100vh", ...(landscape ? { paddingLeft: 68 } : { maxWidth: 480, margin: "0 auto" }) }}>
+    <div style={{ background: UI.bg, color: THEME.text, minHeight: "100vh", ...(landscape ? { paddingLeft: 68 } : { maxWidth: 480, margin: "0 auto" }) }}>
       {/* Header — 가로모드에선 슬림(한 줄) 헤더로 세로 공간 절약 */}
       <div style={{ padding: landscape ? "9px 20px" : "16px 20px 12px", borderBottom: `1px solid ${THEME.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={landscape ? { display: "flex", alignItems: "baseline", gap: 10 } : undefined}>
           <div style={{ fontSize: landscape ? 15 : 18, fontWeight: 500, letterSpacing: "-0.3px" }}>{APP_NAME}</div>
-          <div style={{ fontSize: landscape ? 10 : 11, color: THEME.gold, fontFamily: "var(--font-mono, monospace)", opacity: 0.7 }}>체지방 {user.targetFat || 15}% · {mode === "maintain" ? "유지 모드" : "감량 모드"} · {user.name}</div>
+          <div style={{ fontSize: landscape ? 10 : 11, color: THEME.gold, fontVariantNumeric: "tabular-nums", opacity: 0.7 }}>체지방 {user.targetFat || 15}% · {mode === "maintain" ? "유지 모드" : "감량 모드"} · {user.name}</div>
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <button onClick={() => { setShowCalendar(v => { if (!v) setCalMonth(date.slice(0, 7)); return !v; }); }} style={{ background: showCalendar ? "rgba(212,175,55,0.1)" : THEME.card, border: `1px solid ${showCalendar ? "rgba(212,175,55,0.3)" : THEME.borderLight}`, borderRadius: 8, color: showCalendar ? "#d4af37" : THEME.text, padding: "6px 10px", fontSize: 11, fontFamily: "monospace", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+          <button onClick={() => { setShowCalendar(v => { if (!v) setCalMonth(date.slice(0, 7)); return !v; }); }} style={{ background: showCalendar ? "rgba(212,175,55,0.1)" : THEME.card, border: `1px solid ${showCalendar ? "rgba(212,175,55,0.3)" : THEME.borderLight}`, borderRadius: 8, color: showCalendar ? "#d4af37" : THEME.text, padding: "6px 10px", fontSize: 11, fontVariantNumeric: "tabular-nums", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
             {date.slice(5, 7)}.{date.slice(8, 10)}
             <span style={{ fontSize: 9, color: showCalendar ? "#d4af37" : "#707070" }}>{showCalendar ? "▲" : "▼"}</span>
           </button>
@@ -1270,159 +1266,21 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         );
       })()}
 
-      {/* 하단 여백: 세로=고정 탭바(80) / 가로=레일이라 불필요(40) */}
-      <div style={{ padding: landscape ? "14px 24px 40px" : "16px 20px 80px" }}>
-        {/* HOME — 가로모드: 배너(전폭) 아래 [요약 | 식단·운동 기록] 2컬럼 */}
-        {tab === "home" && (<div style={landscape ? { maxWidth: 960, margin: "0 auto" } : undefined}>
-          {/* 리마인더 배너 — 앱 열 때 상태 기반 (기록/체중). 백업은 아래 전용 배너로 처리 */}
-          {pendingRmd.filter(r => r.key === "record").map(() => (
-            <div key="rmd-record" onClick={() => setTab("diet")} style={{ background: "rgba(212,175,55,0.1)", border: "1px solid rgba(212,175,55,0.25)", borderRadius: 16, padding: 12, marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer" }}>
-              <div>
-                <div style={{ fontSize: 13, color: "#d4af37", fontWeight: 500 }}>오늘 기록을 안 했어요</div>
-                <div style={{ fontSize: 11, color: "#707070", marginTop: 2 }}>식단·운동을 적어주세요</div>
-              </div>
-              <div style={{ background: "#d4af37", borderRadius: 8, padding: "8px 14px", fontSize: 12, color: "#fff", fontWeight: 500 }}>기록</div>
-            </div>
-          ))}
-          {pendingRmd.filter(r => r.key === "weight").map(r => (
-            <div key="rmd-weight" onClick={() => setTab("body")} style={{ background: "rgba(74,143,201,0.1)", border: "1px solid rgba(74,143,201,0.25)", borderRadius: 16, padding: 12, marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer" }}>
-              <div>
-                <div style={{ fontSize: 13, color: "#4a8fc9", fontWeight: 500 }}>체중을 재주세요</div>
-                <div style={{ fontSize: 11, color: "#707070", marginTop: 2 }}>{r.days >= 999 ? "측정 기록 없음" : `마지막 측정: ${r.days}일 전`} · 추세·적응형 정확도용</div>
-              </div>
-              <div style={{ background: "#4a8fc9", borderRadius: 8, padding: "8px 14px", fontSize: 12, color: "#fff", fontWeight: 500 }}>측정</div>
-            </div>
-          ))}
-          {/* 백업 알림 */}
-          {justBacked ? (
-            <div style={{ background: "rgba(90,158,111,0.08)", border: "1px solid rgba(90,158,111,0.2)", borderRadius: 16, padding: 12, marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div>
-                <div style={{ fontSize: 13, color: "#5a9e6f", fontWeight: 500 }}>백업 완료</div>
-                <div style={{ fontSize: 11, color: "#707070", marginTop: 2 }}>마지막 백업: 오늘</div>
-              </div>
-              <div style={{ fontSize: 18, color: "#5a9e6f" }}>✓</div>
-            </div>
-          ) : rmdOn("backup") && accountMature && backupDaysAgo >= 15 && (
-            <div onClick={exportJson} style={{ background: "rgba(212,175,55,0.1)", border: "1px solid rgba(212,175,55,0.25)", borderRadius: 16, padding: 12, marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer" }}>
-              <div>
-                <div style={{ fontSize: 13, color: "#d4af37", fontWeight: 500 }}>백업을 해주세요</div>
-                <div style={{ fontSize: 11, color: "#707070", marginTop: 2 }}>마지막 백업: {lastBackup ? `${backupDaysAgo}일 전` : "없음"}</div>
-              </div>
-              <div style={{ background: "#d4af37", borderRadius: 8, padding: "8px 14px", fontSize: 12, color: "#fff", fontWeight: 500 }}>백업</div>
-            </div>
-          )}
-          <div style={landscape ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, alignItems: "start" } : undefined}>
-          <div>
-          <div className="dbp-fade dbp-card" style={cs}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 13, color: THEME.sub }}>오늘의 요약</span>
-                {/* 모드 뱃지 = 휴식일 토글(①·④ 공용, C안 뱃지 통합) — 감량 모드에서 뱃지를 탭하면
-                    감량↔휴식 전환. 선택 날짜에 적용되므로 과거 날짜 소급 지정도 이 뱃지로.
-                    유지 모드는 프리셋을 무시하므로 정적 뱃지 그대로. 복귀 중(운동 300 초과)엔 금색. */}
-                {mode === "maintain"
-                  ? <span style={{ fontSize: 10, fontWeight: 600, color: "#5a9e6f", background: "rgba(90,158,111,0.12)", border: "1px solid rgba(90,158,111,0.3)", borderRadius: 20, padding: "2px 9px" }}>유지</span>
-                  : (() => {
-                      const col = restStamped && !restReverted ? "#5a9e6f" : "#d4af37";
-                      return <button onClick={() => setDayType(date, restStamped ? null : "rest")} aria-pressed={restStamped} style={{ font: "inherit", fontSize: 10, fontWeight: 600, color: col, background: `${col}1f`, border: `1px solid ${col}4d`, borderRadius: 20, padding: "2px 9px", cursor: "pointer" }}>{restStamped ? "휴식" : "감량"}</button>;
-                    })()}
-                {activeHealth.length > 0 && (() => {
-                  const tm = typeMeta(activeHealth[0].type);
-                  const multi = activeHealth.length > 1;
-                  const col = multi ? "#8a8a8a" : tm.color;
-                  return (
-                    <span onClick={(e) => { e.stopPropagation(); setShowHealth(true); }} style={{ fontSize: 10, fontWeight: 600, color: col, background: col + "22", border: `1px solid ${col}66`, borderRadius: 20, padding: "2px 9px", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 3 }}>
-                      {multi ? `🩹 컨디션 ${activeHealth.length}` : `${tm.ico} ${activeHealth[0].label || tm.name}`}
-                    </span>
-                  );
-                })()}
-              </div>
-              <span style={{ fontSize: 12, fontFamily: "monospace", color: totals.k < effectiveTargetK * 0.75 ? "#e05252" : totals.k < effectiveTargetK * 0.9 ? "#d4af37" : totals.k <= effectiveTargetK ? "#5a9e6f" : "#d4af37" }}>섭취 {Math.round(totals.k)} kcal</span>
-            </div>
-            {/* 휴식일 평상시엔 문구 없음('휴식' 뱃지 + 1,675 숫자로 충분) — 운동 300 초과 복귀 시에만 한 줄 */}
-            {restReverted && (
-              <div style={{ fontSize: 10, color: "#707070", margin: "-8px 0 12px", lineHeight: 1.5 }}>
-                운동 300kcal 초과 — 오늘은 훈련일 기준으로 판정돼요.
-              </div>
-            )}
-            <div style={{ display: "flex", gap: 12, justifyContent: "center", marginBottom: 16 }}>
-              {[{ l: "단백질", v: totals.p, t: HOME_TARGETS.p, c: COLORS.p }, { l: "탄수", v: totals.c, t: adjustedC, c: COLORS.c, bonus: carbBonus }, { l: "지방", v: totals.f, t: HOME_TARGETS.f, c: COLORS.f }].map(x => (
-                <div key={x.l} style={{ textAlign: "center" }}>
-                  <MiniDonut value={x.v} max={x.t} color={x.c} />
-                  <div style={{ fontSize: 11, color: "#707070", marginTop: 4 }}>{x.l}</div>
-                  <div style={{ fontSize: 13, fontFamily: "monospace", fontWeight: 500, color: "#f5f5f0" }}>{x.v}g</div>
-                  <div style={{ fontSize: 10, color: "#4a4a4a" }}>/ {x.t}g</div>
-                  {x.bonus > 0 && <div style={{ fontSize: 9, color: "#888", fontFamily: "monospace" }}>운동보충 +{x.bonus}g</div>}
-                  {x.v > x.t && <div style={{ fontSize: 10, color: "#e05252", fontFamily: "monospace" }}>+{x.v - x.t}g 초과</div>}
-                </div>
-              ))}
-            </div>
-            <ProgressBar value={totals.k} max={effectiveTargetK} color="#5a9e6f" label="섭취 칼로리" unit="kcal" />
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, padding: "8px 0" }}>
-              <span style={{ fontSize: 13, color: "#8a8a8a" }}>운동 소모</span>
-              <span style={{ fontFamily: "monospace", fontSize: 14, fontWeight: 500, color: exTotal > 0 ? "#4a8fc9" : "#4a4a4a" }}>
-                -{exTotal.toLocaleString()} kcal
-              </span>
-            </div>
-            <NetCalCard intake={totals.k} exercise={exTotal} targetK={effectiveTargetK} mode={homeMode} />
-          </div>
-          </div>
-          <div>
-          <div style={cs}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
-              <span style={{ fontSize: 13, color: "#707070" }}>오늘 먹은 것 ({meals.length}건)</span>
-              {meals.length > 0 && <span style={{ fontSize: 12, fontFamily: "monospace", color: "#5a9e6f" }}>{Math.round(totals.k).toLocaleString()}kcal</span>}
-            </div>
-            {!meals.length && <div style={{ fontSize: 13, color: "#4a4a4a", textAlign: "center", padding: 16 }}>식단 탭에서 기록 추가</div>}
-            {groupMealsByTime(meals).map((group) => {
-              const gP = Math.round(group.meals.reduce((s, m) => s + m.p * m.serving, 0));
-              const gC = Math.round(group.meals.reduce((s, m) => s + m.c * m.serving, 0));
-              const gF = Math.round(group.meals.reduce((s, m) => s + m.f * m.serving, 0));
-              const gK = Math.round(group.meals.reduce((s, m) => s + m.k * m.serving, 0));
-              return (
-                <div key={group.key} style={{ marginBottom: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-                    <span style={{ fontSize: 13, fontWeight: 500 }}>{group.label} ({group.meals.length}건)</span>
-                    <span style={{ fontSize: 11, fontFamily: "monospace", color: "#707070" }}>P{gP} C{gC} F{gF} · {gK}kcal</span>
-                  </div>
-                  {group.meals.map((m, j) => (
-                    <div key={j} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0 5px 8px", borderBottom: "1px solid rgba(255,255,255,0.02)", fontSize: 13 }}>
-                      <div><span style={{ color: "#4a8fc9", fontSize: 11, marginRight: 6, fontFamily: "monospace" }}>{String(m.hour || 0).padStart(2, "0")}시</span>{m.n}{m.serving !== 1 && <span style={{ color: "#707070", marginLeft: 4 }}>×{m.serving}</span>}</div>
-                      <span style={{ color: "#707070", fontFamily: "monospace", fontSize: 12 }}>{Math.round(m.k * m.serving)}kcal</span>
-                    </div>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-          <div style={cs}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
-              <span style={{ fontSize: 13, color: "#707070" }}>오늘 운동 ({exercises.length}건)</span>
-              {exercises.length > 0 && <span style={{ fontSize: 12, fontFamily: "monospace", color: "#4a8fc9" }}>{exercises.reduce((s, e) => s + (e.duration || 0), 0)}분 · -{exTotal.toLocaleString()}kcal</span>}
-            </div>
-            {!exercises.length && <div style={{ fontSize: 13, color: "#4a4a4a", textAlign: "center", padding: 16 }}>운동 탭에서 기록 추가</div>}
-            {groupExercisesByTime(exercises).map((group) => {
-              const gKcal = Math.round(group.items.reduce((s, e) => s + (e.kcal || 0), 0));
-              const gMin = group.items.reduce((s, e) => s + (e.duration || 0), 0);
-              return (
-                <div key={group.key} style={{ marginBottom: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-                    <span style={{ fontSize: 13, fontWeight: 500 }}>{group.label} ({group.items.length}건)</span>
-                    <span style={{ fontSize: 11, fontFamily: "monospace", color: "#707070" }}>{gMin}분 · -{gKcal}kcal</span>
-                  </div>
-                  {group.items.map((e, j) => (
-                    <div key={j} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0 5px 8px", borderBottom: "1px solid rgba(255,255,255,0.02)", fontSize: 13 }}>
-                      <div><span style={{ color: "#4a8fc9", fontSize: 11, marginRight: 6, fontFamily: "monospace" }}>{String(e.hour || 0).padStart(2, "0")}시</span>{e.n}{e.source === "watch" && <span title="워치 자동 기록" style={{ marginLeft: 4, fontSize: 10 }}>⌚</span>} · {e.duration}분</div>
-                      <span style={{ color: "#4a8fc9", fontFamily: "monospace", fontSize: 12 }}>-{e.kcal}kcal</span>
-                    </div>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-          </div>
-          </div>
-        </div>)}
+      {/* 하단 여백: 세로=떠 있는 탭 메뉴(아래 16 + 높이 54 + 여유) / 가로=레일이라 불필요(40) */}
+      <div style={{ padding: landscape ? "14px 24px 40px" : "16px 20px 112px" }}>
+        {/* HOME — "H 둥근 링"(R1). 모양은 HomeTab, 상태·동작은 여기서 props로 넘긴다.
+            가로모드: 배너(전폭) 아래 [요약 | 시간순 기록] 2컬럼 */}
+        {tab === "home" && (
+          <HomeTab
+            landscape={landscape} date={date} todayStr={today()} mode={mode} targetFat={user.targetFat || 15} allDays={allDays}
+            restStamped={restStamped} restReverted={restReverted} onToggleRest={() => setDayType(date, restStamped ? null : "rest")}
+            activeHealth={activeHealth} onOpenHealth={() => setShowHealth(true)}
+            pendingRmd={pendingRmd} onGoTab={setTab}
+            justBacked={justBacked} showBackupBanner={!!(rmdOn("backup") && accountMature && backupDaysAgo >= 15)} lastBackup={lastBackup} backupDaysAgo={backupDaysAgo} onBackup={exportJson}
+            totals={totals} exTotal={exTotal} effectiveTargetK={effectiveTargetK} homeMode={homeMode} homeTargets={HOME_TARGETS} adjustedC={adjustedC} carbBonus={carbBonus}
+            meals={meals} exercises={exercises}
+          />
+        )}
 
         {/* DIET — 가로: [인사이트 위젯 | 입력+오늘 기록] 2컬럼. 트리 고정(DOM=세로 순서), 스타일만 분기 */}
         {tab === "diet" && (<div style={landscape ? { maxWidth: 960, margin: "0 auto" } : undefined}>
@@ -1925,19 +1783,23 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         {tab === "stats" && <div style={landscape ? { maxWidth: 960, margin: "0 auto" } : undefined}><StatsTab bodyLog={bodyLog} allDays={allDays} goals={goals} onSaveGoals={saveGoals} user={user} appTargets={TARGETS} targetsByMode={targetsByMode} dayTargets={dayTargets} mode={mode} appAdjust={appAdjust} tdeeHistory={tdeeHistory} /></div>}
       </div>
 
-      {/* Nav — 세로: 하단 탭바 / 가로: 좌측 세로 레일 (같은 탭 목록, 표시만 분기) */}
+      {/* Nav — 세로: 떠 있는 알약 탭 메뉴 / 가로: 좌측 세로 레일 (같은 탭 목록, 표시만 분기) */}
       {landscape ? (
-        <div style={{ position: "fixed", left: 0, top: 0, bottom: 0, width: 68, background: "rgba(24,24,24,0.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", borderRight: `1px solid ${THEME.border}`, display: "flex", flexDirection: "column", justifyContent: "center", gap: 2, zIndex: 10 }}>
-          {[["home", "홈"], ["diet", "식단"], ["exercise", "운동"], ["body", "체성분"], ["stats", "통계"]].map(([k, l]) => (
-            <button key={k} onClick={() => setTab(k)} style={railStyle(k)}>{l}</button>
+        <nav aria-label="탭" style={{ position: "fixed", left: 0, top: 0, bottom: 0, width: 68, background: UI.bg, borderRight: `1px solid ${UI.line}`, display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center", gap: 4, zIndex: 10 }}>
+          {NAV_TABS.map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setTab(k)} aria-current={tab === k ? "page" : undefined} style={railStyle(k)}><Icon name={navIcon[k]} />{l}</button>
           ))}
-        </div>
+        </nav>
       ) : (
-        <div style={{ position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, background: "rgba(20,20,20,0.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", borderTop: `1px solid ${THEME.border}`, display: "flex", zIndex: 10 }}>
-          {[["home", "홈"], ["diet", "식단"], ["exercise", "운동"], ["body", "체성분"], ["stats", "통계"]].map(([k, l]) => (
-            <button key={k} onClick={() => setTab(k)} style={tabStyle(k)}>{l}</button>
-          ))}
-        </div>
+        <nav aria-label="탭" style={{ position: "fixed", left: 0, right: 0, bottom: "calc(16px + env(safe-area-inset-bottom, 0px))", display: "flex", justifyContent: "center", zIndex: 10, pointerEvents: "none" }}>
+          <div style={{ display: "flex", gap: 4, padding: 4, borderRadius: 26, background: "rgba(34,32,28,0.96)", border: `1px solid ${UI.line}`, boxShadow: "0 8px 24px rgba(0,0,0,0.35)", pointerEvents: "auto" }}>
+            {NAV_TABS.map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setTab(k)} aria-current={tab === k ? "page" : undefined} style={tabStyle(k)}>
+                <Icon name={navIcon[k]} />{tab === k ? l : <span style={srOnly}>{l}</span>}
+              </button>
+            ))}
+          </div>
+        </nav>
       )}
 
       {/* Modals */}

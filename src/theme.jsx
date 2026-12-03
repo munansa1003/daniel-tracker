@@ -33,9 +33,35 @@ export function GlobalStyles() {
       ::-webkit-scrollbar { width: 4px; }
       ::-webkit-scrollbar-track { background: transparent; }
       ::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 2px; }
+      ${UI_KEYFRAMES}
     `}</style>
   );
 }
 
 // 프로필 색상 팔레트
 export const PROFILE_COLORS = ["#4a8fc9", "#d4af37", "#5a9e6f", "#9b7dc9", "#e05252", "#d4c43a", "#4ac9a8", "#c94a7d"];
+
+/* ───── 화면 다듬기(unslop) 새 토큰 — 2026-12 R1부터 ─────
+   문서 docs/design/unslop-audit-2026-12.md §4 D3·D4·D5 값. 기존 THEME은 다른 탭이 아직 쓰므로
+   지우거나 바꾸지 않고, 새 화면은 UI를 쓴다. 숫자는 monospace 대신 본문 글꼴 + 폭 고정(NUM). */
+export const UI = {
+  // 따뜻한 먹색 줄기(D5)
+  bg: "#161513", tile: "#211f1c", chip: "#2e2b27", fill: "#4a453d", track: "#2a2824",
+  text: "#efe9de", sub: "#b0a99b", muted: "#857f73",
+  line: "rgba(239,233,222,0.12)",
+  gold: "#d4af37", goldSoft: "rgba(212,175,55,0.14)", warn: "#e5484d",
+  font: THEME.font,
+  // 글자 크기 계단(D3) — 최소 11, 링 안 단위만 10
+  fs: { xs: 11, sm: 12, md: 13, base: 14, lg: 16, xl: 20, h2: 24, h1: 32, hero: 56, mega: 64 },
+  // 간격·모서리(D4)
+  sp: [0, 4, 8, 12, 16, 20, 24, 32],
+  radius: { tile: 24, inner: 16, pill: 999 },
+  hit: 44,
+  ease: "cubic-bezier(0.22, 1, 0.36, 1)",
+};
+// 숫자 폭 고정 — 값이 바뀌어도 자릿수가 좌우로 흔들리지 않게(D7)
+export const NUM = { fontVariantNumeric: "tabular-nums", fontFeatureSettings: '"tnum"' };
+// 들어올 때 한 번: 짧은 fade + 살짝 올라오기, 묶음 사이 50ms(번짐·transition: all 없음)
+export const UI_KEYFRAMES = `@keyframes bp-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .bp-rise { animation: none !important; } }`;
+export const rise = (i = 0) => ({ animation: `bp-rise 420ms ${UI.ease} ${i * 50}ms both` });
