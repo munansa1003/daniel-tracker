@@ -105,7 +105,7 @@ function Timeline({ meals, exercises }) {
       {groups.map((g, gi) => (
         <div key={g.key} style={{ borderTop: gi === 0 && meals.length && exercises.length ? "none" : `1px solid ${UI.line}` }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, padding: "12px 0 4px", fontSize: UI.fs.sm, color: UI.muted, ...NUM }}>
-            <span style={{ color: UI.sub, fontWeight: 500 }}>{g.name} · {g.mealCount + g.exCount}건</span>
+            <span style={{ color: UI.sub, fontWeight: 500 }}>{g.name} · {[g.mealCount > 0 && `식사 ${g.mealCount}`, g.exCount > 0 && `운동 ${g.exCount}`].filter(Boolean).join(" · ")}</span>
             <span style={{ textAlign: "right" }}>
               {g.mealCount > 0 && `P${g.p} C${g.c} F${g.f} · ${fmt(g.k)}`}
               {g.mealCount > 0 && g.exCount > 0 && " · "}
@@ -214,7 +214,7 @@ export function HomeTab(props) {
       <div className="bp-rise" style={{ display: "flex", gap: 12, marginTop: 24, ...rise(2) }}>
         {[
           ["diet", "섭취", fmt(totals.k), nc.eatback > 0 ? `운동 포함 목표 ${fmt(effectiveTargetK)}` : `목표 ${fmt(effectiveTargetK)}`],
-          ["exercise", "운동 반영", `−${fmt(nc.eatback)}`, exTotal > 0 ? `소모 ${fmt(exTotal)}의 ${nc.fbPct}% · ${exMin}분` : "운동 기록 없음"],
+          ["exercise", "운동 반영", `−${fmt(nc.eatback)}`, exercises.length === 0 ? "운동 기록 없음" : exTotal > 0 ? `소모 ${fmt(exTotal)}의 ${nc.fbPct}% · ${exMin}분` : `소모 0 · ${exMin}분`],
         ].map(([ic, l, v, note]) => (
           <Tile key={l} style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
