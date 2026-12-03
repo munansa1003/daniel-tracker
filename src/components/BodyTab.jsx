@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import store, { getCurrentUserId } from "../store.js";
 import { postAI } from "../aiApi.js";
-import { isCompletedDay } from "../utils.js";
+import { isCompletedDay, today } from "../utils.js";
 import { bodyMetrics } from "../bodyMetrics.js";
 import { checkSmmLbm, sampleTimeLabel, isEveningSample } from "../bodyDraft.js";
 import { useLongPress } from "../hooks/useLongPress.js";
@@ -9,7 +9,7 @@ import { useOrientation } from "../hooks/useOrientation.js";
 import { LongPressActionBar } from "./LongPressActionBar.jsx";
 import { ProgressPhotos } from "./ProgressPhotos.jsx";
 import { BodyTrendChart } from "./BodyTrendChart.jsx";
-import { rollingAverage, weeklyChange } from "../bodyTrend.js";
+import { rollingAverage, changeSince, changeLabel } from "../bodyTrend.js";
 import { UI, NUM } from "../theme.jsx";
 import { Icon } from "./ui/Icon.jsx";
 import { Tile } from "./ui/Tile.jsx";
@@ -205,7 +205,9 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   // ── 7일 평균선(화면 표시용, bodyTrend.js) — 저장 값·bodyMetrics와 무관 ──
   const avgs = useMemo(() => rollingAverage(bodyLog, cc.key), [bodyLog, cc.key]);
   const lastAvg = avgs.length ? avgs[avgs.length - 1] : null;
-  const wkChange = weeklyChange(bodyLog, avgs);
+  const wkSince = changeSince(bodyLog, avgs);
+  const wkChange = wkSince ? wkSince.diff : null;
+  const wkLabel = wkSince ? changeLabel(wkSince.gap) : "지난주";
   const goodDir = chartTab === "muscle" ? 1 : -1; // 체중·체지방은 내려가는 쪽, 골격근은 올라가는 쪽이 목표 방향
   const wkGood = wkChange != null && wkChange !== 0 && Math.sign(wkChange) === goodDir;
 
@@ -344,11 +346,11 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
         </div>
         <div style={{ display: "flex", justifyContent: "center", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
           <Chip background={UI.tile} color={UI.text} style={{ height: 36, padding: "0 14px", fontSize: UI.fs.md, ...NUM }}>
-            {latest.date === date ? "오늘" : latest.date.slice(5).replace("-", ".")} 측정 {latest[cc.key] > 0 ? latest[cc.key] : "—"}{cc.unit}
+            {latest.date === today() ? "오늘" : latest.date.slice(5).replace("-", ".")} 측정 {latest[cc.key] > 0 ? latest[cc.key] : "—"}{cc.unit}
           </Chip>
           {wkChange != null && (
             <Chip background={wkGood ? UI.gold : UI.tile} color={wkGood ? UI.bg : UI.text} style={{ height: 36, padding: "0 14px", fontSize: UI.fs.md, fontWeight: 600, ...NUM }}>
-              {wkChange === 0 ? "지난주와 같음" : `지난주보다 ${wkChange > 0 ? "+" : "−"}${Math.abs(wkChange)}${cc.unit}`}
+              {wkChange === 0 ? `${wkLabel}${wkLabel === "지난주" ? "와" : "과"} 같음` : `${wkLabel}보다 ${wkChange > 0 ? "+" : "−"}${Math.abs(wkChange)}${cc.unit}`}
             </Chip>
           )}
         </div>
