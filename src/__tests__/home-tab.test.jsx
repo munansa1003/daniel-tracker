@@ -178,6 +178,70 @@ describe("HomeTab — 기존 기능 자리", () => {
   });
 });
 
+// 2026-12-03 PR #113 감사(F1·F2·F4) — 변이(누가 줄을 잘못 고침)를 게이트가 잡도록 빈틈을 채운다.
+const statValue = (div, label) => {
+  const lab = [...div.querySelectorAll("span")].find((el) => el.textContent === label && el.nextSibling);
+  return lab && lab.nextSibling.textContent;
+};
+const needle = (div) => [...div.querySelectorAll("svg line")].find((l) => l.getAttribute("stroke-width") === "2");
+
+describe("HomeTab — 감사 보강(2026-12-03)", () => {
+  beforeEach(() => { document.body.innerHTML = ""; });
+
+  it("F4·M1: 섭취 타일 값은 원 섭취(450) — 보정 섭취(380)가 아니다", async () => {
+    const div = await show(base());
+    expect(statValue(div, "섭취")).toBe("450");
+    expect(statValue(div, "운동 반영")).toBe("−70");
+  });
+
+  it("F4·M2: 시간대 머리줄 합계(탄단지·kcal, 운동 분·kcal)", async () => {
+    const div = await show(base());
+    expect(div.textContent).toContain("P12 C2 F10 · 150"); // 아침 달걀×2
+    expect(div.textContent).toContain("P6 C65 F2 · 300");  // 점심 현미밥
+    expect(div.textContent).toContain("35분 −140");        // 저녁 걷기
+  });
+
+  it("F4·M4: 다이얼 바늘 위치 = 주의 경계 아래·목표 위로 같은 여유를 둔 눈금 범위", async () => {
+    // 섭취 1450 − 되먹기 70 = 보정 1380. 기준 t 1570, 주의 z1 1178 → 여유 (1570−1178)×0.7 = 274.4
+    // 눈금 903.6 ~ 1844.4 → 바늘 각도 π × (1 − (1380−903.6)/940.8)
+    const div = await show(base({ totals: { p: 18, c: 67, f: 12, k: 1450 } }));
+    const a = Math.PI * (1 - (1380 - 903.6) / 940.8);
+    const n = needle(div);
+    expect(n).toBeTruthy();
+    expect(Number(n.getAttribute("x2"))).toBeCloseTo(160 + 132 * Math.cos(a), 1);
+    expect(Number(n.getAttribute("y2"))).toBeCloseTo(152 - 132 * Math.sin(a), 1);
+  });
+
+  it("F4·M12: 금색 도장은 지금 연속(2일)이지 최장 연속(3일)이 아니다", async () => {
+    const ex = { meals: [], exercises: [{ n: "x", kcal: 100, duration: 10, m: 4 }] };
+    const allDays = { "2026-11-25": ex, "2026-11-26": ex, "2026-11-27": ex, "2026-12-02": ex, "2026-12-03": ex };
+    const div = await show(base({ allDays }));
+    const stamp = div.querySelector('[aria-label="운동 연속 2일"]');
+    expect(stamp).toBeTruthy();
+    expect(stamp.textContent).toContain("2일");
+    expect(div.querySelector('[aria-label="운동 연속 3일"]')).toBeNull();
+  });
+
+  it("F1: 운동이 있는데 kcal 합이 0이면 '운동 기록 없음'이 아니라 '소모 0 · 분'", async () => {
+    const div = await show(base({ exTotal: 0, effectiveTargetK: 1570, carbBonus: 0, adjustedC: 160,
+      exercises: [{ n: "스트레칭", kcal: 0, duration: 20, hour: 9 }] }));
+    expect(div.textContent).not.toContain("운동 기록 없음");
+    expect(div.textContent).toContain("소모 0 · 20분");
+  });
+
+  it("F2: 시간대 머리줄 건수는 식사·운동을 나눠 적는다", async () => {
+    const div = await show(base({
+      meals: [{ n: "달걀", k: 75, p: 6, c: 1, f: 5, serving: 1, hour: 7 }, { n: "빵", k: 100, p: 3, c: 20, f: 1, serving: 1, hour: 8 }],
+      exercises: [{ n: "걷기", kcal: 140, duration: 35, hour: 7 }],
+    }));
+    expect(div.textContent).toContain("아침 · 식사 2 · 운동 1");
+    expect(div.textContent).not.toContain("3건");
+    const only = await show(base());
+    expect(only.textContent).toContain("아침 · 식사 1");
+    expect(only.textContent).toContain("저녁 · 운동 1");
+  });
+});
+
 describe("buildTimeline · 부품 계산", () => {
   it("시간대가 바뀌는 자리에 묶음, 묶음 합계", () => {
     const g = buildTimeline(meals, exercises);
