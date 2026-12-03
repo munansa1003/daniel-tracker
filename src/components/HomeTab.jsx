@@ -212,14 +212,18 @@ export function HomeTab(props) {
       </div>
 
       <div className="bp-rise" style={{ display: "flex", gap: 12, marginTop: 24, ...rise(2) }}>
-        <Tile style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 12 }}>
-          <IconBadge><Icon name="diet" /></IconBadge>
-          <Stat label="섭취" value={fmt(totals.k)} note={nc.eatback > 0 ? `운동 포함 목표 ${fmt(effectiveTargetK)}` : `목표 ${fmt(effectiveTargetK)}`} />
-        </Tile>
-        <Tile style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 12 }}>
-          <IconBadge><Icon name="exercise" /></IconBadge>
-          <Stat label="운동 반영" value={`−${fmt(nc.eatback)}`} note={exTotal > 0 ? `소모 ${fmt(exTotal)}의 ${nc.fbPct}% · ${exMin}분` : "운동 기록 없음"} />
-        </Tile>
+        {[
+          ["diet", "섭취", fmt(totals.k), nc.eatback > 0 ? `운동 포함 목표 ${fmt(effectiveTargetK)}` : `목표 ${fmt(effectiveTargetK)}`],
+          ["exercise", "운동 반영", `−${fmt(nc.eatback)}`, exTotal > 0 ? `소모 ${fmt(exTotal)}의 ${nc.fbPct}% · ${exMin}분` : "운동 기록 없음"],
+        ].map(([ic, l, v, note]) => (
+          <Tile key={l} style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <IconBadge><Icon name={ic} /></IconBadge>
+              <Stat label={l} value={v} />
+            </div>
+            <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 12, ...NUM }}>{note}</div>
+          </Tile>
+        ))}
       </div>
 
       <Tile riseIndex={3} padding="20px 8px" style={{ display: "flex", marginTop: 12 }}>
