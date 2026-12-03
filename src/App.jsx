@@ -1305,7 +1305,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           const shownSlots = slots.filter((g) => g.items.length || ["morning", "lunch", "dinner"].includes(g.key));
           const hiddenSlots = slots.filter((g) => !shownSlots.includes(g));
           const slotHour = (g) => ({ dawn: 5, morning: 8, lunch: 12, dinner: 19, night: 21 }[g.key] ?? nowHour());
-          const openFood = (hour) => { if (hour != null) setMealHour(hour); setFoodSheet(true); };
+          // 끼니 칸 + 는 그 칸 대표 시각, 맨 위 검색 알약은 "지금" 시각으로 연다(감사 #114 F1: 칸 시각이 남아 다음 입력이 엉뚱한 칸에 저장되던 문제).
+          const openFood = (hour) => { setMealHour(hour); setFoodSheet(true); };
           const sumOf = (ms, k) => Math.round(ms.reduce((s, m) => s + m[k] * m.serving, 0));
           const dbRow = (f, key, onAdd, tone = "solid", badge = null) => (
             <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 4px", minHeight: 56 }}>
@@ -1328,7 +1329,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                 <div style={{ width: `${Math.max(0, Math.min(100, (dn.adj / dn.t) * 100))}%`, height: "100%", borderRadius: 8, background: dn.left < 0 ? UI.warn : UI.text }} />
               </div>
               <div style={{ fontSize: 12, color: UI.muted, marginTop: 8, padding: "0 4px", ...NUM }}>보정 섭취 {dn.adj.toLocaleString()} / 목표 {dn.t.toLocaleString()} · {dn.status}</div>
-              <button type="button" onClick={() => openFood(null)} style={{ ...FIELD, height: 52, borderRadius: 26, background: UI.tile, color: UI.sub, display: "flex", alignItems: "center", gap: 12, marginTop: 20, cursor: "pointer", textAlign: "left" }}>
+              <button type="button" onClick={() => openFood(nowHour())} style={{ ...FIELD, height: 52, borderRadius: 26, background: UI.tile, color: UI.sub, display: "flex", alignItems: "center", gap: 12, marginTop: 20, cursor: "pointer", textAlign: "left" }}>
                 <Icon name="search" />음식 검색 · 사진 · 직접 입력
               </button>
             </div>
