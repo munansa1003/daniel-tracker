@@ -1,5 +1,11 @@
 import { useState, useMemo, useCallback } from "react";
-import { THEME } from "../theme.jsx";
+import { UI, NUM, rise } from "../theme.jsx";
+import { Tile } from "./ui/Tile.jsx";
+import { PillButton, Chip } from "./ui/Pill.jsx";
+import { SectionHeader } from "./ui/SectionHeader.jsx";
+import { IconButton } from "./ui/Field.jsx";
+import { Icon } from "./ui/Icon.jsx";
+import { Ring } from "./ui/Ring.jsx";
 import { today, isCompletedDay, calcTargets, aggregateDay, isCalOk, adjustForDate, effectiveDayMode, REST_K } from "../utils.js";
 import { useOrientation } from "../hooks/useOrientation.js";
 
@@ -18,6 +24,32 @@ export function weekGrade(w, emptyColor = "#4a4a4a") {
   if (s >= 40) return { letter: "C", color: "#d4af37" };
   if (s >= 30) return { letter: "D", color: "#e05252" };
   return { letter: "F", color: "#e05252" };
+}
+
+// ── 화면 부품(R5 화면 다듬기) — 그리기 전용, 값 판정 없음 ──
+// 둥근 바꾸기 버튼 줄(기간·하위 탭 공용)
+const segWrap = { display: "flex", gap: 4, background: UI.chip, borderRadius: 22, padding: 4 };
+const segBtn = (on, h = 36) => ({ flex: 1, minWidth: 0, height: h, borderRadius: h / 2, borderTop: "none", borderRight: "none", borderBottom: "none", borderLeft: "none", padding: "0 4px", fontSize: h > 32 ? UI.fs.md : UI.fs.sm, fontWeight: on ? 600 : 500, fontFamily: "inherit", cursor: "pointer", background: on ? UI.text : "transparent", color: on ? UI.bg : UI.sub, whiteSpace: "nowrap" });
+function Seg({ items, value, onPick, h, label }) {
+  return (
+    <div style={segWrap} role="group" aria-label={label}>
+      {items.map(([k, l]) => <button key={k} type="button" aria-pressed={value === k} onClick={() => onPick(k)} style={segBtn(value === k, h)}>{l}</button>)}
+    </div>
+  );
+}
+
+// 성적 도장 — 등급 글자를 금색 원 안에 비스듬히 찍는다. dim = 아직 공개 전("?")·기록 없음
+function Stamp({ letter, size = 72, dim }) {
+  return (
+    <span aria-hidden="true" style={{
+      width: size, height: size, borderRadius: size / 2, boxSizing: "border-box", flexShrink: 0,
+      border: `${Math.max(2, Math.round(size / 28))}px solid ${dim ? UI.fill : UI.gold}`,
+      boxShadow: dim ? "none" : `inset 0 0 0 ${size / 18}px ${UI.bg}, inset 0 0 0 ${size / 18 + 1.5}px rgba(212,175,55,0.5)`,
+      display: "inline-flex", alignItems: "center", justifyContent: "center",
+      fontSize: Math.round(size * (String(letter).length > 1 ? 0.38 : 0.46)), fontWeight: 700, color: dim ? UI.muted : UI.gold,
+      transform: dim ? "none" : "rotate(-8deg)", ...NUM,
+    }}>{letter}</span>
+  );
 }
 
 export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTargets, targetsByMode, dayTargets: dayTargetsProp, mode = "cut", appAdjust = 0, tdeeHistory = [] }) {
@@ -135,38 +167,39 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     });
   }, []);
 
+  // 한 주(월~일) 분석 — 주간 성적표와 맨 위 성적 도장이 같이 쓴다.
+  // R5(화면 다듬기)에서 weeklyReport 메모 안에 있던 것을 그대로 꺼냈다. 계산·판정은 한 글자도 안 바꿈.
+  const analyzeWeek = (dates, todayStr = today()) => {
+    const dayLabels = ["월", "화", "수", "목", "금", "토", "일"];
+    let pDays = 0, dDays = 0, eDays = 0, totP = 0, totK = 0, totEx = 0, n = 0;
+    const daily = dates.map((ds, i) => {
+      const isToday = ds === todayStr;
+      const dd = allDays[ds];
+      if (!dd || ((!dd.meals || !dd.meals.length) && (!dd.exercises || !dd.exercises.length)))
+        return { date: ds, label: dayLabels[i], has: false, pHit: false, dHit: false, eHit: false, isToday };
+      const a = aggregateDay(dd);
+      // 판정은 화면 표시값(반올림) 기준 — 표시가 목표와 같으면 달성으로 직관 일치
+      // 칼로리 판정은 '그 날의 유효 모드' 기준(휴식일 도장이면 고정 1,675). 단백질은 모드 무관.
+      const dM = effectiveDayMode(dd, a.ex, dd.mode || "cut");
+      const ph = Math.round(a.p) >= targets.p, dh = isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM), eh = (dd.exercises || []).length > 0;
+      const lateEat = (dd.meals || []).some(m => (m.hour || 0) >= 22);
+      // 오늘은 미완성이므로 평균/카운트에서 제외 (시각화에는 isToday 플래그로 별도 표시)
+      if (!isToday) {
+        n++; totP += a.p; totK += a.k; totEx += a.ex;
+        if (ph) pDays++; if (dh) dDays++; if (eh) eDays++;
+      }
+      return { date: ds, label: dayLabels[i], has: true, pHit: ph, dHit: dh, eHit: eh, p: Math.round(a.p), k: Math.round(a.k), ex: Math.round(a.ex), lateEat, isToday };
+    });
+    return { daily, n, pDays, dDays, eDays, avgP: n ? Math.round(totP / n) : 0, avgK: n ? Math.round(totK / n) : 0, avgEx: n ? Math.round(totEx / n) : 0 };
+  };
+
   // ═══ 주간 리포트 데이터 ═══
   const weeklyReport = useMemo(() => {
     const todayStr = today();
     const thisWeekDates = getWeekDates(todayStr, weekOffset);
     const lastWeekDates = getWeekDates(todayStr, weekOffset - 1);
-    const dayLabels = ["월", "화", "수", "목", "금", "토", "일"];
-
-    const analyzeWeek = (dates) => {
-      let pDays = 0, dDays = 0, eDays = 0, totP = 0, totK = 0, totEx = 0, n = 0;
-      const daily = dates.map((ds, i) => {
-        const isToday = ds === todayStr;
-        const dd = allDays[ds];
-        if (!dd || ((!dd.meals || !dd.meals.length) && (!dd.exercises || !dd.exercises.length)))
-          return { date: ds, label: dayLabels[i], has: false, pHit: false, dHit: false, eHit: false, isToday };
-        const a = aggregateDay(dd);
-        // 판정은 화면 표시값(반올림) 기준 — 표시가 목표와 같으면 달성으로 직관 일치
-        // 칼로리 판정은 '그 날의 유효 모드' 기준(휴식일 도장이면 고정 1,675). 단백질은 모드 무관.
-        const dM = effectiveDayMode(dd, a.ex, dd.mode || "cut");
-        const ph = Math.round(a.p) >= targets.p, dh = isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM), eh = (dd.exercises || []).length > 0;
-        const lateEat = (dd.meals || []).some(m => (m.hour || 0) >= 22);
-        // 오늘은 미완성이므로 평균/카운트에서 제외 (시각화에는 isToday 플래그로 별도 표시)
-        if (!isToday) {
-          n++; totP += a.p; totK += a.k; totEx += a.ex;
-          if (ph) pDays++; if (dh) dDays++; if (eh) eDays++;
-        }
-        return { date: ds, label: dayLabels[i], has: true, pHit: ph, dHit: dh, eHit: eh, p: Math.round(a.p), k: Math.round(a.k), ex: Math.round(a.ex), lateEat, isToday };
-      });
-      return { daily, n, pDays, dDays, eDays, avgP: n ? Math.round(totP / n) : 0, avgK: n ? Math.round(totK / n) : 0, avgEx: n ? Math.round(totEx / n) : 0 };
-    };
-
-    const tw = analyzeWeek(thisWeekDates);
-    const lw = analyzeWeek(lastWeekDates);
+    const tw = analyzeWeek(thisWeekDates, todayStr);
+    const lw = analyzeWeek(lastWeekDates, todayStr);
     const todayDow = new Date(todayStr + "T12:00:00").getDay();
     const dayIdx = todayDow === 0 ? 6 : todayDow - 1;
     // 이번 주(weekOffset=0)는 항상 진행 중. 월요일 0시가 되면 새 "이번 주"가 시작되고
@@ -232,6 +265,10 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       return { offset, grade: g, hasData: n > 0, isInProgress, dateRange: dates[0].slice(5) + "~" + dates[6].slice(5) };
     });
   }, [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory]);
+
+  // ═══ 맨 위 성적 도장용 — 지난 주(월~일) 하루하루. 주간 성적표와 같은 analyzeWeek ═══
+  const heroWeek = useMemo(() => analyzeWeek(getWeekDates(today(), -1)),
+    [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory]); // weeklyReport와 같은 의존 목록
 
   // ═══ 패턴 분석 (Phase 3++) ═══
   const [analysisPeriodIdx, setAnalysisPeriodIdx] = useState(1); // 0:2주, 1:1개월, 2:3개월, 3:6개월
@@ -492,641 +529,541 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     return { full, recent, lastX: last.x, lastY: last.y };
   };
 
-  // 기간탭 스타일
-  const pTabStyle = (key) => ({ flex: 1, padding: "8px 0", textAlign: "center", fontSize: 11, fontWeight: summaryPeriod === key ? 500 : 400, color: summaryPeriod === key ? "#d4af37" : "#707070", background: "transparent", border: "none", borderBottom: summaryPeriod === key ? "2px solid #d4af37" : "2px solid transparent", cursor: "pointer" });
+  // ── 화면 조각(R5 화면 다듬기) — 계산은 위 메모들 그대로, 여기서는 그리기만 ──
+  const weekName = (off) => (off === 0 ? "이번 주" : off === -1 ? "지난 주" : `${Math.abs(off)}주 전`);
+  const prevWeekName = (off) => (off === 0 ? "지난 주" : off === -1 ? "지지난 주" : `${Math.abs(off) + 1}주 전`);
 
-  // 도트매트릭스 렌더
-  const DotMatrix = ({ label, thisDaily, lastDaily, field, color, thisDays, lastDays, thisN, lastN }) => {
-    const delta = thisDays - lastDays;
-    const thisLabel = weekOffset === 0 ? "이번 주" : weekOffset === -1 ? "지난 주" : `${Math.abs(weekOffset)}주 전`;
-    const lastLabel = weekOffset === 0 ? "지난 주" : weekOffset === -1 ? "지지난 주" : `${Math.abs(weekOffset) + 1}주 전`;
+  // 8주 점의 밝기 — 신호등 대신 금색 하나의 진하기로(A+·A·B+ 금색 · B·C+ 흐린 글자색 · 그 아래 채움색)
+  const gradeTone = (letter) => (["A+", "A", "B+"].includes(letter) ? UI.gold : ["B", "C+"].includes(letter) ? UI.sub : UI.fill);
+
+  // ── 주인공: 지난주 성적 도장 ──
+  const heroGrade = weekHistory[6]?.grade || { letter: "—" };
+  const heroHas = !!weekHistory[6]?.hasData;
+  const heroStamp = (() => {
+    const S = 208, r = 98, len = 2 * Math.PI * r, seg = len / 7;
     return (
-      <div style={{ marginBottom: 14 }}>
-        <div style={{ fontSize: 11.5, color: "#f5f5f0", marginBottom: 6 }}>{label}</div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-          <div style={{ minWidth: 52, fontSize: 10, color: "#707070" }}>{thisLabel}</div>
-          <div style={{ display: "flex", gap: 3 }}>{thisDaily.map((d, i) => {
-            // 오늘 dot은 미완성이므로 별도 시각: 흐린 배경 + 점선 outline (진행 중 의미)
-            const bg = d.isToday && d.has
-              ? `${color}1a`
-              : (d.has ? (d[field] ? color : `${color}22`) : "#2a2a2a");
-            const outline = d.isToday && d.has ? `1px dashed ${color}99` : "none";
-            return <div key={i} style={{ width: 12, height: 12, borderRadius: 3, background: bg, outline, outlineOffset: -1 }} />;
-          })}</div>
-          <span style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 500, color, minWidth: 28, textAlign: "right" }}>{thisDays}/{thisN}</span>
-          {lastN > 0 && delta !== 0 && <span style={{ fontSize: 10, fontFamily: "monospace", fontWeight: 500, padding: "1px 6px", borderRadius: 99, background: delta > 0 ? "rgba(90,158,111,0.12)" : "rgba(224,82,82,0.12)", color: delta > 0 ? "#5a9e6f" : "#e05252" }}>{delta > 0 ? "▲" : "▼"}{Math.abs(delta)}</span>}
+      <div className="bp-rise" style={{ textAlign: "center", marginBottom: 32, ...rise(0) }}>
+        <div role="img" aria-label={`지난 주 등급 ${heroHas ? heroGrade.letter : "기록 없음"}`} style={{ position: "relative", width: S, height: S, margin: "0 auto" }}>
+          <svg width={S} height={S} aria-hidden="true" style={{ position: "absolute", inset: 0, transform: "rotate(-90deg)" }}>
+            {heroWeek.daily.map((d, i) => {
+              const ok = d.has && d.pHit && d.dHit;
+              return <circle key={i} cx={S / 2} cy={S / 2} r={r} fill="none" stroke={ok ? UI.gold : UI.chip} strokeWidth="6" strokeLinecap="round"
+                strokeDasharray={`${seg - 14} ${len - seg + 14}`} strokeDashoffset={-(i * seg + 7)} />;
+            })}
+          </svg>
+          <span style={{ position: "absolute", inset: 28, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Stamp letter={heroHas ? heroGrade.letter : "—"} size={152} dim={!heroHas} />
+          </span>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
-          <div style={{ minWidth: 52, fontSize: 10, color: "#4a4a4a" }}>{lastLabel}</div>
-          <div style={{ display: "flex", gap: 3 }}>{lastDaily.map((d, i) => <div key={i} style={{ width: 12, height: 12, borderRadius: 3, background: d.has ? (d[field] ? `${color}55` : `${color}15`) : "rgba(42,42,42,0.3)" }} />)}</div>
-          <span style={{ fontSize: 12, fontFamily: "monospace", color: "#4a4a4a", minWidth: 28, textAlign: "right" }}>{lastDays}/{lastN}</span>
+        <div style={{ fontSize: UI.fs.lg - 1, fontWeight: 600, marginTop: 16 }}>
+          지난 주 성적 <span style={{ color: heroHas ? UI.gold : UI.muted }}>{heroHas ? heroGrade.letter : "기록 없음"}</span>
+          {heroHas && <span style={{ fontSize: UI.fs.sm, color: UI.muted, fontWeight: 400, ...NUM }}>{` · ${heroWeek.n}일 기록`}</span>}
         </div>
-        <div style={{ display: "flex", gap: 3, marginLeft: 60, marginTop: 2 }}>
-          {["월", "화", "수", "목", "금", "토", "일"].map(l => <span key={l} style={{ width: 12, fontSize: 8, color: "#4a4a4a", textAlign: "center" }}>{l}</span>)}
+        <div style={{ fontSize: UI.fs.sm, color: UI.muted, marginTop: 4 }}>바깥 조각 7개 = 월~일, 금색은 단백질과 섭취를 둘 다 지킨 날</div>
+        <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap", marginTop: 16 }}>
+          <Chip background={UI.tile} color={UI.text} style={{ height: 36, padding: "0 14px", fontSize: UI.fs.md, ...NUM }}>{`이번 주 ${weeklyReport.dayIdx + 1}/7일째`}</Chip>
+          <Chip background={UI.tile} color={UI.sub} style={{ height: 36, padding: "0 14px", fontSize: UI.fs.md }}>등급은 월요일 0시 공개</Chip>
         </div>
+      </div>
+    );
+  })();
+
+  // ── 기간별 체성분 변화 ──
+  const summaryBanner = (
+    <div style={{ marginBottom: 32 }}>
+      <SectionHeader right={periodSummary ? `${periodSummary.dateLabel} · 측정 ${periodSummary.cnt}회` : null}>기간별 체성분 변화</SectionHeader>
+      <Seg label="체성분 변화 기간" h={32} value={summaryPeriod} onPick={setSummaryPeriod} items={[["1w", "1주"], ["1m", "1개월"], ["3m", "3개월"], ["all", "전체"]]} />
+      {periodSummary ? (<>
+        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          {[
+            { label: "체중", delta: periodSummary.dW, unit: "kg", good: periodSummary.gW, key: "weight", from: periodSummary.from.weight, to: periodSummary.to.weight },
+            { label: "체지방률", delta: periodSummary.dF, unit: "%p", good: periodSummary.gF, key: "fatPct", from: periodSummary.from.fatPct, to: periodSummary.to.fatPct },
+            { label: "골격근", delta: periodSummary.dM, unit: "kg", good: periodSummary.gM, key: "muscle", from: periodSummary.from.muscle, to: periodSummary.to.muscle },
+          ].map((x) => {
+            const sp = sparklinePath(periodSummary.spark, x.key, 80, 28);
+            const c = x.good && x.delta !== 0 ? UI.gold : UI.text;
+            return (
+              <Tile key={x.key} padding="16px 10px 12px" style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+                <div style={{ fontSize: UI.fs.sm, color: UI.sub }}>{x.label}</div>
+                <div style={{ fontSize: 22, fontWeight: 600, margin: "4px 0 6px", color: c, ...NUM }}>
+                  {x.delta >= 0 ? "+" : ""}{x.delta}<span style={{ fontSize: UI.fs.xs, color: UI.muted, fontWeight: 400 }}>{x.unit}</span>
+                </div>
+                {sp.full && (
+                  <svg width="100%" height="28" viewBox="0 0 80 28" preserveAspectRatio="none" aria-hidden="true" style={{ display: "block", overflow: "visible" }}>
+                    <polyline points={sp.full} fill="none" stroke={UI.fill} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    <polyline points={sp.recent} fill="none" stroke={c} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                  </svg>
+                )}
+                <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: UI.fs.xs, ...NUM }}>
+                  <span style={{ color: UI.muted }}>{x.from}</span>
+                  <span style={{ color: UI.text, fontWeight: 500 }}>{x.to}</span>
+                </div>
+              </Tile>
+            );
+          })}
+        </div>
+        <div style={{ fontSize: UI.fs.md, color: UI.sub, lineHeight: 1.7, margin: "12px 4px 0" }}>{periodSummary.status}</div>
+      </>) : (
+        <Tile style={{ marginTop: 12, textAlign: "center", padding: 24 }}>
+          {bodyLog.length < 2
+            ? <div style={{ fontSize: UI.fs.base, color: UI.sub, lineHeight: 1.6 }}>체성분 2회 이상 측정하면 변화가 표시됩니다<br/><span style={{ fontSize: UI.fs.sm, color: UI.muted, ...NUM }}>현재 {bodyLog.length}회 · {totalDays}일 기록</span></div>
+            : <div style={{ fontSize: UI.fs.base, color: UI.sub }}>선택 기간에 측정 데이터가 부족합니다</div>
+          }
+        </Tile>
+      )}
+    </div>
+  );
+
+  // ── 주간 성적표: 핵심 지표 한 줄(요일 점 7개 + 이번/전주 개수) ──
+  const MatrixRow = ({ label, field, thisDays, lastDays, thisN, lastN }) => {
+    const delta = thisDays - lastDays;
+    return (
+      <div style={{ padding: "12px 0" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+          <span style={{ fontSize: UI.fs.md, color: UI.sub }}>{label}</span>
+          <span style={{ fontSize: UI.fs.md, whiteSpace: "nowrap", ...NUM }}>
+            <b style={{ fontWeight: 600 }}>{thisDays}/{thisN}</b>
+            {lastN > 0 && delta !== 0 && <span style={{ fontSize: UI.fs.xs, marginLeft: 6, color: delta > 0 ? UI.gold : UI.muted }}>{delta > 0 ? "+" : "−"}{Math.abs(delta)}</span>}
+          </span>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", marginTop: 8 }}>
+          <span style={{ width: 52, fontSize: UI.fs.xs, color: UI.muted }}>{weekName(weekOffset)}</span>
+          {weeklyReport.tw.daily.map((d, i) => {
+            // 오늘 점은 미완성 — 점선 테두리로 "진행 중"
+            const st = d.isToday && d.has ? { border: `2px dashed ${UI.gold}` } : d.has ? (d[field] ? { background: UI.gold } : { border: `2px solid ${UI.fill}` }) : { border: `2px dashed ${UI.chip}` };
+            return <span key={i} style={{ flex: 1, display: "flex", justifyContent: "center" }}><span style={{ width: 18, height: 18, borderRadius: 9, boxSizing: "border-box", ...st }} /></span>;
+          })}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", marginTop: 6 }}>
+          <span style={{ width: 52, fontSize: UI.fs.xs, color: UI.muted }}>{prevWeekName(weekOffset)}</span>
+          {weeklyReport.lw.daily.map((d, i) => (
+            <span key={i} style={{ flex: 1, display: "flex", justifyContent: "center" }}>
+              <span style={{ width: 10, height: 10, borderRadius: 5, background: d.has ? (d[field] ? "rgba(212,175,55,0.5)" : UI.fill) : "transparent", border: d.has ? "none" : `1.5px dashed ${UI.chip}`, boxSizing: "border-box" }} />
+            </span>
+          ))}
+        </div>
+        <div style={{ textAlign: "right", fontSize: UI.fs.xs, color: UI.muted, marginTop: 4, ...NUM }}>{prevWeekName(weekOffset)} <span>{lastDays}/{lastN}</span></div>
       </div>
     );
   };
 
-  const tabBtn = (key, label) => ({ flex: 1, padding: "10px 0", fontSize: 13, fontWeight: 500, background: statsTab === key ? THEME.gold : "transparent", color: statsTab === key ? "#141414" : THEME.sub, border: `1px solid ${THEME.borderLight}`, cursor: "pointer", transition: "all 0.15s" });
-
-  // ── 가로모드 표시 재배치용 블록 추출 — 내부 계산·판정·조건부 렌더 무변경 ──
-  // 기간별 체성분 변화 배너
-  const summaryBanner = (
-      <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, overflow: "hidden", marginBottom: 14 }}>
-        <div style={{ display: "flex", borderBottom: "0.5px solid rgba(255,255,255,0.06)" }}>
-          {[["1w", "1주"], ["1m", "1개월"], ["3m", "3개월"], ["all", "전체"]].map(([k, l]) => (
-            <button key={k} onClick={() => setSummaryPeriod(k)} style={pTabStyle(k)}>{l}</button>
-          ))}
+  const reportSection = (<>
+    {/* 주차 고르기 — 화살표 + 최근 8주 점 */}
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <IconButton icon="left" label="이전 주" disabled={weekOffset <= -7} onClick={() => setWeekOffset(Math.max(-7, weekOffset - 1))} />
+      <div style={{ flex: 1, textAlign: "center" }}>
+        <div style={{ fontSize: UI.fs.base, fontWeight: 600, ...NUM }}>{weekName(weekOffset)} <span style={{ color: UI.muted, fontWeight: 400, fontSize: UI.fs.sm }}>{weeklyReport.weekLabel}</span></div>
+        <div style={{ display: "flex", gap: 4, justifyContent: "center", marginTop: 6 }}>
+          {weekHistory.map((w) => {
+            const sel = w.offset === weekOffset;
+            const bg = !w.hasData ? "transparent" : w.isInProgress ? UI.chip : gradeTone(w.grade.letter);
+            return (
+              <button key={w.offset} type="button" onClick={() => setWeekOffset(w.offset)} aria-pressed={sel}
+                aria-label={`${w.dateRange} · ${w.isInProgress ? "진행 중" : w.grade.letter}`} title={`${w.dateRange} · ${w.isInProgress ? "진행 중" : w.grade.letter}`}
+                style={{ width: 28, height: 28, padding: 0, border: "none", background: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <span style={{ width: 18, height: 18, borderRadius: 9, boxSizing: "border-box", background: bg,
+                  border: sel ? `2px solid ${UI.text}` : !w.hasData || w.isInProgress ? `1.5px dashed ${UI.fill}` : "none" }} />
+              </button>
+            );
+          })}
         </div>
-        <div style={{ padding: "14px 16px 12px" }}>
-          {periodSummary ? (<>
-            <div style={{ fontSize: 10, color: "#4a4a4a", marginBottom: 10, textAlign: "right" }}>{periodSummary.dateLabel} · 측정 {periodSummary.cnt}회</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
-              {[
-                { label: "체중", delta: periodSummary.dW, unit: "kg", good: periodSummary.gW, key: "weight", from: periodSummary.from.weight, to: periodSummary.to.weight, color: periodSummary.gW ? "#5a9e6f" : "#e05252", goodDir: "down" },
-                { label: "체지방률", delta: periodSummary.dF, unit: "%p", good: periodSummary.gF, key: "fatPct", from: periodSummary.from.fatPct, to: periodSummary.to.fatPct, color: periodSummary.gF ? "#5a9e6f" : "#e05252", goodDir: "down" },
-                { label: "골격근", delta: periodSummary.dM, unit: "kg", good: periodSummary.gM, key: "muscle", from: periodSummary.from.muscle, to: periodSummary.to.muscle, color: periodSummary.gM ? "#5a9e6f" : "#e05252", goodDir: "up" },
-              ].map((x, i) => {
-                const sp = sparklinePath(periodSummary.spark, x.key);
-                const dimColor = x.color + "40";
-                return (
-                  <div key={i} style={{ background: "#252525", borderRadius: 10, padding: 10, textAlign: "center" }}>
-                    <div style={{ fontSize: 9, color: "#707070", marginBottom: 4 }}>{x.label}</div>
-                    <div style={{ fontSize: 22, fontWeight: 600, fontFamily: "monospace", color: x.color }}>{x.delta >= 0 ? "+" : ""}{x.delta}</div>
-                    <div style={{ fontSize: 9, color: "#4a4a4a", margin: "2px 0" }}>{x.unit}</div>
-                    <svg width="60" height="22" viewBox="0 0 60 22" style={{ display: "block", margin: "6px auto 0" }}>
-                      <polyline points={sp.full} fill="none" stroke={dimColor} strokeWidth="1.5" strokeLinecap="round" />
-                      <polyline points={sp.recent} fill="none" stroke={x.color} strokeWidth="2" strokeLinecap="round" />
-                      <circle cx={sp.lastX} cy={sp.lastY} r="2" fill={x.color} />
-                    </svg>
-                    <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
-                      <span style={{ fontSize: 9, color: "#4a4a4a" }}>{x.from}</span>
-                      <span style={{ fontSize: 9, color: x.color, fontWeight: 500 }}>{x.to}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div style={{ marginTop: 10, background: `${periodSummary.sColor}0F`, border: `0.5px solid ${periodSummary.sColor}25`, borderRadius: 8, padding: "10px 12px" }}>
-              <span style={{ fontSize: 11.5, color: periodSummary.sColor, lineHeight: 1.6 }}>{periodSummary.status}</span>
-            </div>
-          </>) : (
-            <div style={{ textAlign: "center", padding: 20 }}>
-              {bodyLog.length < 2
-                ? <div style={{ fontSize: 12, color: "#4a4a4a" }}>체성분 2회 이상 측정하면 변화가 표시됩니다<br/><span style={{ fontSize: 11, color: "#707070", marginTop: 4, display: "inline-block" }}>현재 {bodyLog.length}회 · {totalDays}일 기록</span></div>
-                : <div style={{ fontSize: 12, color: "#4a4a4a" }}>선택 기간에 측정 데이터가 부족합니다</div>
-              }
-            </div>
-          )}
-        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", maxWidth: 240, margin: "2px auto 0", fontSize: UI.fs.xs, color: UI.muted }}><span>7주 전</span><span>이번 주</span></div>
       </div>
+      <IconButton icon="right" label="다음 주" disabled={weekOffset >= 0} onClick={() => setWeekOffset(Math.min(0, weekOffset + 1))} />
+    </div>
+
+    {/* 두 도장: 앞 주 확정 · 이 주(이번 주는 월요일 0시 공개) */}
+    <Tile style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 12 }}>
+      <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+        <Stamp letter={weeklyReport.lw.n > 0 ? weeklyReport.lg.letter : "—"} size={56} dim={weeklyReport.lw.n === 0} />
+        <span style={{ minWidth: 0 }}>
+          <span style={{ fontSize: UI.fs.sm, color: UI.sub, display: "block" }}>{prevWeekName(weekOffset)}</span>
+          <span style={{ fontSize: UI.fs.sm, ...NUM }}>{weeklyReport.lw.n > 0 ? `${weeklyReport.lw.n}일 기록` : "기록 없음"}</span>
+        </span>
+      </div>
+      <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+        {weeklyReport.isComplete ? <Stamp letter={weeklyReport.tw.n > 0 ? weeklyReport.tg.letter : "—"} size={56} dim={weeklyReport.tw.n === 0} /> : <Stamp letter="?" size={56} dim />}
+        <span style={{ minWidth: 0 }}>
+          <span style={{ fontSize: UI.fs.sm, color: UI.sub, display: "block" }}>{weekName(weekOffset)}</span>
+          <span style={{ fontSize: UI.fs.sm, ...NUM }}>
+            {weekOffset === 0 && `진행 중 ${weeklyReport.dayIdx + 1}/7일`}
+            {weeklyReport.isComplete && weeklyReport.tw.n > 0 && `완료 ${weeklyReport.tw.n}일`}
+            {weeklyReport.isComplete && weeklyReport.tw.n === 0 && "기록 없음"}
+          </span>
+        </span>
+      </div>
+    </Tile>
+    {weekOffset === 0 && <div style={{ textAlign: "center", marginTop: 8, fontSize: UI.fs.sm, color: UI.muted }}>이번 주 등급은 월요일 0시에 공개</div>}
+
+    {/* 코칭 */}
+    {weeklyReport.coaching && (
+      <Tile style={{ marginTop: 12 }}>
+        <div style={{ fontSize: UI.fs.sm, color: UI.gold, fontWeight: 600, marginBottom: 6 }}>{weekOffset === 0 ? (weeklyReport.showFinal ? "이번 주 코칭" : "중간 점검 코칭") : `${weekOffset === -1 ? "지난 주" : Math.abs(weekOffset) + "주 전"} 코칭`}</div>
+        <div style={{ fontSize: UI.fs.base, color: UI.text, lineHeight: 1.7 }}>{weeklyReport.coaching}</div>
+      </Tile>
+    )}
+
+    {/* 핵심 지표 달성률 */}
+    <SectionHeader style={{ marginTop: 24 }} right={`${weekName(weekOffset)} · ${prevWeekName(weekOffset)} 비교`}>핵심 지표 달성률</SectionHeader>
+    <Tile style={{ padding: "4px 20px 12px" }}>
+      <div style={{ display: "flex", paddingLeft: 52, paddingTop: 12 }}>{["월", "화", "수", "목", "금", "토", "일"].map(l => <span key={l} style={{ flex: 1, textAlign: "center", fontSize: UI.fs.xs, color: UI.muted }}>{l}</span>)}</div>
+      <MatrixRow label={`단백질 목표 (${targets.p}g+)`} field="pHit" thisDays={weeklyReport.tw.pDays} lastDays={weeklyReport.lw.pDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
+      <div style={{ height: 1, background: UI.line }} />
+      <MatrixRow label={mode === "maintain" ? `섭취 목표 달성 (${targets.k}kcal + 운동100%)` : `섭취 목표 달성 (그날 기준 · 휴식일 ${REST_K.toLocaleString()})`} field="dHit" thisDays={weeklyReport.tw.dDays} lastDays={weeklyReport.lw.dDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
+      <div style={{ height: 1, background: UI.line }} />
+      <MatrixRow label="운동 실행 (주 4회+ 목표)" field="eHit" thisDays={weeklyReport.tw.eDays} lastDays={weeklyReport.lw.eDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
+      <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 4 }}>금색 = 달성 · 빈 원 = 미달 · 점선 = 기록 없음·진행 중</div>
+    </Tile>
+
+    {/* 주간 평균 */}
+    {weeklyReport.tw.n > 0 && (<>
+      <SectionHeader style={{ marginTop: 24 }} right="하루 평균">주간 평균</SectionHeader>
+      <div style={{ display: "flex", gap: 8 }}>
+        {[
+          { l: "단백질", v: weeklyReport.tw.avgP, u: "g", lv: weeklyReport.lw.avgP },
+          { l: "칼로리", v: weeklyReport.tw.avgK, u: "kcal", lv: weeklyReport.lw.avgK },
+          { l: "운동소모", v: weeklyReport.tw.avgEx, u: "kcal", lv: weeklyReport.lw.avgEx },
+        ].map((x) => {
+          const d = weeklyReport.lw.n > 0 ? x.v - x.lv : null;
+          const good = d !== null && ((x.l === "칼로리" && d < 0) || (x.l !== "칼로리" && d > 0));
+          return (
+            <Tile key={x.l} style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: UI.fs.sm, color: UI.sub }}>{x.l}</div>
+              <div style={{ fontSize: 18, fontWeight: 600, marginTop: 4, whiteSpace: "nowrap", ...NUM }}>{x.v.toLocaleString()}<span style={{ fontSize: UI.fs.xs, color: UI.muted, fontWeight: 400 }}> {x.u}</span></div>
+              {d !== null && d !== 0 && <div style={{ fontSize: UI.fs.xs, marginTop: 4, color: good ? UI.gold : UI.muted, ...NUM }}>전주보다 {d > 0 ? "+" : "−"}{Math.abs(d).toLocaleString()}</div>}
+            </Tile>
+          );
+        })}
+      </div>
+    </>)}
+
+    {weeklyReport.tw.n === 0 && (
+      <div style={{ textAlign: "center", padding: 32, color: UI.muted, fontSize: UI.fs.base }}>이번 주 기록이 아직 없습니다. 식단·운동을 기록해 보세요</div>
+    )}
+  </>);
+
+  // ── 나의 인사이트 ──
+  const numDot = (n, gold) => (
+    <span style={{ width: 28, height: 28, borderRadius: 14, background: gold ? UI.gold : UI.chip, color: gold ? UI.bg : UI.text, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: UI.fs.md, fontWeight: 600, flexShrink: 0, ...NUM }}>{n}</span>
+  );
+  const rankRows = (items, valueOf) => items.map((it, i) => {
+    const max = items[0].count || 1;
+    return (
+      <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 44, borderTop: i ? `1px solid ${UI.line}` : "none" }}>
+        <span style={{ width: 20, fontSize: UI.fs.base, fontWeight: 600, color: i === 0 ? UI.gold : UI.muted, ...NUM }}>{i + 1}</span>
+        <span style={{ flex: 1, fontSize: UI.fs.base, minWidth: 0 }}>{it.name}</span>
+        <span style={{ width: 72, height: 8, borderRadius: 4, background: UI.chip, overflow: "hidden" }}><span style={{ display: "block", width: (it.count / max * 100) + "%", height: "100%", borderRadius: 4, background: i === 0 ? UI.gold : UI.fill }} /></span>
+        <span style={{ width: 52, textAlign: "right", fontSize: UI.fs.sm, color: UI.sub, ...NUM }}>{valueOf(it)}</span>
+      </div>
+    );
+  });
+  const story = (n, title, body, last) => (
+    <div style={{ display: "flex", gap: 12, paddingBottom: last ? 0 : 16 }}>
+      {numDot(n)}
+      <span style={{ flex: 1, minWidth: 0 }}><span style={{ fontSize: UI.fs.md, fontWeight: 600, display: "block", marginBottom: 4 }}>{title}</span><span style={{ fontSize: UI.fs.md, color: UI.sub, lineHeight: 1.6 }}>{body}</span></span>
+    </div>
   );
 
-  // 서브탭 바 + 선택된 서브탭 콘텐츠 (주간 성적표 / 나의 인사이트 / 커뮤니티)
-  const subTabsSection = (
-    <>
-      {/* 탭 전환 */}
-      <div style={{ display: "flex", gap: 0, marginBottom: 14, borderRadius: 8, overflow: "hidden" }}>
-        <button onClick={() => setStatsTab("report")} style={{ ...tabBtn("report"), borderRadius: "8px 0 0 8px" }}>주간 성적표</button>
-        <button onClick={() => setStatsTab("insight")} style={{ ...tabBtn("insight"), borderRadius: 0 }}>나의 인사이트</button>
-        <button onClick={() => setStatsTab("community")} style={{ ...tabBtn("community"), borderRadius: "0 8px 8px 0" }}>커뮤니티</button>
+  const insightSection = (<>
+    {/* 분석 기간 — 버튼 4개(문서 §3-1: 슬라이더 대신) */}
+    <div style={{ display: "flex", justifyContent: "space-between", fontSize: UI.fs.sm, color: UI.sub, margin: "0 4px 8px" }}>
+      <span>분석 기간</span>
+      <span>{periodOptions[analysisPeriodIdx].hint}{patternAnalysis ? ` · ${patternAnalysis.weekCount}주 데이터 분석` : ""}</span>
+    </div>
+    <Seg label="분석 기간" h={32} value={analysisPeriodIdx} onPick={setAnalysisPeriodIdx} items={periodOptions.map(p => [p.idx, p.label])} />
+
+    {patternAnalysis && (<>
+      <SectionHeader style={{ marginTop: 24 }} right={`${patternAnalysis.period.label} 기준`}>패턴 분석</SectionHeader>
+      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+        {[{ k: "compare", l: "비교" }, { k: "food", l: "음식" }, { k: "exercise", l: "운동" }, { k: "formula", l: "공식" }].map(t => (
+          <PillButton key={t.k} tone={analysisCategory === t.k ? "solid" : "soft"} size="sm" aria-pressed={analysisCategory === t.k} onClick={() => setAnalysisCategory(t.k)}
+            style={{ flex: 1, height: 40, borderRadius: 20, color: analysisCategory === t.k ? UI.bg : UI.sub, fontWeight: analysisCategory === t.k ? 600 : 500 }}>{t.l}</PillButton>
+        ))}
       </div>
-
-      {/* ═══ 주간 성적표 ═══ */}
-      {statsTab === "report" && (<>
-        {/* 점 인디케이터 (최근 8주 등급 트렌드) */}
-        <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 10, padding: "10px 12px", marginBottom: 10 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <span style={{ fontSize: 10, color: "#707070" }}>주차 선택</span>
-            <span style={{ fontSize: 10, color: "#d4af37" }}>
-              {weekOffset === 0 ? "이번 주" : weekOffset === -1 ? "지난 주" : `${Math.abs(weekOffset)}주 전`} · {weeklyReport.weekLabel}
-            </span>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
-            {weekHistory.map((w, i) => {
-              const isSelected = w.offset === weekOffset;
-              const dotColor = !w.hasData ? "#252525" : w.isInProgress ? "#4a4a4a" : w.grade.color;
-              return (
-                <div key={i} onClick={() => setWeekOffset(w.offset)}
-                  style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", cursor: "pointer", padding: "4px 0" }}
-                  title={`${w.dateRange} · ${w.isInProgress ? "진행 중" : w.grade.letter}`}>
-                  <div style={{
-                    width: isSelected ? 14 : 10,
-                    height: isSelected ? 14 : 10,
-                    borderRadius: "50%",
-                    background: isSelected ? "#d4af37" : `${dotColor}99`,
-                    border: isSelected ? "2px solid #fff" : w.isInProgress ? "1.5px dashed #4a4a4a" : "none",
-                    boxShadow: isSelected ? "0 0 8px rgba(212,175,55,0.4)" : "none",
-                    transition: "all 0.2s"
-                  }} />
-                </div>
-              );
-            })}
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
-            <span style={{ fontSize: 8, color: "#555" }}>7주 전</span>
-            <span style={{ fontSize: 8, color: "#555" }}>이번 주</span>
-          </div>
-        </div>
-
-        {/* 헤더: 지난 주 확정 + 이번 주 등급 (일요일 공개) */}
-        <div style={{ background: "#1e1e1e", border: `1px solid ${weeklyReport.isComplete ? "rgba(212,175,55,0.3)" : "rgba(255,255,255,0.06)"}`, borderRadius: 16, padding: 16, marginBottom: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 11, color: "#707070" }}>{weeklyReport.weekLabel}</div>
-              <div style={{ fontSize: 16, fontWeight: 600, color: "#f5f5f0", marginTop: 2 }}>주간 성적표</div>
-              {weekOffset === 0 && <div style={{ fontSize: 10, color: "#4a8fc9", marginTop: 4 }}>진행 중 · {weeklyReport.dayIdx + 1}/7일</div>}
-              {weeklyReport.isComplete && weeklyReport.tw.n > 0 && <div style={{ fontSize: 10, color: "#5a9e6f", marginTop: 4 }}>완료 · {weeklyReport.tw.n}일 기록</div>}
-              {weeklyReport.isComplete && weeklyReport.tw.n === 0 && <div style={{ fontSize: 10, color: "#555", marginTop: 4 }}>기록 없음</div>}
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              {weeklyReport.lw.n > 0 && (
-                <div style={{ textAlign: "center" }}>
-                  <div style={{ fontSize: 9, color: "#555", marginBottom: 2 }}>{weekOffset === 0 ? "지난 주" : weekOffset === -1 ? "지지난 주" : `${Math.abs(weekOffset) + 1}주 전`}</div>
-                  <div style={{ width: 36, height: 36, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, fontWeight: 600, fontFamily: "monospace", border: `2px solid ${weeklyReport.lg.color}55`, color: weeklyReport.lg.color, opacity: weeklyReport.isComplete ? 0.5 : 1 }}>{weeklyReport.lg.letter}</div>
-                </div>
-              )}
-              <div style={{ textAlign: "center" }}>
-                <div style={{ fontSize: 9, color: weeklyReport.isComplete ? "#d4af37" : "#555", marginBottom: 2 }}>{weekOffset === 0 ? "이번 주" : weekOffset === -1 ? "지난 주" : `${Math.abs(weekOffset)}주 전`}</div>
-                {weeklyReport.isComplete ? (
-                  <div style={{ width: 48, height: 48, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22, fontWeight: 700, fontFamily: "monospace", border: `2px solid ${weeklyReport.tg.color}`, background: `${weeklyReport.tg.color}15`, color: weeklyReport.tg.color }}>{weeklyReport.tg.letter}</div>
-                ) : (
-                  <div style={{ width: 48, height: 48, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, fontWeight: 600, border: "2px dashed #4a4a4a", color: "#4a4a4a" }}>?</div>
-                )}
-              </div>
-            </div>
-          </div>
-          {weekOffset === 0 && <div style={{ textAlign: "center", marginTop: 10, fontSize: 10, color: "#555" }}>이번 주 등급은 월요일 0시에 공개!</div>}
-        </div>
-
-        {/* 코칭 (헤더 바로 아래) */}
-        {weeklyReport.coaching && (
-          <div style={{ background: "rgba(212,175,55,0.06)", border: "1px solid rgba(212,175,55,0.15)", borderRadius: 12, padding: 12, marginBottom: 12 }}>
-            <div style={{ fontSize: 10, color: "#d4af37", fontWeight: 600, marginBottom: 4 }}>{weekOffset === 0 ? (weeklyReport.showFinal ? "이번 주 코칭" : "중간 점검 코칭") : `${weekOffset === -1 ? "지난 주" : Math.abs(weekOffset) + "주 전"} 코칭`}</div>
-            <div style={{ fontSize: 11.5, color: "#d4af37", lineHeight: 1.6 }}>{weeklyReport.coaching}</div>
-          </div>
-        )}
-
-        {/* 도트매트릭스 비교 */}
-        <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12 }}>
-          <div style={{ fontSize: 13, color: "#707070", marginBottom: 12 }}>핵심 지표 달성률</div>
-          <DotMatrix label={`단백질 목표 (${targets.p}g+)`} thisDaily={weeklyReport.tw.daily} lastDaily={weeklyReport.lw.daily} field="pHit" color="#5a9e6f" thisDays={weeklyReport.tw.pDays} lastDays={weeklyReport.lw.pDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
-          <div style={{ height: 1, background: "rgba(255,255,255,0.04)", margin: "4px 0 14px" }} />
-          <DotMatrix label={mode === "maintain" ? `섭취 목표 달성 (${targets.k}kcal + 운동100%)` : `섭취 목표 달성 (그날 기준 · 휴식일 ${REST_K.toLocaleString()})`} thisDaily={weeklyReport.tw.daily} lastDaily={weeklyReport.lw.daily} field="dHit" color="#d4af37" thisDays={weeklyReport.tw.dDays} lastDays={weeklyReport.lw.dDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
-          <div style={{ height: 1, background: "rgba(255,255,255,0.04)", margin: "4px 0 14px" }} />
-          <DotMatrix label="운동 실행 (주 4회+ 목표)" thisDaily={weeklyReport.tw.daily} lastDaily={weeklyReport.lw.daily} field="eHit" color="#4a8fc9" thisDays={weeklyReport.tw.eDays} lastDays={weeklyReport.lw.eDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
-        </div>
-
-        {/* 주간 평균 수치 */}
-        {weeklyReport.tw.n > 0 && (
-          <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12 }}>
-            <div style={{ fontSize: 13, color: "#707070", marginBottom: 10 }}>주간 평균</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
-              {[
-                { l: "단백질", v: weeklyReport.tw.avgP, u: "g", c: "#4a8fc9", lv: weeklyReport.lw.avgP },
-                { l: "칼로리", v: weeklyReport.tw.avgK, u: "kcal", c: "#5a9e6f", lv: weeklyReport.lw.avgK },
-                { l: "운동소모", v: weeklyReport.tw.avgEx, u: "kcal", c: "#4a8fc9", lv: weeklyReport.lw.avgEx },
-              ].map((x, i) => {
-                const d = weeklyReport.lw.n > 0 ? x.v - x.lv : null;
-                return (
-                  <div key={i} style={{ background: "#252525", borderRadius: 8, padding: 10, textAlign: "center" }}>
-                    <div style={{ fontSize: 10, color: "#707070" }}>{x.l}</div>
-                    <div style={{ fontSize: 16, fontWeight: 500, fontFamily: "monospace", color: "#f5f5f0", marginTop: 2 }}>{x.v.toLocaleString()}</div>
-                    <div style={{ fontSize: 10, color: "#707070" }}>{x.u}</div>
-                    {d !== null && d !== 0 && <div style={{ fontSize: 10, fontFamily: "monospace", marginTop: 4, color: ((x.l === "칼로리" && d < 0) || (x.l !== "칼로리" && d > 0)) ? "#5a9e6f" : "#e05252" }}>{d > 0 ? "+" : ""}{d}</div>}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {weeklyReport.tw.n === 0 && (
-          <div style={{ textAlign: "center", padding: 32, color: "#4a4a4a", fontSize: 13 }}>이번 주 기록이 아직 없습니다. 식단/운동을 기록해보세요!</div>
-        )}
-      </>)}
-
-      {/* ═══ 나의 인사이트 ═══ */}
-      {statsTab === "insight" && (<>
-        {/* 패턴 분석 (슬라이더 + 스토리) */}
-        {patternAnalysis && (
-          <div style={{ background: "#1e1e1e", border: "1px solid rgba(212,175,55,0.25)", borderRadius: 16, padding: 14, marginBottom: 12 }}>
-            {/* 헤더 */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: "#f5f5f0" }}>📊 패턴 분석</div>
-              <div style={{ fontSize: 9, color: "#707070" }}>{patternAnalysis.weekCount}주 데이터 분석</div>
-            </div>
-
-            {/* 슬라이더 (분석 기간) */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
-              <span style={{ fontSize: 9, color: "#707070" }}>분석 기간</span>
-              <span style={{ fontSize: 14, color: "#d4af37", fontWeight: 600 }}>{patternAnalysis.period.label}</span>
-            </div>
-            <div style={{ position: "relative", height: 28, display: "flex", alignItems: "center", marginBottom: 4 }}>
-              <div style={{ position: "absolute", left: 12, right: 12, height: 3, background: "#252525", borderRadius: 2 }} />
-              <div style={{ position: "absolute", left: 12, width: `calc((100% - 24px) * ${analysisPeriodIdx / 3})`, height: 3, background: "linear-gradient(90deg, #5a9e6f, #d4af37)", borderRadius: 2 }} />
-              {[0, 1, 2, 3].map(i => (
-                <div key={i} onClick={() => setAnalysisPeriodIdx(i)}
-                  style={{
-                    position: "absolute",
-                    left: `calc(12px + (100% - 24px) * ${i / 3} - 12px)`,
-                    width: 24, height: 24,
-                    borderRadius: "50%",
-                    background: i === analysisPeriodIdx ? "#1e1e1e" : "transparent",
-                    border: i === analysisPeriodIdx ? "2px solid #d4af37" : i < analysisPeriodIdx ? "2px solid #5a9e6f" : "2px solid #4a4a4a",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    cursor: "pointer",
-                    boxShadow: i === analysisPeriodIdx ? "0 0 12px rgba(212,175,55,0.3)" : "none",
-                    transition: "all 0.2s"
-                  }}>
-                  {i === analysisPeriodIdx && <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#d4af37" }} />}
-                </div>
-              ))}
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#555", padding: "0 4px" }}>
-              {periodOptions.map(p => <span key={p.idx} style={{ color: p.idx === analysisPeriodIdx ? "#d4af37" : "#555" }}>{p.label}</span>)}
-            </div>
-            <div style={{ fontSize: 9, color: "#707070", textAlign: "center", marginTop: 4, fontStyle: "italic" }}>{patternAnalysis.period.hint}</div>
-
-            {/* 분석 항목 토글 */}
-            <div style={{ display: "flex", gap: 3, marginTop: 12, marginBottom: 16 }}>
-              {[
-                { k: "compare", l: "📅 비교" },
-                { k: "food", l: "🍱 음식" },
-                { k: "exercise", l: "💪 운동" },
-                { k: "formula", l: "🎯 공식" },
-              ].map(t => (
-                <button key={t.k} onClick={() => setAnalysisCategory(t.k)}
-                  style={{
-                    flex: 1, padding: 6, fontSize: 10,
-                    background: analysisCategory === t.k ? "rgba(212,175,55,0.15)" : "#252525",
-                    border: analysisCategory === t.k ? "1px solid #d4af37" : "1px solid transparent",
-                    borderRadius: 4,
-                    color: analysisCategory === t.k ? "#d4af37" : "#999",
-                    fontWeight: analysisCategory === t.k ? 500 : 400,
-                    cursor: "pointer"
-                  }}>{t.l}</button>
-              ))}
-            </div>
-
-            {/* 스토리 타임라인 */}
-            {analysisCategory === "compare" && (
-              <>
-                <div style={{ position: "relative", paddingLeft: 22, marginBottom: 12, borderLeft: "2px solid #d4af37" }}>
-                  <div style={{ position: "absolute", left: -7, top: 0, width: 12, height: 12, borderRadius: "50%", background: "#d4af37" }} />
-                  <div style={{ fontSize: 9, color: "#d4af37", marginBottom: 2 }}>단계 1</div>
-                  <div style={{ fontSize: 12, color: "#f5f5f0", fontWeight: 500, marginBottom: 6 }}>잘 빠진 주는?</div>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <div style={{ flex: 1, background: "rgba(90,158,111,0.08)", border: "1px solid rgba(90,158,111,0.2)", borderRadius: 6, padding: 8, textAlign: "center" }}>
-                      <div style={{ fontSize: 8, color: "#5a9e6f" }}>최고</div>
-                      <div style={{ fontSize: 10, color: "#f5f5f0", marginTop: 2 }}>{patternAnalysis.bestWeek.weekStart.slice(5)} 주</div>
-                      <div style={{ fontSize: 11, color: "#5a9e6f", marginTop: 2, fontWeight: 500 }}>{patternAnalysis.bestWeek.fatDelta > 0 ? "+" : ""}{patternAnalysis.bestWeek.fatDelta.toFixed(1)}%</div>
-                    </div>
-                    <div style={{ flex: 1, background: "rgba(224,82,82,0.08)", border: "1px solid rgba(224,82,82,0.2)", borderRadius: 6, padding: 8, textAlign: "center" }}>
-                      <div style={{ fontSize: 8, color: "#e05252" }}>정체</div>
-                      <div style={{ fontSize: 10, color: "#f5f5f0", marginTop: 2 }}>{patternAnalysis.worstWeek.weekStart.slice(5)} 주</div>
-                      <div style={{ fontSize: 11, color: "#e05252", marginTop: 2, fontWeight: 500 }}>{patternAnalysis.worstWeek.fatDelta > 0 ? "+" : ""}{patternAnalysis.worstWeek.fatDelta.toFixed(1)}%</div>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ position: "relative", paddingLeft: 22, marginBottom: 12, borderLeft: "2px solid #5a9e6f" }}>
-                  <div style={{ position: "absolute", left: -7, top: 0, width: 12, height: 12, borderRadius: "50%", background: "#5a9e6f" }} />
-                  <div style={{ fontSize: 9, color: "#5a9e6f", marginBottom: 2 }}>단계 2</div>
-                  <div style={{ fontSize: 12, color: "#f5f5f0", fontWeight: 500, marginBottom: 4 }}>식단 차이는?</div>
-                  <div style={{ background: "#252525", borderRadius: 6, padding: 8, fontSize: 10, color: "#c0b896", lineHeight: 1.7 }}>
-                    {patternAnalysis.diff.proteinDelta > 0 ? `단백질 +${patternAnalysis.diff.proteinDelta}g/일 더 섭취` : `단백질 ${patternAnalysis.diff.proteinDelta}g/일 차이`}
-                    {patternAnalysis.diff.lateDelta < 0 && <><br />야식 {Math.abs(patternAnalysis.diff.lateDelta)}회/주 줄임</>}
-                  </div>
-                </div>
-
-                <div style={{ position: "relative", paddingLeft: 22, marginBottom: 12, borderLeft: "2px solid #4a8fc9" }}>
-                  <div style={{ position: "absolute", left: -7, top: 0, width: 12, height: 12, borderRadius: "50%", background: "#4a8fc9" }} />
-                  <div style={{ fontSize: 9, color: "#4a8fc9", marginBottom: 2 }}>단계 3</div>
-                  <div style={{ fontSize: 12, color: "#f5f5f0", fontWeight: 500, marginBottom: 4 }}>운동 차이는?</div>
-                  <div style={{ background: "#252525", borderRadius: 6, padding: 8, fontSize: 10, color: "#c0b896", lineHeight: 1.7 }}>
-                    {patternAnalysis.diff.exerciseDelta > 0 ? `운동 +${patternAnalysis.diff.exerciseDelta}회/주 더 실행` : `운동 ${patternAnalysis.diff.exerciseDelta}회/주 차이`}
-                  </div>
-                </div>
-
-                <div style={{ position: "relative", paddingLeft: 22, borderLeft: "2px solid #d4af37" }}>
-                  <div style={{ position: "absolute", left: -7, top: 0, width: 12, height: 12, borderRadius: "50%", background: "#d4af37", boxShadow: "0 0 8px rgba(212,175,55,0.5)" }} />
-                  <div style={{ fontSize: 9, color: "#d4af37", marginBottom: 2 }}>결론</div>
-                  <div style={{ fontSize: 12, color: "#f5f5f0", fontWeight: 500, marginBottom: 4 }}>핵심 포인트</div>
-                  <div style={{ background: "rgba(212,175,55,0.08)", border: "1px solid rgba(212,175,55,0.2)", borderRadius: 6, padding: 8, fontSize: 10, color: "#c0b896", lineHeight: 1.7 }}>
-                    잘 빠진 주에는 단백질 평균 {patternAnalysis.formula.protein}g+, 운동 {patternAnalysis.formula.exercise}회/주를 유지했습니다.
-                  </div>
-                </div>
-              </>
-            )}
-
-            {analysisCategory === "food" && (
-              <>
-                {patternAnalysis.goodFoods.length > 0 && (
-                  <div style={{ marginBottom: 12 }}>
-                    <div style={{ fontSize: 11, color: "#5a9e6f", fontWeight: 500, marginBottom: 8 }}>🍱 효과 있던 음식 TOP {patternAnalysis.goodFoods.length}</div>
-                    {patternAnalysis.goodFoods.map((f, i) => {
-                      const max = patternAnalysis.goodFoods[0].count;
-                      return (
-                        <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: i < patternAnalysis.goodFoods.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}>
-                          <span style={{ fontSize: 11, color: i === 0 ? "#d4af37" : "#999", width: 14, textAlign: "center", fontWeight: i === 0 ? 600 : 400 }}>{i + 1}</span>
-                          <span style={{ flex: 1, fontSize: 11, color: "#f5f5f0" }}>{f.name}</span>
-                          <div style={{ width: 60, height: 5, background: "#252525", borderRadius: 3, overflow: "hidden" }}><div style={{ width: (f.count / max * 100) + "%", height: "100%", background: "#5a9e6f", borderRadius: 3 }} /></div>
-                          <span style={{ fontSize: 9, color: "#5a9e6f", width: 28, textAlign: "right" }}>{f.count}회</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-                {patternAnalysis.badFoods.length > 0 && (
-                  <div style={{ background: "rgba(224,82,82,0.04)", border: "1px solid rgba(224,82,82,0.15)", borderRadius: 8, padding: 10 }}>
-                    <div style={{ fontSize: 11, color: "#e05252", fontWeight: 500, marginBottom: 6 }}>⚠️ 주의 음식</div>
-                    <div style={{ fontSize: 10, color: "#c0b896", lineHeight: 1.7 }}>
-                      {patternAnalysis.badFoods.map(f => `${f.name} (${f.count}회)`).join(" · ")}
-                    </div>
-                    <div style={{ fontSize: 9, color: "#707070", marginTop: 4 }}>정체된 주에 자주 등장한 음식</div>
-                  </div>
-                )}
-                {patternAnalysis.goodFoods.length === 0 && patternAnalysis.badFoods.length === 0 && (
-                  <div style={{ textAlign: "center", padding: 20, color: "#555", fontSize: 11 }}>분석할 음식 데이터가 부족합니다.</div>
-                )}
-              </>
-            )}
-
-            {analysisCategory === "exercise" && (
-              <>
-                {patternAnalysis.goodExercises.length > 0 ? (
-                  <>
-                    <div style={{ fontSize: 11, color: "#4a8fc9", fontWeight: 500, marginBottom: 8 }}>💪 골격근 증가에 효과적인 운동</div>
-                    {patternAnalysis.goodExercises.map((e, i) => {
-                      const max = patternAnalysis.goodExercises[0].count;
-                      return (
-                        <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: i < patternAnalysis.goodExercises.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}>
-                          <span style={{ fontSize: 11, color: i === 0 ? "#d4af37" : "#999", width: 14, textAlign: "center", fontWeight: i === 0 ? 600 : 400 }}>{i + 1}</span>
-                          <span style={{ flex: 1, fontSize: 11, color: "#f5f5f0" }}>{e.name}</span>
-                          <div style={{ width: 60, height: 5, background: "#252525", borderRadius: 3, overflow: "hidden" }}><div style={{ width: (e.count / max * 100) + "%", height: "100%", background: "#4a8fc9", borderRadius: 3 }} /></div>
-                          <span style={{ fontSize: 9, color: "#4a8fc9", width: 36, textAlign: "right" }}>{e.weeklyAvg}회/주</span>
-                        </div>
-                      );
-                    })}
-                  </>
-                ) : (
-                  <div style={{ textAlign: "center", padding: 20, color: "#555", fontSize: 11 }}>분석할 운동 데이터가 부족합니다.</div>
-                )}
-              </>
-            )}
-
-            {analysisCategory === "formula" && (
-              <div style={{ background: "rgba(212,175,55,0.06)", border: "1px solid rgba(212,175,55,0.25)", borderRadius: 10, padding: 14 }}>
-                <div style={{ fontSize: 13, color: "#d4af37", fontWeight: 600, marginBottom: 10 }}>🎯 너의 황금 공식</div>
-                <div style={{ fontSize: 11, color: "#c0b896", lineHeight: 2 }}>
-                  ✓ 단백질 <strong style={{ color: "#5a9e6f" }}>{patternAnalysis.formula.protein}g+/일</strong><br />
-                  ✓ 운동 <strong style={{ color: "#4a8fc9" }}>{patternAnalysis.formula.exercise}회+/주</strong><br />
-                  ✓ 야식 <strong style={{ color: "#e05252" }}>{patternAnalysis.formula.lateAvoid.toFixed(1)}회/주 이하</strong>
-                  {patternAnalysis.formula.topFood && <><br />✓ 추천 음식: <strong style={{ color: "#5a9e6f" }}>{patternAnalysis.formula.topFood}</strong></>}
-                  {patternAnalysis.formula.topExercise && <><br />✓ 추천 운동: <strong style={{ color: "#4a8fc9" }}>{patternAnalysis.formula.topExercise}</strong></>}
-                </div>
-                <div style={{ fontSize: 9, color: "#707070", marginTop: 10, lineHeight: 1.5 }}>잘 빠진 주 {patternAnalysis.goodCount}개를 분석한 너만의 패턴입니다.</div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {!patternAnalysis && (
-          <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12, textAlign: "center" }}>
-            <div style={{ fontSize: 12, color: "#707070", lineHeight: 1.6 }}>패턴 분석을 위해<br/>체성분 측정 4회 이상 + 식단/운동 데이터가 필요합니다.</div>
-          </div>
-        )}
-
-        {/* 황금 패턴 */}
-        {insights.golden && (
-          <div style={{ background: "#1e1e1e", border: "1px solid rgba(212,175,55,0.2)", borderRadius: 16, padding: 16, marginBottom: 12 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-              <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#d4af37" }} />
-              <span style={{ fontSize: 12, fontWeight: 600, color: "#d4af37" }}>당신의 황금 패턴</span>
-            </div>
-            <div style={{ fontSize: 11.5, color: "#ccc", lineHeight: 1.6, marginBottom: 10 }}>체지방이 감소한 {insights.golden.count}개 기간의 공통점:</div>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {insights.golden.patterns.map((p, i) => <span key={i} style={{ display: "inline-block", fontSize: 10, padding: "3px 8px", borderRadius: 99, fontWeight: 500, background: "rgba(212,175,55,0.12)", color: "#d4af37" }}>{p}</span>)}
-            </div>
-            <div style={{ fontSize: 10, color: "#707070", marginTop: 8 }}>전체 {insights.golden.total}개 측정 기간 기반 분석</div>
-          </div>
-        )}
-
-        {/* 이상치 감지 */}
-        {insights.anomalies.length > 0 && (
-          <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12 }}>
-            <div style={{ fontSize: 13, color: "#707070", marginBottom: 10 }}>최근 이상치 감지</div>
-            {insights.anomalies.map((a, i) => (
-              <div key={i} style={{ display: "flex", gap: 10, padding: "8px 0", borderBottom: i < insights.anomalies.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none" }}>
-                <div style={{ width: 28, height: 28, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, flexShrink: 0, background: a.type === "warn" ? "rgba(224,82,82,0.12)" : "rgba(90,158,111,0.12)" }}>
-                  <span style={{ color: a.type === "warn" ? "#e05252" : "#5a9e6f" }}>{a.type === "warn" ? "!" : "★"}</span>
-                </div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 12, color: "#f5f5f0", fontWeight: 500 }}>{a.title}</div>
-                  <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>{a.desc}</div>
-                </div>
-              </div>
+      <Tile padding={20}>
+        {analysisCategory === "compare" && (<>
+          {story(1, "잘 빠진 주는?", <span style={{ display: "flex", gap: 8, marginTop: 4 }}>
+            {[["최고", patternAnalysis.bestWeek, true], ["정체", patternAnalysis.worstWeek, false]].map(([l, w, best]) => (
+              <span key={l} style={{ flex: 1, background: UI.chip, borderRadius: UI.radius.inner, padding: "10px 12px", display: "block", ...NUM }}>
+                <span style={{ fontSize: UI.fs.xs, color: best ? UI.gold : UI.muted, display: "block" }}>{l}</span>
+                <span style={{ fontSize: UI.fs.sm, color: UI.text, display: "block", marginTop: 2 }}>{w.weekStart.slice(5)} 주</span>
+                <span style={{ fontSize: UI.fs.base, color: best ? UI.gold : UI.text, fontWeight: 600 }}>{w.fatDelta > 0 ? "+" : ""}{w.fatDelta.toFixed(1)}%</span>
+              </span>
             ))}
+          </span>)}
+          {story(2, "식단 차이는?", <>
+            {patternAnalysis.diff.proteinDelta > 0 ? `단백질 +${patternAnalysis.diff.proteinDelta}g/일 더 섭취` : `단백질 ${patternAnalysis.diff.proteinDelta}g/일 차이`}
+            {patternAnalysis.diff.lateDelta < 0 && <><br />야식 {Math.abs(patternAnalysis.diff.lateDelta)}회/주 줄임</>}
+          </>)}
+          {story(3, "운동 차이는?", patternAnalysis.diff.exerciseDelta > 0 ? `운동 +${patternAnalysis.diff.exerciseDelta}회/주 더 실행` : `운동 ${patternAnalysis.diff.exerciseDelta}회/주 차이`)}
+          <div style={{ borderRadius: 20, background: "rgba(212,175,55,0.1)", padding: 16, fontSize: UI.fs.base, lineHeight: 1.6 }}>
+            <span style={{ color: UI.gold, fontWeight: 600 }}>핵심 포인트 </span>잘 빠진 주에는 단백질 평균 {patternAnalysis.formula.protein}g+, 운동 {patternAnalysis.formula.exercise}회/주를 유지했습니다.
           </div>
-        )}
+        </>)}
 
-        {/* 상관관계 발견 */}
-        {insights.correlations.length > 0 && (
-          <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12 }}>
-            <div style={{ fontSize: 13, color: "#707070", marginBottom: 10 }}>상관관계 발견</div>
-            {insights.correlations.map((c, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "8px 0", borderBottom: i < insights.correlations.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none" }}>
-                <div style={{ width: 8, height: 8, borderRadius: "50%", background: c.color, marginTop: 5, flexShrink: 0 }} />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 11.5, color: "#f5f5f0", fontWeight: 500 }}>{c.title}</div>
-                  <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>{c.desc}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {analysisCategory === "food" && (<>
+          {patternAnalysis.goodFoods.length > 0 && (
+            <div style={{ marginBottom: patternAnalysis.badFoods.length ? 16 : 0 }}>
+              <div style={{ fontSize: UI.fs.md, fontWeight: 600, marginBottom: 4 }}>효과 있던 음식 TOP {patternAnalysis.goodFoods.length}</div>
+              {rankRows(patternAnalysis.goodFoods, (f) => `${f.count}회`)}
+            </div>
+          )}
+          {patternAnalysis.badFoods.length > 0 && (
+            <div style={{ background: UI.chip, borderRadius: UI.radius.inner, padding: 16 }}>
+              <div style={{ fontSize: UI.fs.md, color: UI.text, fontWeight: 600, marginBottom: 6 }}>주의 음식</div>
+              <div style={{ fontSize: UI.fs.md, color: UI.sub, lineHeight: 1.7 }}>{patternAnalysis.badFoods.map(f => `${f.name} (${f.count}회)`).join(" · ")}</div>
+              <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 4 }}>정체된 주에 자주 등장한 음식</div>
+            </div>
+          )}
+          {patternAnalysis.goodFoods.length === 0 && patternAnalysis.badFoods.length === 0 && (
+            <div style={{ textAlign: "center", padding: 12, color: UI.muted, fontSize: UI.fs.md }}>분석할 음식 데이터가 부족합니다.</div>
+          )}
+        </>)}
 
-        {/* 우선순위 액션 */}
-        <div style={{ background: "rgba(212,175,55,0.04)", border: "1px solid rgba(212,175,55,0.15)", borderRadius: 16, padding: 16, marginBottom: 12 }}>
-          <div style={{ fontSize: 11, color: "#d4af37", fontWeight: 600, marginBottom: 8 }}>이번 주 우선순위 액션</div>
-          {insights.actions.map((a, i) => (
-            <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: i < insights.actions.length - 1 ? 6 : 0 }}>
-              <span style={{ fontSize: 11, color: "#d4af37", fontWeight: 600, minWidth: 14 }}>{i + 1}.</span>
-              <span style={{ fontSize: 11, color: "#ccc", lineHeight: 1.5 }}>{a}</span>
+        {analysisCategory === "exercise" && (patternAnalysis.goodExercises.length > 0 ? (<>
+          <div style={{ fontSize: UI.fs.md, fontWeight: 600, marginBottom: 4 }}>골격근 증가에 효과적인 운동</div>
+          {rankRows(patternAnalysis.goodExercises, (e) => `${e.weeklyAvg}회/주`)}
+        </>) : (
+          <div style={{ textAlign: "center", padding: 12, color: UI.muted, fontSize: UI.fs.md }}>분석할 운동 데이터가 부족합니다.</div>
+        ))}
+
+        {analysisCategory === "formula" && (<>
+          <div style={{ fontSize: UI.fs.lg, color: UI.gold, fontWeight: 600, marginBottom: 8 }}>너의 황금 공식</div>
+          {[
+            ["단백질", `${patternAnalysis.formula.protein}g+/일`],
+            ["운동", `${patternAnalysis.formula.exercise}회+/주`],
+            ["야식", `${patternAnalysis.formula.lateAvoid.toFixed(1)}회/주 이하`],
+            patternAnalysis.formula.topFood && ["추천 음식", patternAnalysis.formula.topFood],
+            patternAnalysis.formula.topExercise && ["추천 운동", patternAnalysis.formula.topExercise],
+          ].filter(Boolean).map(([l, v], i) => (
+            <div key={l} style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 44, borderTop: i ? `1px solid ${UI.line}` : "none" }}>
+              <span style={{ color: UI.gold, display: "flex" }}><Icon name="check" size={18} sw={2} /></span>
+              <span style={{ flex: 1, fontSize: UI.fs.base, color: UI.sub }}>{l}</span>
+              <span style={{ fontSize: UI.fs.base, fontWeight: 600, ...NUM }}>{v}</span>
             </div>
           ))}
-        </div>
+          <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 8, lineHeight: 1.5 }}>잘 빠진 주 {patternAnalysis.goodCount}개를 분석한 너만의 패턴입니다.</div>
+        </>)}
+      </Tile>
+    </>)}
 
-        {/* 데이터 부족 안내 */}
-        {!insights.golden && insights.anomalies.length === 0 && insights.correlations.length === 0 && (
-          <div style={{ textAlign: "center", padding: 32, color: "#4a4a4a", fontSize: 13, lineHeight: 1.6 }}>체성분 측정 4회 이상 + 식단 기록 14일 이상이면<br/>의미 있는 인사이트가 생성됩니다.</div>
-        )}
-      </>)}
+    {!patternAnalysis && (
+      <Tile style={{ marginTop: 16, textAlign: "center", padding: 20 }}>
+        <div style={{ fontSize: UI.fs.md, color: UI.sub, lineHeight: 1.6 }}>패턴 분석을 위해<br/>체성분 측정 4회 이상 + 식단/운동 데이터가 필요합니다.</div>
+      </Tile>
+    )}
 
-      {/* ═══ 커뮤니티 ═══ */}
-      {statsTab === "community" && (<>
-        {/* 챌린지 */}
-        {(() => {
-          const thisWeekDates = (() => {
-            const d = new Date(today() + "T12:00:00");
-            const day = d.getDay();
-            const diff = day === 0 ? -6 : 1 - day;
-            return Array.from({ length: 7 }, (_, i) => {
-              const dd = new Date(d); dd.setDate(d.getDate() + diff + i);
-              return dd.getFullYear() + "-" + String(dd.getMonth() + 1).padStart(2, "0") + "-" + String(dd.getDate()).padStart(2, "0");
-            });
-          })();
-          // 오늘은 미완성이므로 챌린지 달성률 계산에서 제외 (eHits 운동 챌린지도 동일)
-          const pHits = thisWeekDates.filter(ds => {
-            if (!isCompletedDay(ds)) return false;
-            const dd = allDays[ds]; if (!dd || !dd.meals || !dd.meals.length) return false;
-            const p = (dd.meals || []).reduce((s, ml) => s + ml.p * ml.serving, 0);
-            return p >= targets.p;
-          }).length;
-          const recorded = thisWeekDates.filter(ds => isCompletedDay(ds) && allDays[ds] && allDays[ds].meals && allDays[ds].meals.length > 0).length;
-          const pct = recorded > 0 ? Math.round(pHits / recorded * 100) : 0;
-          const eHits = thisWeekDates.filter(ds => {
-            const dd = allDays[ds]; return dd && dd.exercises && dd.exercises.length > 0;
-          }).length;
-          const ePct = Math.round(Math.min(eHits / 4, 1) * 100);
+    {/* 황금 패턴 */}
+    {insights.golden && (<>
+      <SectionHeader style={{ marginTop: 24 }} right={`전체 ${insights.golden.total}개 측정 기간 기반`}>당신의 황금 패턴</SectionHeader>
+      <div style={{ fontSize: UI.fs.md, color: UI.sub, margin: "0 4px 8px" }}>체지방이 감소한 {insights.golden.count}개 기간의 공통점:</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {insights.golden.patterns.map((p, i) => (
+          <Chip key={i} background={UI.tile} color={UI.text} style={{ height: 36, padding: "0 14px", fontSize: UI.fs.md }}>
+            <span style={{ width: 8, height: 8, borderRadius: 4, background: UI.gold }} />{p}
+          </Chip>
+        ))}
+      </div>
+    </>)}
 
-          return (
-            <>
-              <div style={{ background: "#1e1e1e", border: "1px solid rgba(212,175,55,0.2)", borderRadius: 16, padding: 16, marginBottom: 12 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 500, color: "#d4af37" }}>이번 주 단백질 챌린지</div>
-                    <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>매일 단백질 {targets.p}g 이상 달성하기</div>
-                  </div>
-                  <div style={{ fontSize: 9, padding: "2px 8px", borderRadius: 8, background: "rgba(212,175,55,0.15)", color: "#d4af37" }}>참여 중</div>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                  <span style={{ fontSize: 10, color: "#999" }}>나의 달성률</span>
-                  <span style={{ fontSize: 10, color: pct >= 70 ? "#5a9e6f" : "#d4af37" }}>{pct}% ({pHits}/{recorded}일)</span>
-                </div>
-                <div style={{ height: 6, background: "#252525", borderRadius: 3, overflow: "hidden", marginBottom: 12 }}><div style={{ width: pct + "%", height: "100%", background: pct >= 70 ? "#5a9e6f" : "#d4af37", borderRadius: 3, transition: "width 0.3s" }} /></div>
-
-                <div style={{ fontSize: 10, color: "#707070", marginBottom: 6 }}>리더보드</div>
-                {[
-                  { rank: 1, name: "GymHero", pct: 100, color: "#d4af37" },
-                  { rank: 2, name: "FitTracker", pct: 86, color: "#5a9e6f" },
-                  { rank: 3, name: "HealthyDan", pct: 83, color: "#5a9e6f" },
-                  { rank: null, name: "나 (Daniel)", pct, color: "#4a8fc9", me: true },
-                ].sort((a, b) => b.pct - a.pct).map((u, i) => (
-                  <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, borderBottom: i < 3 ? "1px solid rgba(255,255,255,0.04)" : "none", background: u.me ? "rgba(74,143,201,0.06)" : "transparent", borderRadius: u.me ? 6 : 0, padding: u.me ? "6px 8px" : "6px 0" }}>
-                    <span style={{ fontSize: 11, color: i === 0 ? "#d4af37" : "#555", width: 16, textAlign: "center" }}>{i + 1}</span>
-                    <div style={{ width: 24, height: 24, borderRadius: "50%", background: `${u.color}20`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 8, fontWeight: 500, color: u.color }}>{u.name.slice(0, 2).toUpperCase()}</div>
-                    <span style={{ flex: 1, fontSize: 11, color: u.me ? "#4a8fc9" : "#f5f5f0" }}>{u.name}</span>
-                    <span style={{ fontSize: 11, color: u.pct >= 80 ? "#5a9e6f" : "#d4af37" }}>{u.pct}%</span>
-                  </div>
-                ))}
-              </div>
-
-              <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 500, color: "#4a8fc9" }}>운동 습관 챌린지</div>
-                    <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>이번 주 운동 4회 이상 실행</div>
-                  </div>
-                  <div style={{ fontSize: 9, padding: "2px 8px", borderRadius: 8, background: "rgba(74,143,201,0.15)", color: "#4a8fc9" }}>참여 중</div>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                  <span style={{ fontSize: 10, color: "#999" }}>진행률</span>
-                  <span style={{ fontSize: 10, color: ePct >= 75 ? "#5a9e6f" : "#d4af37" }}>{eHits}/4회 ({ePct}%)</span>
-                </div>
-                <div style={{ height: 6, background: "#252525", borderRadius: 3, overflow: "hidden" }}><div style={{ width: ePct + "%", height: "100%", background: ePct >= 75 ? "#5a9e6f" : "#d4af37", borderRadius: 3 }} /></div>
-              </div>
-            </>
-          );
-        })()}
-
-        {/* 나의 위치 (벤치마크) */}
-        {latest && (() => {
-          const wt = latest.weight || 75;
-          const refData = wt < 70 ? { label: "남성 60~70kg", avgFat: 21.5, avgMuscle: 30.2, avgP: 110, topExercises: ["런닝", "벤치프레스", "스쿼트", "풀업", "사이클"] }
-            : wt < 80 ? { label: "남성 70~80kg", avgFat: 23.4, avgMuscle: 33.5, avgP: 128, topExercises: ["벤치프레스", "스쿼트", "데드리프트", "런닝", "랫풀다운"] }
-            : { label: "남성 80~90kg", avgFat: 25.1, avgMuscle: 35.8, avgP: 142, topExercises: ["스쿼트", "벤치프레스", "데드리프트", "레그프레스", "런닝"] };
-
-          const fatPct = latest.fatPct || 22;
-          const fatRank = fatPct <= 15 ? "상위 10%" : fatPct <= 18 ? "상위 20%" : fatPct <= 22 ? "상위 35%" : fatPct <= 25 ? "상위 50%" : "하위 40%";
-          const fatPos = Math.max(5, Math.min(95, 100 - ((fatPct - 10) / 25 * 100)));
-
-          const weekP = (() => {
-            // 오늘은 미완성이므로 평균에서 제외 → 완성된 최근 7일만
-            const last7 = Object.entries(allDays).filter(([d]) => isCompletedDay(d)).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7);
-            if (last7.length === 0) return 0;
-            const total = last7.reduce((s, [, d]) => s + (d.meals || []).reduce((ms, ml) => ms + ml.p * ml.serving, 0), 0);
-            return Math.round(total / last7.length);
-          })();
-          const pRank = weekP >= 180 ? "상위 10%" : weekP >= 150 ? "상위 25%" : weekP >= 120 ? "상위 40%" : weekP >= 90 ? "상위 60%" : "하위 30%";
-          const pPos = Math.max(5, Math.min(95, (weekP - 60) / 160 * 100));
-
-          return (
-            <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12 }}>
-              <div style={{ fontSize: 14, fontWeight: 500, color: "#f5f5f0", marginBottom: 4 }}>나의 위치</div>
-              <div style={{ fontSize: 10, color: "#707070", marginBottom: 14 }}>{refData.label} 기준 · 표준 참고 데이터</div>
-
-              <div style={{ marginBottom: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                  <span style={{ fontSize: 11, color: "#e05252" }}>체지방률</span>
-                  <span style={{ fontSize: 11, color: "#f5f5f0" }}>{fatPct}% · {fatRank}</span>
-                </div>
-                <div style={{ height: 16, background: "#252525", borderRadius: 8, position: "relative", overflow: "hidden" }}>
-                  <div style={{ position: "absolute", left: "15%", width: "35%", height: "100%", background: "rgba(90,158,111,0.1)", borderRadius: 8 }} />
-                  <div style={{ position: "absolute", left: fatPos + "%", top: 0, width: 3, height: "100%", background: "#d4af37", borderRadius: 2, transition: "left 0.3s" }} />
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#4a4a4a", marginTop: 2 }}><span>30%</span><span style={{ color: "#5a9e6f" }}>적정 15~22%</span><span>10%</span></div>
-                <div style={{ fontSize: 9, color: "#555", marginTop: 2 }}>평균 {refData.avgFat}%</div>
-              </div>
-
-              <div style={{ marginBottom: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                  <span style={{ fontSize: 11, color: "#5a9e6f" }}>일평균 단백질</span>
-                  <span style={{ fontSize: 11, color: "#f5f5f0" }}>{weekP}g · {pRank}</span>
-                </div>
-                <div style={{ height: 16, background: "#252525", borderRadius: 8, position: "relative", overflow: "hidden" }}>
-                  <div style={{ position: "absolute", left: "30%", width: "30%", height: "100%", background: "rgba(90,158,111,0.1)", borderRadius: 8 }} />
-                  <div style={{ position: "absolute", left: pPos + "%", top: 0, width: 3, height: "100%", background: "#d4af37", borderRadius: 2, transition: "left 0.3s" }} />
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#4a4a4a", marginTop: 2 }}><span>60g</span><span style={{ color: "#5a9e6f" }}>권장 120~180g</span><span>220g</span></div>
-                <div style={{ fontSize: 9, color: "#555", marginTop: 2 }}>평균 {refData.avgP}g</div>
-              </div>
-
-              <div>
-                <div style={{ fontSize: 11, color: "#4a8fc9", marginBottom: 6 }}>인기 운동 TOP 5 ({refData.label})</div>
-                {refData.topExercises.map((ex, i) => {
-                  const pcts = [78, 72, 65, 58, 45];
-                  return (
-                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                      <span style={{ fontSize: 10, color: i < 3 ? "#d4af37" : "#555", width: 14 }}>{i + 1}.</span>
-                      <span style={{ flex: 1, fontSize: 11, color: "#c0c0b0" }}>{ex}</span>
-                      <div style={{ width: 60, height: 4, background: "#252525", borderRadius: 2, overflow: "hidden" }}><div style={{ width: pcts[i] + "%", height: "100%", background: "#4a8fc9", borderRadius: 2 }} /></div>
-                      <span style={{ fontSize: 9, color: "#707070", width: 24, textAlign: "right" }}>{pcts[i]}%</span>
-                    </div>
-                  );
-                })}
-              </div>
+    {/* 이상치 감지 */}
+    {insights.anomalies.length > 0 && (<>
+      <SectionHeader style={{ marginTop: 24 }} right="평소와 크게 달랐던 날">최근 이상치 감지</SectionHeader>
+      <Tile style={{ padding: "4px 20px" }}>
+        {insights.anomalies.map((a, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 56, padding: "8px 0", borderTop: i ? `1px solid ${UI.line}` : "none" }}>
+            <span style={{ width: 28, height: 28, borderRadius: 14, background: a.type === "warn" ? UI.chip : UI.gold, color: a.type === "warn" ? UI.warn : UI.bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, fontSize: UI.fs.md, fontWeight: 700 }}>
+              {a.type === "warn" ? "!" : <Icon name="check" size={16} sw={2.5} />}
+            </span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: UI.fs.base, ...NUM }}>{a.title}</div>
+              <div style={{ fontSize: UI.fs.sm, color: UI.sub, marginTop: 2, ...NUM }}>{a.desc}</div>
             </div>
-          );
-        })()}
+          </div>
+        ))}
+      </Tile>
+    </>)}
 
-        {!latest && (
-          <div style={{ textAlign: "center", padding: 32, color: "#4a4a4a", fontSize: 13, lineHeight: 1.6 }}>체성분 기록이 있으면<br/>나의 위치를 확인할 수 있습니다.</div>
-        )}
+    {/* 상관관계 발견 */}
+    {insights.correlations.length > 0 && (<>
+      <SectionHeader style={{ marginTop: 24 }} right="함께 움직인 것">상관관계 발견</SectionHeader>
+      <Tile style={{ padding: "4px 20px" }}>
+        {insights.correlations.map((c, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 56, padding: "8px 0", borderTop: i ? `1px solid ${UI.line}` : "none" }}>
+            <span style={{ width: 10, height: 10, borderRadius: 5, background: i === 0 ? UI.gold : UI.fill, flexShrink: 0 }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: UI.fs.base, ...NUM }}>{c.title}</div>
+              <div style={{ fontSize: UI.fs.sm, color: UI.sub, marginTop: 2, ...NUM }}>{c.desc}</div>
+            </div>
+          </div>
+        ))}
+      </Tile>
+    </>)}
 
-        <div style={{ textAlign: "center", fontSize: 9, color: "#4a4a4a", marginTop: 4, lineHeight: 1.5 }}>벤치마크는 표준 참고 데이터 기준입니다.<br/>챌린지 리더보드는 데모 데이터입니다.</div>
+    {/* 우선순위 액션 */}
+    <SectionHeader style={{ marginTop: 24 }}>이번 주 우선순위 액션</SectionHeader>
+    <Tile style={{ padding: "4px 20px" }}>
+      {insights.actions.map((a, i) => (
+        <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 52, padding: "6px 0", borderTop: i ? `1px solid ${UI.line}` : "none" }}>
+          {numDot(i + 1, i === 0)}
+          <span style={{ fontSize: UI.fs.base, lineHeight: 1.5 }}>{a}</span>
+        </div>
+      ))}
+    </Tile>
+
+    {/* 데이터 부족 안내 */}
+    {!insights.golden && insights.anomalies.length === 0 && insights.correlations.length === 0 && (
+      <div style={{ textAlign: "center", padding: 32, color: UI.muted, fontSize: UI.fs.md, lineHeight: 1.6 }}>체성분 측정 4회 이상 + 식단 기록 14일 이상이면<br/>의미 있는 인사이트가 생성됩니다.</div>
+    )}
+  </>);
+
+  // ── 커뮤니티 ── (값·참고 데이터·문구는 그대로, 모양만)
+  const communitySection = (() => {
+    const thisWeekDates = getWeekDates(today(), 0);
+    // 오늘은 미완성이므로 챌린지 달성률 계산에서 제외 (eHits 운동 챌린지도 동일)
+    const pHits = thisWeekDates.filter(ds => {
+      if (!isCompletedDay(ds)) return false;
+      const dd = allDays[ds]; if (!dd || !dd.meals || !dd.meals.length) return false;
+      const p = (dd.meals || []).reduce((s, ml) => s + ml.p * ml.serving, 0);
+      return p >= targets.p;
+    }).length;
+    const recorded = thisWeekDates.filter(ds => isCompletedDay(ds) && allDays[ds] && allDays[ds].meals && allDays[ds].meals.length > 0).length;
+    const pct = recorded > 0 ? Math.round(pHits / recorded * 100) : 0;
+    const eHits = thisWeekDates.filter(ds => {
+      const dd = allDays[ds]; return dd && dd.exercises && dd.exercises.length > 0;
+    }).length;
+    const ePct = Math.round(Math.min(eHits / 4, 1) * 100);
+    const board = [
+      { name: "GymHero", pct: 100 },
+      { name: "FitTracker", pct: 86 },
+      { name: "HealthyDan", pct: 83 },
+      { name: "나 (Daniel)", pct, me: true },
+    ].sort((a, b) => b.pct - a.pct);
+
+    // 나의 위치 (벤치마크) — 참고 데이터·구간 규칙 그대로
+    let bench = null;
+    if (latest) {
+      const wt = latest.weight || 75;
+      const refData = wt < 70 ? { label: "남성 60~70kg", avgFat: 21.5, avgMuscle: 30.2, avgP: 110, topExercises: ["런닝", "벤치프레스", "스쿼트", "풀업", "사이클"] }
+        : wt < 80 ? { label: "남성 70~80kg", avgFat: 23.4, avgMuscle: 33.5, avgP: 128, topExercises: ["벤치프레스", "스쿼트", "데드리프트", "런닝", "랫풀다운"] }
+        : { label: "남성 80~90kg", avgFat: 25.1, avgMuscle: 35.8, avgP: 142, topExercises: ["스쿼트", "벤치프레스", "데드리프트", "레그프레스", "런닝"] };
+      const fatPct = latest.fatPct || 22;
+      const fatRank = fatPct <= 15 ? "상위 10%" : fatPct <= 18 ? "상위 20%" : fatPct <= 22 ? "상위 35%" : fatPct <= 25 ? "상위 50%" : "하위 40%";
+      const fatPos = Math.max(5, Math.min(95, 100 - ((fatPct - 10) / 25 * 100)));
+      const weekP = (() => {
+        // 오늘은 미완성이므로 평균에서 제외 → 완성된 최근 7일만
+        const last7 = Object.entries(allDays).filter(([d]) => isCompletedDay(d)).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7);
+        if (last7.length === 0) return 0;
+        const total = last7.reduce((s, [, d]) => s + (d.meals || []).reduce((ms, ml) => ms + ml.p * ml.serving, 0), 0);
+        return Math.round(total / last7.length);
+      })();
+      const pRank = weekP >= 180 ? "상위 10%" : weekP >= 150 ? "상위 25%" : weekP >= 120 ? "상위 40%" : weekP >= 90 ? "상위 60%" : "하위 30%";
+      const pPos = Math.max(5, Math.min(95, (weekP - 60) / 160 * 100));
+      bench = { refData, rows: [
+        { l: "체지방률", v: `${fatPct}%`, rank: fatRank, pos: fatPos, band: [15, 35], ends: ["30%", "10%"], mid: "적정 15~22%", avg: `평균 ${refData.avgFat}%` },
+        { l: "일평균 단백질", v: `${weekP}g`, rank: pRank, pos: pPos, band: [30, 30], ends: ["60g", "220g"], mid: "권장 120~180g", avg: `평균 ${refData.avgP}g` },
+      ] };
+    }
+
+    return (<>
+      <Tile padding={20}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: UI.fs.lg, fontWeight: 600 }}>이번 주 단백질 챌린지</div>
+            <div style={{ fontSize: UI.fs.sm, color: UI.sub, marginTop: 4 }}>매일 단백질 {targets.p}g 이상 달성하기</div>
+          </div>
+          <Chip color={UI.bg} background={UI.gold}>참여 중</Chip>
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", marginTop: 16, fontSize: UI.fs.sm, ...NUM }}>
+          <span style={{ color: UI.sub }}>나의 달성률</span>
+          <span style={{ color: pct >= 70 ? UI.gold : UI.text, fontWeight: 600 }}>{pct}% ({pHits}/{recorded}일)</span>
+        </div>
+        <div style={{ height: 12, background: UI.chip, borderRadius: 6, overflow: "hidden", marginTop: 8 }}><div style={{ width: pct + "%", height: "100%", background: UI.gold, borderRadius: 6, transition: `width 300ms ${UI.ease}` }} /></div>
+        <div style={{ fontSize: UI.fs.sm, color: UI.sub, margin: "16px 0 4px" }}>리더보드</div>
+        {board.map((u, i) => (
+          <div key={u.name} style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 44, ...NUM }}>
+            {numDot(i + 1, i === 0)}
+            <span style={{ flex: 1, minWidth: 0, fontSize: UI.fs.base, fontWeight: u.me ? 600 : 400, color: u.me ? UI.gold : UI.text }}>{u.name}</span>
+            <span style={{ width: 80, height: 8, borderRadius: 4, background: UI.chip, overflow: "hidden" }}><span style={{ display: "block", width: `${u.pct}%`, height: "100%", borderRadius: 4, background: u.me ? UI.gold : UI.fill }} /></span>
+            <span style={{ width: 40, textAlign: "right", fontSize: UI.fs.md }}>{u.pct}%</span>
+          </div>
+        ))}
+      </Tile>
+
+      <Tile padding={20} style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 16 }}>
+        <Ring value={eHits} max={4} size={72} stroke={8} color={ePct >= 75 ? UI.gold : UI.text} overColor={UI.gold} label={`운동 ${eHits}/4회`}>
+          <span style={{ fontSize: 18, fontWeight: 600, ...NUM }}>{eHits}</span><span style={{ fontSize: UI.fs.xs, color: UI.muted }}>/ 4회</span>
+        </Ring>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: UI.fs.lg, fontWeight: 600 }}>운동 습관 챌린지</span>
+            <Chip>참여 중</Chip>
+          </div>
+          <div style={{ fontSize: UI.fs.sm, color: UI.sub, marginTop: 4 }}>이번 주 운동 4회 이상 실행</div>
+          <div style={{ fontSize: UI.fs.sm, color: ePct >= 75 ? UI.gold : UI.text, marginTop: 4, ...NUM }}>{`진행률 ${eHits}/4회 (${ePct}%)`}</div>
+        </div>
+      </Tile>
+
+      {bench && (<>
+        <SectionHeader style={{ marginTop: 24 }} right={`${bench.refData.label} 기준 · 표준 참고 데이터`}>나의 위치</SectionHeader>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {bench.rows.map((r) => (
+            <Tile key={r.l} padding={20}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, ...NUM }}>
+                <span style={{ fontSize: UI.fs.md, color: UI.sub }}>{r.l}</span>
+                <span><b style={{ fontSize: UI.fs.xl, fontWeight: 600 }}>{r.v}</b><span style={{ fontSize: UI.fs.sm, color: UI.gold }}> · {r.rank}</span></span>
+              </div>
+              <div style={{ position: "relative", height: 16, borderRadius: 8, background: UI.chip, marginTop: 16 }}>
+                <span style={{ position: "absolute", left: `${r.band[0]}%`, width: `${r.band[1]}%`, height: "100%", borderRadius: 8, background: UI.fill }} />
+                <span style={{ position: "absolute", top: -2, left: `${r.pos}%`, width: 20, height: 20, marginLeft: -10, borderRadius: 10, background: UI.gold, border: `3px solid ${UI.tile}`, boxSizing: "border-box", transition: `left 300ms ${UI.ease}` }} />
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: UI.fs.xs, color: UI.muted, marginTop: 8, ...NUM }}><span>{r.ends[0]}</span><span style={{ color: UI.sub }}>{r.mid}</span><span>{r.ends[1]}</span></div>
+              <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 4, ...NUM }}>{r.avg} · 금색 점 = 나 · 밝은 칸 = {r.mid.split(" ")[0]}</div>
+            </Tile>
+          ))}
+        </div>
+        <SectionHeader style={{ marginTop: 24 }} right={bench.refData.label}>인기 운동 TOP 5</SectionHeader>
+        <Tile style={{ padding: "4px 20px" }}>
+          {bench.refData.topExercises.map((ex, i) => {
+            const pcts = [78, 72, 65, 58, 45];
+            return (
+              <div key={ex} style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 48, borderTop: i ? `1px solid ${UI.line}` : "none" }}>
+                <span style={{ width: 20, fontSize: UI.fs.base, fontWeight: 600, color: i === 0 ? UI.gold : UI.muted, ...NUM }}>{i + 1}</span>
+                <span style={{ flex: 1, fontSize: UI.fs.base }}>{ex}</span>
+                <span style={{ width: 80, height: 8, borderRadius: 4, background: UI.chip, overflow: "hidden" }}><span style={{ display: "block", width: pcts[i] + "%", height: "100%", borderRadius: 4, background: UI.fill }} /></span>
+                <span style={{ width: 36, textAlign: "right", fontSize: UI.fs.sm, color: UI.sub, ...NUM }}>{pcts[i]}%</span>
+              </div>
+            );
+          })}
+        </Tile>
       </>)}
+
+      {!latest && (
+        <div style={{ textAlign: "center", padding: 32, color: UI.muted, fontSize: UI.fs.md, lineHeight: 1.6 }}>체성분 기록이 있으면<br/>나의 위치를 확인할 수 있습니다.</div>
+      )}
+
+      <div style={{ textAlign: "center", fontSize: UI.fs.xs, color: UI.muted, marginTop: 16, lineHeight: 1.6 }}>벤치마크는 표준 참고 데이터 기준입니다.<br/>챌린지 리더보드는 데모 데이터입니다.</div>
+    </>);
+  })();
+
+  // 하위 탭 바 + 선택된 하위 탭 (주간 성적표 / 나의 인사이트 / 커뮤니티)
+  const subTabsSection = (
+    <>
+      <div style={{ marginBottom: 20 }}>
+        <Seg label="통계 보기" value={statsTab} onPick={setStatsTab} items={[["report", "주간 성적표"], ["insight", "나의 인사이트"], ["community", "커뮤니티"]]} />
+      </div>
+      {statsTab === "report" && reportSection}
+      {statsTab === "insight" && insightSection}
+      {statsTab === "community" && communitySection}
     </>
   );
 
-  // 가로: 2컬럼(왼쪽 배너 / 오른쪽 서브탭 전체) · 세로: 기존 순서 그대로
+  // 가로: 2컬럼(왼쪽 도장·체성분 변화 / 오른쪽 하위 탭 전체) · 세로: 도장 → 체성분 변화 → 하위 탭
   // ⚠️ 트리 구조는 두 방향에서 동일 — 회전 시 자식 리마운트(상태 초기화)를 막기 위해
   //    방향별 트리 스왑 대신 컨테이너 스타일만 분기한다 (BodyTab과 동일 원칙).
   return (
-    <div style={landscape ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, alignItems: "start" } : undefined}>
-      <div>{summaryBanner}</div>
+    <div style={landscape ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, alignItems: "start" } : undefined}>
+      <div>{heroStamp}{summaryBanner}</div>
       <div>{subTabsSection}</div>
     </div>
   );
