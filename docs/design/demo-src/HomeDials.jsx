@@ -157,9 +157,96 @@ export function HomeTape() {
 
 /* ───────── F. 다이얼 + 일지 — 바늘 달린 반원 계기 위, 장부 줄과 시간순 기록 아래 ───────── */
 export const HomeDialLogA = () => <HomeDialLog cols />;
-export function HomeDialLog({ cols = false }) {
+export const HomeSoftH = () => <HomeDialLog soft="h" />;
+export const HomeSoftI = () => <HomeDialLog soft="i" />;
+export const HomeSoftJ = () => <HomeDialLog soft="j" />;
+const pct = (m) => Math.min(100, (m.v / m.t) * 100);
+const leftG = (m) => (m.t - m.v < 0 ? `${m.v - m.t}g 초과` : `${m.t - m.v}g 남음`);
+// H — 둥근 타일 + 링. 섭취·운동은 타일 두 장, 탄단지는 한 가지 색 링 세 개.
+function SoftH({ D, C }) {
+  const tile = { background: C.tile, borderRadius: 24 };
+  const r = 30, len = 2 * Math.PI * r;
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 12 }}>
+        {[["섭취", fmt(D.intake), I.diet, C.text], ["운동 반영", "−" + fmt(D.eatback), I.ex, C.gold]].map(([l, v, ic, col]) => (
+          <div key={l} style={{ ...tile, flex: 1, padding: 16, display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ width: 40, height: 40, borderRadius: 20, background: C.chip, color: col, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon d={ic} /></span>
+            <span><span style={{ display: "block", fontSize: 12, color: C.sub }}>{l}</span><span style={{ display: "block", fontSize: 20, fontWeight: 600, marginTop: 2, ...num }}>{v}</span></span>
+          </div>
+        ))}
+      </div>
+      <div style={{ ...tile, marginTop: 12, padding: "20px 8px", display: "flex" }}>
+        {D.macros.map((m) => (
+          <div key={m.l} style={{ flex: 1, textAlign: "center" }}>
+            <div style={{ position: "relative", width: 76, height: 76, margin: "0 auto" }}>
+              <svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true" style={{ transform: "rotate(-90deg)" }}>
+                <circle cx="38" cy="38" r={r} fill="none" stroke={C.chip} strokeWidth="7" />
+                <circle cx="38" cy="38" r={r} fill="none" stroke={m.v > m.t ? "#e5484d" : C.text} strokeWidth="7" strokeLinecap="round" strokeDasharray={`${(len * pct(m)) / 100} ${len}`} />
+              </svg>
+              <span style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, fontWeight: 600, ...num }}>{m.v}</span>
+            </div>
+            <div style={{ fontSize: 13, marginTop: 12 }}>{m.l}</div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 4, ...num }}>{leftG(m)}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+// I — 캡슐. 계산은 알약 칩 한 줄, 탄단지는 글자가 들어 있는 두꺼운 둥근 막대.
+function SoftI({ D, C }) {
+  const chip = { height: 44, borderRadius: 22, padding: "0 16px", display: "flex", alignItems: "center", gap: 8, background: C.tile, fontSize: 13, color: C.sub };
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, color: C.muted }}>
+        <span style={chip}>섭취 <b style={{ color: C.text, fontSize: 16, fontWeight: 600, ...num }}>{fmt(D.intake)}</b></span>−
+        <span style={chip}>운동 <b style={{ color: C.gold, fontSize: 16, fontWeight: 600, ...num }}>{fmt(D.eatback)}</b></span>
+      </div>
+      <div style={{ marginTop: 28, display: "flex", flexDirection: "column", gap: 12 }}>
+        {D.macros.map((m) => (
+          <div key={m.l} style={{ position: "relative", height: 52, borderRadius: 26, background: C.tile, overflow: "hidden" }}>
+            <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${pct(m)}%`, borderRadius: 26, background: m.v > m.t ? "#7a2a2c" : C.fill }} />
+            <div style={{ position: "relative", height: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 20px" }}>
+              <span style={{ fontSize: 14, fontWeight: 500 }}>{m.l}</span>
+              <span style={num}><span style={{ fontSize: 17, fontWeight: 600 }}>{m.v}</span><span style={{ fontSize: 12, color: C.sub }}> / {m.t}g</span></span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+// J — 여백과 큰 숫자. 선·상자 없이 숫자 두 개, 탄단지는 아래에서 차오르는 둥근 기둥 세 개.
+function SoftJ({ D, C }) {
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "center", gap: 48, textAlign: "center" }}>
+        {[["섭취", fmt(D.intake), C.text], ["운동 반영", "−" + fmt(D.eatback), C.gold]].map(([l, v, col]) => (
+          <div key={l}><div style={{ fontSize: 28, fontWeight: 300, letterSpacing: "-0.02em", color: col, ...num }}>{v}</div><div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>{l}</div></div>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 12, marginTop: 40 }}>
+        {D.macros.map((m) => (
+          <div key={m.l} style={{ flex: 1 }}>
+            <div style={{ position: "relative", height: 132, borderRadius: 28, background: C.tile, overflow: "hidden" }}>
+              <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: `${pct(m)}%`, borderRadius: 28, background: m.v > m.t ? "#7a2a2c" : C.fill }} />
+              <div style={{ position: "absolute", left: 0, right: 0, bottom: 16, textAlign: "center", ...num }}>
+                <div style={{ fontSize: 26, fontWeight: 500, lineHeight: 1 }}>{m.v}</div>
+                <div style={{ fontSize: 11, color: C.sub, marginTop: 4 }}>/ {m.t}g</div>
+              </div>
+            </div>
+            <div style={{ textAlign: "center", fontSize: 13, marginTop: 12 }}>{m.l}</div>
+            <div style={{ textAlign: "center", fontSize: 11, color: C.muted, marginTop: 2, ...num }}>{leftG(m)}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+export function HomeDialLog({ cols = false, soft = null }) {
   const D = homeData();
-  const C = { bg: "#161513", line: "rgba(239,233,222,0.12)", text: "#efe9de", sub: "#b0a99b", muted: "#857f73", gold: "#d4af37", track: "#2a2824" };
+  const C = { bg: "#161513", line: "rgba(239,233,222,0.12)", text: "#efe9de", sub: "#b0a99b", muted: "#857f73", gold: "#d4af37", track: "#2a2824", tile: "#211f1c", chip: "#2e2b27", fill: "#4a453d" };
   const W = 320, R = 136, cx = W / 2, cy = 152;
   const pad = (D.T - D.z1) * 0.7, min = D.z1 - pad, max = D.T + pad;
   const ang = (v) => Math.PI * (1 - Math.max(0, Math.min(1, (v - min) / (max - min))));
@@ -192,7 +279,8 @@ export function HomeDialLog({ cols = false }) {
       </div>
       <div style={{ textAlign: "center", fontSize: 13, color: C.sub, marginTop: 4, ...num, ...rise(1) }}>보정 섭취 · <span style={{ color: C.gold }}>{D.zoneName}</span> · 목표까지 <span style={{ color: C.text }}>{leftText(D)}</span></div>
 
-      <div style={{ marginTop: 28, borderTop: `1px solid ${C.text}`, ...rise(2) }}>
+      {soft && <div style={{ marginTop: 28, ...rise(2) }}>{soft === "h" ? <SoftH D={D} C={C} /> : soft === "i" ? <SoftI D={D} C={C} /> : <SoftJ D={D} C={C} />}</div>}
+      <div style={{ marginTop: 28, borderTop: `1px solid ${C.text}`, display: soft ? "none" : "block", ...rise(2) }}>
         {[["섭취", fmt(D.intake)], [`운동 반영 (소모 ${fmt(D.exTotal)}의 50%)`, "−" + fmt(D.eatback)], ...(cols ? [] : D.macros.map((m) => [`${m.l} ${m.t}g 중`, `${m.v}g`]))].map(([l, v], i) => (
           <div key={l} style={{ display: "flex", alignItems: "baseline", height: 44, paddingTop: 12, borderTop: i === 2 ? `1px solid ${C.line}` : "none", boxSizing: "border-box" }}>
             <span style={{ fontSize: 14, color: i < 2 ? C.text : C.sub }}>{l}</span><Leader /><span style={{ fontSize: 15, ...num }}>{v}</span>
@@ -211,8 +299,8 @@ export function HomeDialLog({ cols = false }) {
         )}
       </div>
 
-      <div style={{ marginTop: 28, ...rise(3) }}>
-        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, paddingBottom: 12, borderBottom: `1px solid ${C.text}` }}><span>오늘의 기록</span><span style={{ color: C.muted }}>{D.meals.length}개 항목 · 운동 {D.exs.length}건</span></div>
+      <div style={{ marginTop: soft ? 40 : 28, ...rise(3) }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, paddingBottom: 12, borderBottom: soft ? "none" : `1px solid ${C.text}` }}><span style={soft ? { fontSize: 16, fontWeight: 600 } : null}>오늘의 기록</span><span style={{ color: C.muted }}>{D.meals.length}개 항목 · 운동 {D.exs.length}건</span></div>
         <div style={{ position: "relative", paddingTop: 4 }}>
           <span style={{ position: "absolute", left: 47, top: 16, bottom: 20, width: 1, background: C.line }} />
           {events.map((e, i) => (
