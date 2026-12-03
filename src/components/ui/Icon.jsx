@@ -1,0 +1,35 @@
+// 선 아이콘 한 벌(문서 D1) — 24 격자, 굵기 1.5, 둥근 끝. 의존성 없이 직접 그린다.
+// 쓰는 법: <Icon name="home" /> · 크기 size, 굵기 sw. 색은 currentColor(부모 글자색)를 따른다.
+const PATHS = {
+  home: <><path d="M4 11 12 4l8 7" /><path d="M6 10v9h12v-9" /></>,
+  diet: <><path d="M7 4v7a2 2 0 0 0 4 0V4" /><path d="M9 11v9" /><path d="M16 4c-1.5 1-2 3-2 5s.5 3 2 3v8" /></>,
+  exercise: <><path d="M4 9v6" /><path d="M7 7v10" /><path d="M17 7v10" /><path d="M20 9v6" /><path d="M7 12h10" /></>,
+  body: <><rect x="4" y="5" width="16" height="15" rx="3" /><path d="M9 9.5a3.5 3.5 0 0 1 6 0" /><path d="m12 9.5 1.5-2" /></>,
+  stats: <><path d="M5 20V11" /><path d="M12 20V5" /><path d="M19 20v-6" /></>,
+  check: <path d="m6 12.5 4 4 8-9" />,
+  down: <path d="m6 9 6 6 6-6" />,
+  up: <path d="m6 15 6-6 6 6" />,
+  left: <path d="m14 6-6 6 6 6" />,
+  right: <path d="m10 6 6 6-6 6" />,
+  close: <><path d="M6 6l12 12" /><path d="M18 6 6 18" /></>,
+  plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
+  calendar: <><rect x="4" y="5" width="16" height="15" rx="3" /><path d="M4 10h16" /><path d="M9 3v4" /><path d="M15 3v4" /></>,
+  pencil: <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></>,
+  scale: <><rect x="4" y="4" width="16" height="16" rx="4" /><path d="M9 9.5a3.5 3.5 0 0 1 6 0" /><path d="m12 9.5 1-1.5" /></>,
+  backup: <><path d="M12 4v11" /><path d="m8 11 4 4 4-4" /><path d="M5 19h14" /></>,
+  watch: <><rect x="7" y="7" width="10" height="10" rx="3" /><path d="M9 7 10 3h4l1 4" /><path d="m9 17 1 4h4l1-4" /></>,
+  flame: <path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5 .3 1.5 1 2.5 2 3 .5-3-.5-5.5.5-8z" />,
+};
+
+export function Icon({ name, size = 20, sw = 1.5, style }) {
+  const d = PATHS[name];
+  if (!d) return null;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw}
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" style={{ flexShrink: 0, ...style }}>
+      {d}
+    </svg>
+  );
+}
+
+export const ICON_NAMES = Object.keys(PATHS);

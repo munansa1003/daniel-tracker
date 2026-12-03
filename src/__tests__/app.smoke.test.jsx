@@ -59,8 +59,8 @@ describe("App 렌더 스모크", () => {
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
 
     const text = div.textContent;
-    expect(text).toContain("보정 섭취");   // NetCalCard
-    expect(text).toContain("단백질");      // 홈 매크로 도넛 라벨
+    expect(text).toContain("보정 섭취");   // 홈 보정 섭취 다이얼
+    expect(text).toContain("단백질");      // 홈 탄단지 링 라벨
     expect(text).toContain("Daniel");      // 헤더 사용자명
 
     // 하단 네비로 전 탭 전환 — 각 탭의 렌더 경로에서 ReferenceError(임포트 누락)가 없는지 확인
