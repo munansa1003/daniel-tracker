@@ -1,5 +1,7 @@
 import { useState, useRef } from "react";
 import { listProgressPhotos, saveProgressPhoto, deleteProgressPhoto } from "../store.js";
+import { UI, NUM } from "../theme.jsx";
+import { Icon } from "./ui/Icon.jsx";
 
 // 진행 사진 타임라인 — 몸 변화를 눈으로 확인(동기부여).
 // 접힌 섹션으로 시작, 펼칠 때만 Firestore에서 로드(앱 시작 성능·용량 보호).
@@ -77,40 +79,42 @@ export function ProgressPhotos({ date, bodyLog }) {
   };
 
   return (
-    <div style={{ background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: "14px 16px", marginBottom: 10 }}>
-      <div onClick={toggle} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer" }}>
-        <span style={{ fontSize: 13, color: "#8a8a8a", fontWeight: 500 }}>📷 진행 사진{photos && photos.length > 0 ? ` (${photos.length})` : ""}</span>
-        <span style={{ fontSize: 10, color: "#707070" }}>{open ? "▲" : "▼"}</span>
+    <div style={{ background: UI.tile, borderRadius: UI.radius.tile, padding: "12px 20px" }}>
+      <div onClick={toggle} role="button" tabIndex={0} aria-expanded={open}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }}
+        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", minHeight: UI.hit }}>
+        <span style={{ fontSize: UI.fs.lg, color: UI.text, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}><Icon name="camera" />진행 사진{photos && photos.length > 0 ? ` (${photos.length})` : ""}</span>
+        <span style={{ color: UI.muted, display: "flex", transform: open ? "rotate(180deg)" : "none", transition: `transform 200ms ${UI.ease}` }}><Icon name="down" /></span>
       </div>
 
       {open && (
         <div style={{ marginTop: 12 }}>
           {loading ? (
-            <div style={{ textAlign: "center", color: "#707070", fontSize: 12, padding: "14px 0" }}>불러오는 중…</div>
+            <div style={{ textAlign: "center", color: UI.muted, fontSize: UI.fs.sm, padding: "14px 0" }}>불러오는 중…</div>
           ) : (
             <>
               {(photos || []).length === 0 && (
-                <div style={{ textAlign: "center", color: "#707070", fontSize: 11.5, padding: "10px 0 14px", lineHeight: 1.6 }}>
+                <div style={{ textAlign: "center", color: UI.sub, fontSize: UI.fs.md, padding: "10px 0 16px", lineHeight: 1.6 }}>
                   같은 자세·같은 조명으로 꾸준히 찍으면<br />몸의 변화가 눈에 보여요.
                 </div>
               )}
               {(photos || []).length > 0 && (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 12 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginBottom: 12 }}>
                   {[...photos].reverse().map((p) => (
-                    <div key={p.id} onClick={() => setViewer(p)} style={{ position: "relative", aspectRatio: "3/4", borderRadius: 10, overflow: "hidden", cursor: "pointer", background: "#252525" }}>
+                    <div key={p.id} onClick={() => setViewer(p)} style={{ position: "relative", aspectRatio: "3/4", borderRadius: UI.radius.inner, overflow: "hidden", cursor: "pointer", background: UI.chip }}>
                       <img src={p.image} alt={p.date} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-                      <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "10px 6px 4px", background: "linear-gradient(transparent, rgba(0,0,0,0.75))", fontSize: 9, color: "#f5f5f0", fontFamily: "monospace", textAlign: "center" }}>{p.date.slice(2)}</div>
+                      <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "10px 6px 4px", background: "linear-gradient(transparent, rgba(0,0,0,0.75))", fontSize: UI.fs.xs, color: UI.text, textAlign: "center", ...NUM }}>{p.date.slice(2)}</div>
                     </div>
                   ))}
                 </div>
               )}
               <button onClick={() => fileRef.current?.click()} disabled={busy}
-                style={{ width: "100%", padding: 11, background: "rgba(74,143,201,0.1)", border: "1px dashed rgba(74,143,201,0.4)", borderRadius: 11, color: "#4a8fc9", fontSize: 12.5, fontWeight: 500, cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1 }}>
+                style={{ width: "100%", height: UI.hit, background: "transparent", border: `1.5px dashed ${UI.fill}`, borderRadius: UI.hit / 2, color: UI.text, fontSize: UI.fs.md, fontWeight: 500, fontFamily: "inherit", cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1 }}>
                 {busy ? "저장 중…" : `＋ ${date} 사진 추가`}
               </button>
               <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }}
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; addPhoto(f); }} />
-              <div style={{ fontSize: 9.5, color: "#4a4a4a", marginTop: 8, lineHeight: 1.5 }}>사진은 압축돼 클라우드에 저장되고, JSON 백업 파일에는 포함되지 않아요.</div>
+              <div style={{ fontSize: UI.fs.xs, color: UI.muted, margin: "8px 0 8px", lineHeight: 1.5 }}>사진은 압축돼 클라우드에 저장되고, JSON 백업 파일에는 포함되지 않아요.</div>
             </>
           )}
         </div>
