@@ -1170,21 +1170,24 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             <span style={{ fontSize: 9, color: showCalendar ? "#d4af37" : "#707070" }}>{showCalendar ? "▲" : "▼"}</span>
           </button>
           <div style={{ position: "relative" }}>
-            <button onClick={() => setShowHeaderMenu(v => !v)} style={{ width: 28, height: 28, borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, color: "#707070", cursor: "pointer", background: showHeaderMenu ? "rgba(255,255,255,0.06)" : "transparent", border: "none" }}>⋮</button>
+            <button type="button" aria-label="메뉴" aria-expanded={showHeaderMenu} onClick={() => setShowHeaderMenu(v => !v)} style={{ width: 40, height: 40, borderRadius: 20, display: "flex", alignItems: "center", justifyContent: "center", color: UI.sub, cursor: "pointer", background: showHeaderMenu ? UI.chip : "transparent", border: "none", padding: 0 }}><Icon name="more" /></button>
             {showHeaderMenu && (<>
               <div onClick={() => setShowHeaderMenu(false)} style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, zIndex: 99 }} />
-              <div style={{ position: "absolute", right: 0, top: 34, background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, padding: "4px 0", zIndex: 100, minWidth: 150, boxShadow: "0 8px 32px rgba(0,0,0,0.5)" }}>
-                <div onClick={() => { setShowManage(true); setShowHeaderMenu(false); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", fontSize: 12, color: "#f5f5f0", cursor: "pointer" }}><span style={{ color: "#d4af37", fontSize: 13, width: 18, textAlign: "center" }}>⚙</span>설정 / 데이터</div>
-                <div style={{ height: 0.5, background: "rgba(255,255,255,0.06)" }} />
-                <div onClick={() => { setShowHealth(true); setShowHeaderMenu(false); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", fontSize: 12, color: "#f5f5f0", cursor: "pointer" }}><span style={{ fontSize: 13, width: 18, textAlign: "center" }}>🩹</span>컨디션 기록</div>
-                <div style={{ height: 0.5, background: "rgba(255,255,255,0.06)" }} />
-                <div onClick={() => { doBackup(); setShowHeaderMenu(false); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", fontSize: 12, color: "#f5f5f0", cursor: "pointer" }}><span style={{ color: "#4a8fc9", fontSize: 13, width: 18, textAlign: "center" }}>📥</span>CSV 내보내기</div>
-                <div style={{ height: 0.5, background: "rgba(255,255,255,0.06)" }} />
-                {user.isOwner && (<>
-                  <div onClick={() => { setShowMigrate(true); setShowHeaderMenu(false); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", fontSize: 12, color: "#f5f5f0", cursor: "pointer" }}><span style={{ color: "#5a9e6f", fontSize: 13, width: 18, textAlign: "center" }}>⇊</span>기존 데이터 가져오기</div>
-                  <div style={{ height: 0.5, background: "rgba(255,255,255,0.06)" }} />
-                </>)}
-                <div onClick={() => { onLogout(); setShowHeaderMenu(false); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", fontSize: 12, color: "#e05252", cursor: "pointer" }}><span style={{ fontSize: 13, width: 18, textAlign: "center" }}>↗</span>로그아웃</div>
+              {/* 헤더 메뉴 — R6: 장식 기호를 선 아이콘으로(D2, 컨디션 🩹은 내용 이모지라 유지), 줄 높이 44 */}
+              <div role="menu" style={{ position: "absolute", right: 0, top: 44, background: UI.chip, borderRadius: 20, padding: 6, zIndex: 100, minWidth: 196, boxShadow: "0 12px 32px rgba(0,0,0,0.45)" }}>
+                {[
+                  { k: "manage", icon: "gear", label: "설정 / 데이터", on: () => setShowManage(true) },
+                  { k: "health", emoji: "🩹", label: "컨디션 기록", on: () => setShowHealth(true) },
+                  { k: "csv", icon: "backup", label: "CSV 내보내기", on: () => doBackup() },
+                  ...(user.isOwner ? [{ k: "migrate", icon: "import", label: "기존 데이터 가져오기", on: () => setShowMigrate(true) }] : []),
+                  { k: "logout", icon: "logout", label: "로그아웃", on: () => onLogout(), warn: true },
+                ].map((it) => (
+                  <button key={it.k} type="button" role="menuitem" onClick={() => { it.on(); setShowHeaderMenu(false); }}
+                    style={{ width: "100%", minHeight: 44, display: "flex", alignItems: "center", gap: 12, padding: "0 14px", borderRadius: 14, border: "none", background: "transparent", fontSize: UI.fs.base, fontFamily: "inherit", color: it.warn ? UI.warn : UI.text, cursor: "pointer", textAlign: "left" }}>
+                    {it.emoji ? <span aria-hidden="true" style={{ width: 20, textAlign: "center", fontSize: 15 }}>{it.emoji}</span> : <span style={{ display: "flex", color: it.warn ? UI.warn : UI.sub }}><Icon name={it.icon} /></span>}
+                    {it.label}
+                  </button>
+                ))}
               </div>
             </>)}
           </div>
@@ -1745,12 +1748,12 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         <HealthEvents events={healthEvents} onChange={saveHealthEvents} todayStr={today()} />
       </Modal>
       <Modal open={showManage} onClose={() => setShowManage(false)} title="설정 / 데이터">
-        <div style={{ display: "flex", gap: 0, marginBottom: 14, borderRadius: 8, overflow: "hidden" }}>
-          <button onClick={() => setManageTab("goal")} style={{ flex: 1, padding: 9, fontSize: 12, fontWeight: 500, background: manageTab === "goal" ? "#d4af37" : "#2a2a2a", color: manageTab === "goal" ? "#141414" : "#8a8a8a", border: "none", cursor: "pointer", borderRadius: "8px 0 0 8px" }}>목표</button>
-          <button onClick={() => setManageTab("freq")} style={{ flex: 1, padding: 9, fontSize: 12, fontWeight: 500, background: manageTab === "freq" ? "#d4af37" : "#2a2a2a", color: manageTab === "freq" ? "#141414" : "#8a8a8a", border: "none", cursor: "pointer" }}>자주 사용</button>
-          <button onClick={() => setManageTab("food")} style={{ flex: 1, padding: 9, fontSize: 12, fontWeight: 500, background: manageTab === "food" ? "#d4af37" : "#2a2a2a", color: manageTab === "food" ? "#141414" : "#8a8a8a", border: "none", cursor: "pointer" }}>내 DB</button>
-          <button onClick={() => setManageTab("data")} style={{ flex: 1, padding: 9, fontSize: 12, fontWeight: 500, background: manageTab === "data" ? "#d4af37" : "#2a2a2a", color: manageTab === "data" ? "#141414" : "#8a8a8a", border: "none", cursor: "pointer" }}>데이터</button>
-          <button onClick={() => setManageTab("reminders")} style={{ flex: 1, padding: 9, fontSize: 12, fontWeight: 500, background: manageTab === "reminders" ? "#d4af37" : "#2a2a2a", color: manageTab === "reminders" ? "#141414" : "#8a8a8a", border: "none", cursor: "pointer", borderRadius: "0 8px 8px 0" }}>알림</button>
+        <div role="group" aria-label="설정 메뉴" style={{ display: "flex", gap: 4, marginBottom: 16, padding: 4, borderRadius: 22, background: UI.chip }}>
+          <button type="button" aria-pressed={manageTab === "goal"} onClick={() => setManageTab("goal")} style={{ flex: 1, minWidth: 0, height: 36, padding: "0 4px", fontSize: UI.fs.md, fontWeight: manageTab === "goal" ? 600 : 500, fontFamily: "inherit", background: manageTab === "goal" ? UI.text : "transparent", color: manageTab === "goal" ? UI.bg : UI.sub, border: "none", borderRadius: 18, cursor: "pointer", whiteSpace: "nowrap" }}>목표</button>
+          <button type="button" aria-pressed={manageTab === "freq"} onClick={() => setManageTab("freq")} style={{ flex: 1, minWidth: 0, height: 36, padding: "0 4px", fontSize: UI.fs.md, fontWeight: manageTab === "freq" ? 600 : 500, fontFamily: "inherit", background: manageTab === "freq" ? UI.text : "transparent", color: manageTab === "freq" ? UI.bg : UI.sub, border: "none", borderRadius: 18, cursor: "pointer", whiteSpace: "nowrap" }}>자주 사용</button>
+          <button type="button" aria-pressed={manageTab === "food"} onClick={() => setManageTab("food")} style={{ flex: 1, minWidth: 0, height: 36, padding: "0 4px", fontSize: UI.fs.md, fontWeight: manageTab === "food" ? 600 : 500, fontFamily: "inherit", background: manageTab === "food" ? UI.text : "transparent", color: manageTab === "food" ? UI.bg : UI.sub, border: "none", borderRadius: 18, cursor: "pointer", whiteSpace: "nowrap" }}>내 DB</button>
+          <button type="button" aria-pressed={manageTab === "data"} onClick={() => setManageTab("data")} style={{ flex: 1, minWidth: 0, height: 36, padding: "0 4px", fontSize: UI.fs.md, fontWeight: manageTab === "data" ? 600 : 500, fontFamily: "inherit", background: manageTab === "data" ? UI.text : "transparent", color: manageTab === "data" ? UI.bg : UI.sub, border: "none", borderRadius: 18, cursor: "pointer", whiteSpace: "nowrap" }}>데이터</button>
+          <button type="button" aria-pressed={manageTab === "reminders"} onClick={() => setManageTab("reminders")} style={{ flex: 1, minWidth: 0, height: 36, padding: "0 4px", fontSize: UI.fs.md, fontWeight: manageTab === "reminders" ? 600 : 500, fontFamily: "inherit", background: manageTab === "reminders" ? UI.text : "transparent", color: manageTab === "reminders" ? UI.bg : UI.sub, border: "none", borderRadius: 18, cursor: "pointer", whiteSpace: "nowrap" }}>알림</button>
         </div>
 
         {/* 탭 0: 목표 모드 (감량/유지) */}
@@ -1759,36 +1762,36 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           const opt = (key, on, label, t, sub, note) => (
             <div onClick={() => saveGoals({ ...goals, mode: key })}
               style={{ display: "flex", gap: 12, alignItems: "flex-start", cursor: "pointer", padding: 14, marginBottom: 10,
-                borderRadius: 14, background: on ? "rgba(90,158,111,0.07)" : "#1e1e1e",
+                borderRadius: 14, background: on ? "rgba(212,175,55,0.07)" : "#211f1c",
                 border: on ? "1.5px solid #5a9e6f" : "1px solid rgba(255,255,255,0.06)" }}>
-              <div style={{ width: 18, height: 18, borderRadius: "50%", marginTop: 2, flexShrink: 0, border: `2px solid ${on ? "#5a9e6f" : "#4a4a4a"}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                {on && <div style={{ width: 9, height: 9, borderRadius: "50%", background: "#5a9e6f" }} />}
+              <div style={{ width: 18, height: 18, borderRadius: "50%", marginTop: 2, flexShrink: 0, border: `2px solid ${on ? "#d4af37" : "#857f73"}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                {on && <div style={{ width: 9, height: 9, borderRadius: "50%", background: "#d4af37" }} />}
               </div>
               <div style={{ flex: 1 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 14, fontWeight: on ? 600 : 500, color: on ? "#5a9e6f" : "#f5f5f0" }}>{label}</span>
-                  <span style={{ fontSize: 13, fontFamily: "monospace", color: on ? "#5a9e6f" : "#8a8a8a" }}>목표 {t.k.toLocaleString()} kcal</span>
+                  <span style={{ fontSize: 14, fontWeight: on ? 600 : 500, color: on ? "#d4af37" : "#efe9de" }}>{label}</span>
+                  <span style={{ fontSize: 13, fontVariantNumeric: "tabular-nums", color: on ? "#d4af37" : "#b0a99b" }}>목표 {t.k.toLocaleString()} kcal</span>
                 </div>
-                <div style={{ fontSize: 11, color: "#8a8a8a", marginTop: 6, lineHeight: 1.5 }}>{sub}<br/>P {t.p} · C {t.c} · F {t.f} (휴식일 기준)</div>
-                <div style={{ fontSize: 10, color: on ? "#5a9e6f" : "#d4af37", marginTop: 6 }}>{note}</div>
+                <div style={{ fontSize: 11, color: "#b0a99b", marginTop: 6, lineHeight: 1.5 }}>{sub}<br/>P {t.p} · C {t.c} · F {t.f} (휴식일 기준)</div>
+                <div style={{ fontSize: 10, color: on ? "#d4af37" : "#d4af37", marginTop: 6 }}>{note}</div>
               </div>
             </div>
           );
           return (<>
-            <div style={{ fontSize: 11, color: "#707070", marginBottom: 10 }}>목표 모드 — 칼로리·매크로 계산 방식</div>
+            <div style={{ fontSize: 11, color: "#857f73", marginBottom: 10 }}>목표 모드 — 칼로리·매크로 계산 방식</div>
             {opt("cut", mode === "cut", "감량 모드", TC, "기초적자 −175 · 운동 50% 반영", "평균 적자 ~400/일 · 주 약 0.37kg 감량")}
             {opt("maintain", mode === "maintain", "유지 모드", TM, "적자 0 · 운동 100% 반영", "에너지 균형 · 체중·근육 유지 (체지방 목표 도달 후)")}
-            <div style={{ background: "#252525", borderRadius: 10, padding: 12, marginTop: 4 }}>
-              <div style={{ fontSize: 11, color: "#8a8a8a", lineHeight: 1.6 }}>
-                <b style={{ color: "#f5f5f0" }}>차이는 딱 두 가지</b><br/>
-                ① 휴식일 적자 <span style={{ fontFamily: "monospace", color: "#e05252" }}>−175</span> → <span style={{ fontFamily: "monospace", color: "#5a9e6f" }}>0</span><br/>
-                ② 운동 반영 <span style={{ fontFamily: "monospace", color: "#e05252" }}>×0.5</span> → <span style={{ fontFamily: "monospace", color: "#5a9e6f" }}>×1.0</span><br/>
+            <div style={{ background: "#2e2b27", borderRadius: 10, padding: 12, marginTop: 4 }}>
+              <div style={{ fontSize: 11, color: "#b0a99b", lineHeight: 1.6 }}>
+                <b style={{ color: "#efe9de" }}>차이는 딱 두 가지</b><br/>
+                ① 휴식일 적자 <span style={{ fontVariantNumeric: "tabular-nums", color: "#e5484d" }}>−175</span> → <span style={{ fontVariantNumeric: "tabular-nums", color: "#d4af37" }}>0</span><br/>
+                ② 운동 반영 <span style={{ fontVariantNumeric: "tabular-nums", color: "#e5484d" }}>×0.5</span> → <span style={{ fontVariantNumeric: "tabular-nums", color: "#d4af37" }}>×1.0</span><br/>
                 단백질 2.2g/kg · 지방 0.6g/kg는 동일. 탄수가 자동으로 늘어납니다(+{TM.c - TC.c}g).
               </div>
-              <div style={{ fontSize: 10, color: "#707070", marginTop: 8, lineHeight: 1.5 }}>전환은 오늘부터 적용됩니다. 과거 기록은 그 날의 모드 그대로 판정돼요.</div>
-              <div style={{ fontSize: 10, color: "#707070", marginTop: 4, lineHeight: 1.5 }}>휴식일 도장은 감량 모드 전용 — 유지 모드에선 적용되지 않아요(유지 목표가 이미 더 여유). 도장은 보존되고, 감량 모드로 돌아오면 다시 적용됩니다.</div>
+              <div style={{ fontSize: 10, color: "#857f73", marginTop: 8, lineHeight: 1.5 }}>전환은 오늘부터 적용됩니다. 과거 기록은 그 날의 모드 그대로 판정돼요.</div>
+              <div style={{ fontSize: 10, color: "#857f73", marginTop: 4, lineHeight: 1.5 }}>휴식일 도장은 감량 모드 전용 — 유지 모드에선 적용되지 않아요(유지 목표가 이미 더 여유). 도장은 보존되고, 감량 모드로 돌아오면 다시 적용됩니다.</div>
             </div>
-            <div style={{ fontSize: 11, color: "#707070", margin: "16px 0 10px" }}>실측 자동 보정</div>
+            <div style={{ fontSize: 11, color: "#857f73", margin: "16px 0 10px" }}>실측 자동 보정</div>
             <AdaptiveTdeeCard estimate={tdeeEstimate} adaptiveOn={adaptiveOn} currentAdjust={appAdjust} proposal={adaptiveProposal} onToggle={setAdaptiveOn} onApply={applyAdaptive} onRevert={revertAdaptive} />
           </>);
         })()}
@@ -1796,127 +1799,127 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         {/* 탭 1: 자주 사용 */}
         {manageTab === "freq" && (<>
           {freqData.foods.length > 0 ? (<>
-            <div style={{ fontSize: 11, color: "#707070", marginBottom: 6 }}>자주 먹는 음식 TOP {freqData.foods.length}</div>
-            <div style={{ background: "#252525", borderRadius: 10, marginBottom: 14 }}>
+            <div style={{ fontSize: 11, color: "#857f73", marginBottom: 6 }}>자주 먹는 음식 TOP {freqData.foods.length}</div>
+            <div style={{ background: "#2e2b27", borderRadius: 10, marginBottom: 14 }}>
               {freqData.foods.map((f, i) => (
                 <div key={i} style={{ display: "flex", alignItems: "center", padding: "8px 12px", borderBottom: i < freqData.foods.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none" }}>
-                  <span style={{ fontSize: 11, color: i < 3 ? "#d4af37" : "#707070", fontWeight: 600, minWidth: 20 }}>{i + 1}</span>
+                  <span style={{ fontSize: 11, color: i < 3 ? "#d4af37" : "#857f73", fontWeight: 600, minWidth: 20 }}>{i + 1}</span>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 12, color: "#f5f5f0" }}>{f.n}</div>
-                    <div style={{ fontSize: 10, color: "#4a4a4a", fontFamily: "monospace" }}>P{Math.round(f.p)} C{Math.round(f.c)} F{Math.round(f.f)} · {Math.round(f.k)}kcal</div>
+                    <div style={{ fontSize: 12, color: "#efe9de" }}>{f.n}</div>
+                    <div style={{ fontSize: 10, color: "#857f73", fontVariantNumeric: "tabular-nums" }}>P{Math.round(f.p)} C{Math.round(f.c)} F{Math.round(f.f)} · {Math.round(f.k)}kcal</div>
                   </div>
-                  <span style={{ fontSize: 12, fontWeight: 500, fontFamily: "monospace", color: i < 3 ? "#d4af37" : "#707070" }}>{f.count}회</span>
+                  <span style={{ fontSize: 12, fontWeight: 500, fontVariantNumeric: "tabular-nums", color: i < 3 ? "#d4af37" : "#857f73" }}>{f.count}회</span>
                 </div>
               ))}
             </div>
-          </>) : <div style={{ fontSize: 12, color: "#4a4a4a", textAlign: "center", padding: 16 }}>식단 기록이 없습니다</div>}
+          </>) : <div style={{ fontSize: 12, color: "#857f73", textAlign: "center", padding: 16 }}>식단 기록이 없습니다</div>}
           {freqData.exercises.length > 0 ? (<>
-            <div style={{ fontSize: 11, color: "#707070", marginBottom: 6 }}>자주 하는 운동 TOP {freqData.exercises.length}</div>
-            <div style={{ background: "#252525", borderRadius: 10 }}>
+            <div style={{ fontSize: 11, color: "#857f73", marginBottom: 6 }}>자주 하는 운동 TOP {freqData.exercises.length}</div>
+            <div style={{ background: "#2e2b27", borderRadius: 10 }}>
               {freqData.exercises.map((e, i) => (
                 <div key={i} style={{ display: "flex", alignItems: "center", padding: "8px 12px", borderBottom: i < freqData.exercises.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none" }}>
-                  <span style={{ fontSize: 11, color: i < 3 ? "#4a8fc9" : "#707070", fontWeight: 600, minWidth: 20 }}>{i + 1}</span>
+                  <span style={{ fontSize: 11, color: i < 3 ? "#d4af37" : "#857f73", fontWeight: 600, minWidth: 20 }}>{i + 1}</span>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 12, color: "#f5f5f0" }}>{e.n}</div>
-                    <div style={{ fontSize: 10, color: "#4a4a4a" }}>MET {e.m}</div>
+                    <div style={{ fontSize: 12, color: "#efe9de" }}>{e.n}</div>
+                    <div style={{ fontSize: 10, color: "#857f73" }}>MET {e.m}</div>
                   </div>
-                  <span style={{ fontSize: 12, fontWeight: 500, fontFamily: "monospace", color: i < 3 ? "#4a8fc9" : "#707070" }}>{e.count}회</span>
+                  <span style={{ fontSize: 12, fontWeight: 500, fontVariantNumeric: "tabular-nums", color: i < 3 ? "#d4af37" : "#857f73" }}>{e.count}회</span>
                 </div>
               ))}
             </div>
-          </>) : <div style={{ fontSize: 12, color: "#4a4a4a", textAlign: "center", padding: 16 }}>운동 기록이 없습니다</div>}
-          <div style={{ fontSize: 9, color: "#4a4a4a", textAlign: "center", marginTop: 8 }}>전체 기록 기반 자동 집계</div>
+          </>) : <div style={{ fontSize: 12, color: "#857f73", textAlign: "center", padding: 16 }}>운동 기록이 없습니다</div>}
+          <div style={{ fontSize: 9, color: "#857f73", textAlign: "center", marginTop: 8 }}>전체 기록 기반 자동 집계</div>
         </>)}
 
         {/* 탭 2: 내 DB */}
         {manageTab === "food" && (<>
           <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
             {[
-              { l: "기본", v: DEFAULT_FOODS.length, c: "#707070" },
+              { l: "기본", v: DEFAULT_FOODS.length, c: "#857f73" },
               { l: "직접 추가", v: customFoods.length, c: "#d4af37" },
-              { l: "AI 분석", v: sharedFoods.filter(f => f.source === "ai").length, c: "#4a8fc9" }
+              { l: "AI 분석", v: sharedFoods.filter(f => f.source === "ai").length, c: "#d4af37" }
             ].map((x, i) => (
-              <div key={i} style={{ flex: 1, background: "#252525", borderRadius: 8, padding: "6px 4px", textAlign: "center" }}>
+              <div key={i} style={{ flex: 1, background: "#2e2b27", borderRadius: 8, padding: "6px 4px", textAlign: "center" }}>
                 <div style={{ fontSize: 9, color: x.c }}>{x.l}</div>
-                <div style={{ fontSize: 16, fontWeight: 600, fontFamily: "monospace", color: x.c === "#707070" ? "#f5f5f0" : x.c }}>{x.v}</div>
-                <div style={{ fontSize: 9, color: "#4a4a4a" }}>음식</div>
+                <div style={{ fontSize: 16, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: x.c === "#857f73" ? "#efe9de" : x.c }}>{x.v}</div>
+                <div style={{ fontSize: 9, color: "#857f73" }}>음식</div>
               </div>
             ))}
           </div>
           {customFoods.length > 0 && (<>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
               <span style={{ fontSize: 11, color: "#d4af37" }}>직접 추가 ({customFoods.length})</span>
-              <span style={{ fontSize: 9, color: "#4a4a4a" }}>삭제 버튼으로 제거</span>
+              <span style={{ fontSize: 9, color: "#857f73" }}>삭제 버튼으로 제거</span>
             </div>
             {customFoods.map((f, i) => (
               <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: "0.5px solid rgba(255,255,255,0.04)", fontSize: 13 }}>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontWeight: 500 }}>{f.n}</div>
-                  <div style={{ fontSize: 11, color: "#707070", fontFamily: "monospace" }}>P{f.p} C{f.c} F{f.f} · {f.k}kcal</div>
+                  <div style={{ fontSize: 11, color: "#857f73", fontVariantNumeric: "tabular-nums" }}>P{f.p} C{f.c} F{f.f} · {f.k}kcal</div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <span style={{ fontSize: 9, padding: "2px 6px", borderRadius: 99, background: "rgba(212,175,55,0.12)", color: "#d4af37" }}>직접</span>
-                  <button onClick={() => deleteCustomFood(i)} style={{ padding: "4px 8px", background: "rgba(224,82,82,0.15)", border: "1px solid rgba(224,82,82,0.3)", borderRadius: 6, color: "#e05252", fontSize: 10, cursor: "pointer" }}>삭제</button>
+                  <button onClick={() => deleteCustomFood(i)} style={{ padding: "4px 8px", background: "rgba(229,72,77,0.15)", border: "1px solid rgba(229,72,77,0.3)", borderRadius: 6, color: "#e5484d", fontSize: 10, cursor: "pointer" }}>삭제</button>
                 </div>
               </div>
             ))}
           </>)}
           <div style={{ marginTop: 10, marginBottom: 10, height: 0.5, background: "rgba(255,255,255,0.06)" }} />
-          <div style={{ fontSize: 11, color: "#707070", marginBottom: 6 }}>운동 DB (기본 {DEFAULT_EX.length} + 직접 {customEx.length})</div>
+          <div style={{ fontSize: 11, color: "#857f73", marginBottom: 6 }}>운동 DB (기본 {DEFAULT_EX.length} + 직접 {customEx.length})</div>
           {customEx.length > 0 && customEx.map((e, i) => (
             <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: "0.5px solid rgba(255,255,255,0.04)", fontSize: 13 }}>
               <div style={{ flex: 1 }}>
                 <div style={{ fontWeight: 500 }}>{e.n}</div>
-                <div style={{ fontSize: 11, color: "#707070" }}>MET {e.m}</div>
+                <div style={{ fontSize: 11, color: "#857f73" }}>MET {e.m}</div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <span style={{ fontSize: 9, padding: "2px 6px", borderRadius: 99, background: "rgba(212,175,55,0.12)", color: "#d4af37" }}>직접</span>
-                <button onClick={() => deleteCustomEx(i)} style={{ padding: "4px 8px", background: "rgba(224,82,82,0.15)", border: "1px solid rgba(224,82,82,0.3)", borderRadius: 6, color: "#e05252", fontSize: 10, cursor: "pointer" }}>삭제</button>
+                <button onClick={() => deleteCustomEx(i)} style={{ padding: "4px 8px", background: "rgba(229,72,77,0.15)", border: "1px solid rgba(229,72,77,0.3)", borderRadius: 6, color: "#e5484d", fontSize: 10, cursor: "pointer" }}>삭제</button>
               </div>
             </div>
           ))}
           <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
-            <button onClick={() => { setShowManage(false); setShowAddFood(true); }} style={{ flex: 1, padding: 10, background: "#d4af37", border: "none", borderRadius: 8, color: "#fff", fontSize: 12, fontWeight: 500, cursor: "pointer" }}>+ 음식 추가</button>
-            <button onClick={() => { setShowManage(false); setShowAddEx(true); }} style={{ flex: 1, padding: 10, background: "#4a8fc9", border: "none", borderRadius: 8, color: "#fff", fontSize: 12, fontWeight: 500, cursor: "pointer" }}>+ 운동 추가</button>
+            <button onClick={() => { setShowManage(false); setShowAddFood(true); }} style={{ flex: 1, padding: 10, background: "#d4af37", border: "none", borderRadius: 8, color: "#161513", fontSize: 12, fontWeight: 500, cursor: "pointer" }}>+ 음식 추가</button>
+            <button onClick={() => { setShowManage(false); setShowAddEx(true); }} style={{ flex: 1, padding: 10, background: "#d4af37", border: "none", borderRadius: 8, color: "#161513", fontSize: 12, fontWeight: 500, cursor: "pointer" }}>+ 운동 추가</button>
           </div>
         </>)}
 
         {/* 탭 3: 데이터 */}
         {manageTab === "data" && (<>
-          <div style={{ fontSize: 11, color: "#707070", marginBottom: 8 }}>데이터 현황</div>
+          <div style={{ fontSize: 11, color: "#857f73", marginBottom: 8 }}>데이터 현황</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 6, marginBottom: 14 }}>
             {[
-              { l: "기록 일수", v: Object.keys(allDays).length, c: "#f5f5f0" },
-              { l: "체성분", v: bodyLog.length, c: "#5a9e6f" },
-              { l: "음식 DB", v: FOOD_DB.length, c: "#4a8fc9" },
+              { l: "기록 일수", v: Object.keys(allDays).length, c: "#efe9de" },
+              { l: "체성분", v: bodyLog.length, c: "#d4af37" },
+              { l: "음식 DB", v: FOOD_DB.length, c: "#d4af37" },
               { l: "운동 DB", v: EX_DB.length, c: "#d4af37" }
             ].map((x, i) => (
-              <div key={i} style={{ background: "#252525", borderRadius: 8, padding: "8px 4px", textAlign: "center" }}>
-                <div style={{ fontSize: 16, fontWeight: 600, fontFamily: "monospace", color: x.c }}>{x.v}</div>
-                <div style={{ fontSize: 8, color: "#707070" }}>{x.l}</div>
+              <div key={i} style={{ background: "#2e2b27", borderRadius: 8, padding: "8px 4px", textAlign: "center" }}>
+                <div style={{ fontSize: 16, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: x.c }}>{x.v}</div>
+                <div style={{ fontSize: 8, color: "#857f73" }}>{x.l}</div>
               </div>
             ))}
           </div>
-          <div style={{ fontSize: 11, color: "#707070", marginBottom: 8 }}>백업 / 내보내기</div>
-          <div style={{ background: "#252525", borderRadius: 10, marginBottom: 14 }}>
+          <div style={{ fontSize: 11, color: "#857f73", marginBottom: 8 }}>백업 / 내보내기</div>
+          <div style={{ background: "#2e2b27", borderRadius: 10, marginBottom: 14 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#f5f5f0" }}>Firestore 동기화</div>
-                <div style={{ fontSize: 10, color: "#5a9e6f", marginTop: 2 }}>실시간 · 정상</div>
+                <div style={{ fontSize: 12, color: "#efe9de" }}>Firestore 동기화</div>
+                <div style={{ fontSize: 10, color: "#d4af37", marginTop: 2 }}>실시간 · 정상</div>
               </div>
-              <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#5a9e6f" }} />
+              <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#d4af37" }} />
             </div>
             <div onClick={exportJson} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#f5f5f0" }}>JSON 전체 백업</div>
-                <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>모든 기록·설정 포함 · 복원 가능한 유일한 형태</div>
+                <div style={{ fontSize: 12, color: "#efe9de" }}>JSON 전체 백업</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>모든 기록·설정 포함 · 복원 가능한 유일한 형태</div>
               </div>
-              <span style={{ fontSize: 12, color: "#5a9e6f" }}>💾</span>
+              <span style={{ fontSize: 12, color: "#d4af37" }}>💾</span>
             </div>
             <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#f5f5f0" }}>JSON 복원 (가져오기)</div>
-                <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>백업 파일로 전체 되살리기 · 복원 전 안전본 자동 저장</div>
+                <div style={{ fontSize: 12, color: "#efe9de" }}>JSON 복원 (가져오기)</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>백업 파일로 전체 되살리기 · 복원 전 안전본 자동 저장</div>
               </div>
               <span style={{ fontSize: 12, color: "#d4af37" }}>📂</span>
               <input type="file" accept=".json,application/json" style={{ display: "none" }}
@@ -1924,10 +1927,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             </label>
             <div onClick={doBackup} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#f5f5f0" }}>CSV 내보내기</div>
-                <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>엑셀 열람용 (복원 불가)</div>
+                <div style={{ fontSize: 12, color: "#efe9de" }}>CSV 내보내기</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>엑셀 열람용 (복원 불가)</div>
               </div>
-              <span style={{ fontSize: 12, color: "#4a8fc9" }}>📥</span>
+              <span style={{ fontSize: 12, color: "#d4af37" }}>📥</span>
             </div>
             <ClaudeExport todayStr={today()} onResync={resyncAll}
               shareLink={goals.shareLink || null}
@@ -1935,14 +1938,14 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               state={{ allDays, bodyLog, goals, user, mode, targets: TARGETS, targetsByMode, dayTargets, appAdjust, tdeeHistory, healthEvents }} />
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#f5f5f0" }}>마지막 백업</div>
-                <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>{lastBackup ? `${backupDaysAgo}일 전 · ${lastBackup}` : "없음"}</div>
+                <div style={{ fontSize: 12, color: "#efe9de" }}>마지막 백업</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>{lastBackup ? `${backupDaysAgo}일 전 · ${lastBackup}` : "없음"}</div>
               </div>
-              <div onClick={() => { exportJson(); setShowManage(false); }} style={{ background: "#d4af37", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: "#fff", fontWeight: 500, cursor: "pointer" }}>백업</div>
+              <div onClick={() => { exportJson(); setShowManage(false); }} style={{ background: "#d4af37", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: "#161513", fontWeight: 500, cursor: "pointer" }}>백업</div>
             </div>
           </div>
-          <div style={{ fontSize: 11, color: "#707070", marginBottom: 8 }}>데이터 관리</div>
-          <div style={{ background: "#252525", borderRadius: 10 }}>
+          <div style={{ fontSize: 11, color: "#857f73", marginBottom: 8 }}>데이터 관리</div>
+          <div style={{ background: "#2e2b27", borderRadius: 10 }}>
             {/* localStorage만 지우면 Firestore 사본이 다음 동기화에 그대로 되살아난다 —
                 "정리했는데 옛 분석이 그대로"가 된다(감사 R-26). 서버 사본까지 지운다.
                 오프라인이면 서버 삭제가 실패하므로 조용히 성공했다고 하지 않는다. */}
@@ -1954,54 +1957,54 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                        : "이 기기에서는 지웠어요. 서버 사본은 지우지 못했으니(오프라인일 수 있어요) 온라인에서 다시 시도해주세요.");
             }} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", cursor: "pointer" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#f5f5f0" }}>AI 분석 캐시 정리</div>
-                <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>AI 코칭 캐시 삭제 (재분석 유도)</div>
+                <div style={{ fontSize: 12, color: "#efe9de" }}>AI 분석 캐시 정리</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>AI 코칭 캐시 삭제 (재분석 유도)</div>
               </div>
-              <span style={{ fontSize: 11, color: "#707070" }}>→</span>
+              <span style={{ fontSize: 11, color: "#857f73" }}>→</span>
             </div>
             {/* 자동 유입분 기간 일괄 삭제 (감사 R-19) — 미리보기 → 안전본 → 확인 → 삭제 */}
             <div onClick={() => setBulkRange(bulkRange ? null : { start: shiftDays(today(), -13), end: today() })}
               style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderTop: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#f5f5f0" }}>자동 수신분 일괄 삭제</div>
-                <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>기간을 골라 ⌚·인바디 자동 수신분만 제거 (손입력은 유지)</div>
+                <div style={{ fontSize: 12, color: "#efe9de" }}>자동 수신분 일괄 삭제</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>기간을 골라 ⌚·인바디 자동 수신분만 제거 (손입력은 유지)</div>
               </div>
-              <span style={{ fontSize: 11, color: "#707070" }}>{bulkRange ? "▲" : "→"}</span>
+              <span style={{ fontSize: 11, color: "#857f73" }}>{bulkRange ? "▲" : "→"}</span>
             </div>
             {bulkRange && (
               <div style={{ padding: "0 12px 12px", borderTop: "0.5px solid rgba(255,255,255,0.04)" }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10 }}>
                   <input type="date" value={bulkRange.start} max={bulkRange.end}
                     onChange={(e) => setBulkRange({ ...bulkRange, start: e.target.value })}
-                    style={{ flex: 1, background: "#1a1a1a", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, color: "#f5f5f0", fontSize: 12, padding: "8px 10px" }} />
-                  <span style={{ color: "#707070", fontSize: 11 }}>~</span>
+                    style={{ flex: 1, background: "#211f1c", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, color: "#efe9de", fontSize: 12, padding: "8px 10px" }} />
+                  <span style={{ color: "#857f73", fontSize: 11 }}>~</span>
                   <input type="date" value={bulkRange.end} min={bulkRange.start} max={today()}
                     onChange={(e) => setBulkRange({ ...bulkRange, end: e.target.value })}
-                    style={{ flex: 1, background: "#1a1a1a", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, color: "#f5f5f0", fontSize: 12, padding: "8px 10px" }} />
+                    style={{ flex: 1, background: "#211f1c", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, color: "#efe9de", fontSize: 12, padding: "8px 10px" }} />
                 </div>
                 {/* 지우기 전에 무엇이 지워지는지 정확히 보여준다 — 파괴적 동작의 최소 예의 */}
-                <div style={{ fontSize: 11, color: "#8a8a8a", marginTop: 9, lineHeight: 1.6 }}>
-                  이 기간의 자동 수신분: <b style={{ color: "#f5f5f0" }}>운동 {bulkPlan?.counts.exercises ?? 0}건</b> ·
-                  {" "}<b style={{ color: "#f5f5f0" }}>체성분 {bulkPlan?.counts.bodyRecords ?? 0}건</b> ·
-                  {" "}<b style={{ color: "#f5f5f0" }}>초안 {bulkPlan?.counts.drafts ?? 0}건</b>
+                <div style={{ fontSize: 11, color: "#b0a99b", marginTop: 9, lineHeight: 1.6 }}>
+                  이 기간의 자동 수신분: <b style={{ color: "#efe9de" }}>운동 {bulkPlan?.counts.exercises ?? 0}건</b> ·
+                  {" "}<b style={{ color: "#efe9de" }}>체성분 {bulkPlan?.counts.bodyRecords ?? 0}건</b> ·
+                  {" "}<b style={{ color: "#efe9de" }}>초안 {bulkPlan?.counts.drafts ?? 0}건</b>
                 </div>
-                <div style={{ fontSize: 10, color: "#707070", marginTop: 5, lineHeight: 1.5 }}>
-                  손으로 입력한 기록은 지우지 않아요. 지우기 직전에 <b style={{ color: "#8a8a8a" }}>안전본(JSON)</b>을 자동으로 내려받습니다 — 되돌리려면 그 파일을 복원하세요.
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 5, lineHeight: 1.5 }}>
+                  손으로 입력한 기록은 지우지 않아요. 지우기 직전에 <b style={{ color: "#b0a99b" }}>안전본(JSON)</b>을 자동으로 내려받습니다 — 되돌리려면 그 파일을 복원하세요.
                 </div>
                 <button onClick={runBulkDelete}
-                  style={{ width: "100%", marginTop: 10, padding: 11, borderRadius: 10, fontSize: 12.5, fontWeight: 600, background: "rgba(224,82,82,0.14)", color: "#e05252", border: "1px solid rgba(224,82,82,0.4)", cursor: "pointer" }}>
+                  style={{ width: "100%", marginTop: 10, padding: 11, borderRadius: 10, fontSize: 12.5, fontWeight: 600, background: "rgba(229,72,77,0.14)", color: "#e5484d", border: "1px solid rgba(229,72,77,0.4)", cursor: "pointer" }}>
                   선택 기간의 자동 수신분 삭제
                 </button>
               </div>
             )}
           </div>
           {/* 자동 가져오기(워치 → 검문소 → 사서함) 관측 카드 — 컷오버·최근 수신 5건 */}
-          <div style={{ fontSize: 11, color: "#707070", margin: "14px 0 8px" }}>자동 가져오기 (애플워치)</div>
-          <div style={{ background: "#252525", borderRadius: 10 }}>
+          <div style={{ fontSize: 11, color: "#857f73", margin: "14px 0 8px" }}>자동 가져오기 (애플워치)</div>
+          <div style={{ background: "#2e2b27", borderRadius: 10 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#f5f5f0" }}>⌚ 워치 운동 자동 수신</div>
-                <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>
+                <div style={{ fontSize: 12, color: "#efe9de" }}>⌚ 워치 운동 자동 수신</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>
                   {importInfo === null ? "상태 미확인 — '지금 확인'을 눌러 주세요"
                     : importInfo.enabled ? `켜짐 · 컷오버 ${importInfo.cutover || "-"} 이후 운동만 수신`
                     : "꺼짐 — 서버 환경변수 설정 필요 (docs/shortcut-recipe.md)"}
@@ -2009,26 +2012,26 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               </div>
               {/* 진행 중 가드 — 없으면 연타가 동시 요청을 만들고, force는 스로틀을 건너뛰므로
                   그대로 인바디 로그인 시도가 겹친다(감사 R-12). 체성분 카드와 동일 동작. */}
-              <div onClick={() => { if (!syncingImports) syncImports({ force: true }); }} style={{ background: "#2f2f2f", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: syncingImports ? "#707070" : "#f5f5f0", cursor: syncingImports ? "default" : "pointer", flexShrink: 0 }}>{syncingImports ? "확인 중…" : "지금 확인"}</div>
+              <div onClick={() => { if (!syncingImports) syncImports({ force: true }); }} style={{ background: "#2f2f2f", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: syncingImports ? "#857f73" : "#efe9de", cursor: syncingImports ? "default" : "pointer", flexShrink: 0 }}>{syncingImports ? "확인 중…" : "지금 확인"}</div>
             </div>
             {(importInfo?.log || []).slice(0, 5).map((g, i, arr) => (
-              <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 12px", borderBottom: i < arr.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none", fontSize: 10, fontFamily: "monospace", color: "#8a8a8a" }}>
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 12px", borderBottom: i < arr.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none", fontSize: 10, fontVariantNumeric: "tabular-nums", color: "#b0a99b" }}>
                 <span>{fmtLogAt(g.at)}</span>
                 <span>{({ "workout-end": "운동종료", "evening-backup": "저녁백업", "manual-tap": "원탭" })[g.source] || g.source}</span>
                 <span>+{g.accepted} 중복{g.ignored} 제외{g.filtered} 거부{g.rejected}</span>
               </div>
             ))}
             {importInfo !== null && (importInfo.log || []).length === 0 && (
-              <div style={{ padding: "8px 12px", fontSize: 10, color: "#4a4a4a" }}>아직 수신 기록이 없어요</div>
+              <div style={{ padding: "8px 12px", fontSize: 10, color: "#857f73" }}>아직 수신 기록이 없어요</div>
             )}
           </div>
           {/* 인바디 체성분 자동 수신 관측 — 첫 실전송 확인 3종(§1.4: 매칭 지표명·체지방 수신형·샘플 수)이
               이 로그만으로 판별되도록 표시. 수신 파이프라인은 운동과 완전 분리(별도 함수·사서함·로그) */}
-          <div style={{ background: "#252525", borderRadius: 10, marginTop: 8 }}>
+          <div style={{ background: "#2e2b27", borderRadius: 10, marginTop: 8 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)" }}>
               <div>
-                <div style={{ fontSize: 12, color: "#f5f5f0" }}>🧬 인바디 체성분 자동 수신</div>
-                <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>
+                <div style={{ fontSize: 12, color: "#efe9de" }}>🧬 인바디 체성분 자동 수신</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>
                   {importInfo === null ? "상태 미확인 — '지금 확인'을 눌러 주세요"
                     : importInfo.bodyEnabled ? `켜짐 · 컷오버 ${importInfo.bodyCutover || "-"} 이후 · 하루 종일 최신 채택${importInfo.bodyCloudEnabled ? " · 클라우드 직수신(자동 확정)" : ""}`
                     : "꺼짐 — IMPORT_BODY_CUTOVER_DATE 설정 필요 (docs/inbody-setup.md)"}
@@ -2041,15 +2044,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                 )}
               </div>
               {/* 체성분 전용 '지금 확인' — 클라우드 직수신을 즉시(스로틀 무시) 당긴다. 운동 카드 버튼과 동일 동작 */}
-              <div onClick={() => { if (!syncingImports) syncImports({ force: true }); }} style={{ background: "#2f2f2f", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: syncingImports ? "#707070" : "#f5f5f0", cursor: syncingImports ? "default" : "pointer", flexShrink: 0 }}>{syncingImports ? "확인 중…" : "지금 확인"}</div>
+              <div onClick={() => { if (!syncingImports) syncImports({ force: true }); }} style={{ background: "#2f2f2f", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: syncingImports ? "#857f73" : "#efe9de", cursor: syncingImports ? "default" : "pointer", flexShrink: 0 }}>{syncingImports ? "확인 중…" : "지금 확인"}</div>
             </div>
             {(importInfo?.bodyLog || []).slice(0, 5).map((g, i, arr) => (
-              <div key={i} style={{ padding: "7px 12px", borderBottom: i < arr.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none", fontSize: 10, fontFamily: "monospace", color: "#8a8a8a" }}>
+              <div key={i} style={{ padding: "7px 12px", borderBottom: i < arr.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none", fontSize: 10, fontVariantNumeric: "tabular-nums", color: "#b0a99b" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                   <span>{fmtLogAt(g.at)}</span>
                   <span>{({ hae: "단축어", cloud: "클라우드" })[g.source] || ""}</span>
                   {g.error
-                    ? <span style={{ color: "#e05252", overflowWrap: "anywhere" }}>오류 — {g.error}</span>
+                    ? <span style={{ color: "#e5484d", overflowWrap: "anywhere" }}>오류 — {g.error}</span>
                     : <span>샘플{g.samplesToday ?? "-"} +{g.accepted} 중복{g.ignored} 거부{g.rejected} 창밖{g.excluded}</span>}
                 </div>
                 {(g.matchedNames?.length || g.unmatchedNames?.length || g.fatPctForm) && (
@@ -2062,7 +2065,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               </div>
             ))}
             {importInfo !== null && (importInfo.bodyLog || []).length === 0 && (
-              <div style={{ padding: "8px 12px", fontSize: 10, color: "#4a4a4a" }}>아직 수신 기록이 없어요</div>
+              <div style={{ padding: "8px 12px", fontSize: 10, color: "#857f73" }}>아직 수신 기록이 없어요</div>
             )}
           </div>
         </>)}
@@ -2101,31 +2104,31 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
       {/* 레거시 데이터 가져오기 (운영자 전용) — 프로필 선택 시절 uid의 데이터를 Auth uid로 병합 복사 */}
       <Modal open={showMigrate} onClose={() => { setShowMigrate(false); setMigrateMsg(null); }} title="기존 데이터 가져오기">
-        <div style={{ fontSize: 12, color: "#707070", lineHeight: 1.7, marginBottom: 12 }}>
+        <div style={{ fontSize: 12, color: "#857f73", lineHeight: 1.7, marginBottom: 12 }}>
           프로필 선택 방식(구버전)에서 쓰던 ID의 데이터를 현재 계정으로 가져와요.<br />
-          기록(일별·체성분·DB)은 <b style={{ color: "#8a8a8a" }}>합쳐지고</b>, 설정(목표·모드·알림)은 가져온 값이 우선돼요.
+          기록(일별·체성분·DB)은 <b style={{ color: "#b0a99b" }}>합쳐지고</b>, 설정(목표·모드·알림)은 가져온 값이 우선돼요.
         </div>
         {getMigratedMark() && (
           <div style={{ fontSize: 11, color: "#d4af37", lineHeight: 1.6, marginBottom: 10, background: "rgba(212,175,55,0.08)", border: "1px solid rgba(212,175,55,0.2)", borderRadius: 8, padding: "8px 10px" }}>
             이미 {String(getMigratedMark().at || "").slice(0, 10)}에 가져왔어요. 다시 실행하면 그 후 바꾼 설정(목표·모드·알림)이 이전 값으로 돌아갈 수 있어요.
           </div>
         )}
-        <div style={{ fontSize: 12, color: "#707070", marginBottom: 4 }}>이전 프로필 ID</div>
+        <div style={{ fontSize: 12, color: "#857f73", marginBottom: 4 }}>이전 프로필 ID</div>
         <input value={migrateId} onChange={e => { setMigrateId(e.target.value); setMigrateMsg(null); }}
           placeholder="예: daniel"
-          style={{ width: "100%", padding: 12, background: "#252525", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "#f5f5f0", fontSize: 15, boxSizing: "border-box", marginBottom: 8 }} />
-        {migrateMsg && <div style={{ fontSize: 12, color: migrateMsg.ok ? "#5a9e6f" : "#e05252", marginBottom: 8, lineHeight: 1.6 }}>{migrateMsg.text}</div>}
+          style={{ width: "100%", padding: 12, background: "#2e2b27", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "#efe9de", fontSize: 15, boxSizing: "border-box", marginBottom: 8 }} />
+        {migrateMsg && <div style={{ fontSize: 12, color: migrateMsg.ok ? "#d4af37" : "#e5484d", marginBottom: 8, lineHeight: 1.6 }}>{migrateMsg.text}</div>}
         <button onClick={runMigrate} disabled={migrateBusy || !migrateId.trim()}
-          style={{ width: "100%", padding: 13, background: migrateBusy ? "#2a2a2a" : "#d4af37", border: "none", borderRadius: 12, color: migrateBusy ? "#666" : "#141414", fontSize: 14, fontWeight: 600, cursor: migrateBusy ? "wait" : "pointer" }}>
+          style={{ width: "100%", padding: 13, background: migrateBusy ? "#2e2b27" : "#d4af37", border: "none", borderRadius: 12, color: migrateBusy ? "#857f73" : "#161513", fontSize: 14, fontWeight: 600, cursor: migrateBusy ? "wait" : "pointer" }}>
           {migrateBusy ? "가져오는 중... (닫지 마세요)" : "가져오기 시작"}
         </button>
       </Modal>
 
       {/* 되돌리기 스낵바 (컨셉 4) — 모달 위에도 보이도록 높은 z-index */}
       {copyUndo && (
-        <div style={{ position: "fixed", left: landscape ? "calc(50% + 34px)" : "50%", transform: "translateX(-50%)", bottom: landscape ? 24 : 78, zIndex: 10000, width: "calc(100% - 32px)", maxWidth: 448, background: "#1e2a20", border: "1px solid rgba(90,158,111,0.35)", borderRadius: 12, padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", boxShadow: "0 8px 32px rgba(0,0,0,0.6)" }}>
-          <span style={{ fontSize: 13, color: "#5a9e6f" }}>✓ {copyUndo.text}</span>
-          <span onClick={undoCopy} style={{ fontSize: 13, color: "#f5f5f0", fontWeight: 600, textDecoration: "underline", cursor: "pointer" }}>되돌리기</span>
+        <div style={{ position: "fixed", left: landscape ? "calc(50% + 34px)" : "50%", transform: "translateX(-50%)", bottom: landscape ? 24 : 96, zIndex: 10000, width: "calc(100% - 32px)", maxWidth: 448, background: "#1e2a20", border: "1px solid rgba(212,175,55,0.35)", borderRadius: 12, padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", boxShadow: "0 8px 32px rgba(0,0,0,0.6)" }}>
+          <span style={{ fontSize: 13, color: "#d4af37" }}>✓ {copyUndo.text}</span>
+          <span onClick={undoCopy} style={{ fontSize: 13, color: "#efe9de", fontWeight: 600, textDecoration: "underline", cursor: "pointer" }}>되돌리기</span>
         </div>
       )}
     </div>
