@@ -10,7 +10,7 @@ const prevDay = (ds) => {
 };
 
 export function WorkoutStamp({ date, exercises, exTotal, allDays, todayStr }) {
-  const card = { background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12, boxShadow: "0 4px 24px rgba(0,0,0,0.4), 0 1px 6px rgba(0,0,0,0.2)" };
+  const card = { background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12, boxShadow: "none" };
   const dayHasEx = (ds) => { const d = allDays && allDays[ds]; return !!(d && d.exercises && d.exercises.length); };
   // 쉬기로 "도장을 찍은" 날은 계획의 일부다 — 실패가 아니다. 옛 동작은 이 날을 끊김으로 세서
   // 계획대로 쉰 사용자에게 "연속 끊김" 경고를 띄웠다(감사 R-20). 휴식일은 연속을 **잇되,
@@ -53,31 +53,31 @@ export function WorkoutStamp({ date, exercises, exTotal, allDays, todayStr }) {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         {recorded ? (
           <div>
-            <div style={{ fontSize: 15, fontWeight: 600, fontFamily: "monospace", color: "#5a9e6f" }}>✅ {mins}분 · 평균 MET {avgMET.toFixed(1)}</div>
-            <div style={{ fontSize: 12, fontFamily: "monospace", color: "#4a8fc9", marginTop: 3 }}>-{Math.round(exTotal).toLocaleString()} kcal</div>
+            <div style={{ fontSize: 16, fontWeight: 500, fontVariantNumeric: "tabular-nums", color: "#5a9e6f" }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-3px", marginRight: 6 }}><path d="M20 6 9 17l-5-5" /></svg>{mins}분 · 평균 MET {avgMET.toFixed(1)}</div>
+            <div style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", color: "#4a8fc9", marginTop: 4 }}>-{Math.round(exTotal).toLocaleString()} kcal</div>
           </div>
         ) : (
-          <div style={{ fontSize: 13, color: "#707070" }}>{isToday ? "오늘" : date.slice(5)} 운동 기록</div>
+          <div style={{ fontSize: 13, color: "#8a8a8a" }}>{isToday ? "오늘" : date.slice(5)} 운동 기록</div>
         )}
         <div style={{ textAlign: "right" }}>
-          <div style={{ fontSize: 14, fontWeight: 600, fontFamily: "monospace", color: cur > 0 ? "#f5f5f0" : "#4a4a4a" }}>🔥 {cur}일</div>
-          <div style={{ fontSize: 10, fontFamily: "monospace", color: "#707070" }}>최장 {longest}</div>
+          <div style={{ fontSize: 14, fontWeight: 500, fontVariantNumeric: "tabular-nums", color: cur > 0 ? "#f5f5f0" : "#4a4a4a" }}>🔥 {cur}일</div>
+          <div style={{ fontSize: 11, fontVariantNumeric: "tabular-nums", color: "#8a8a8a" }}>최장 {longest}</div>
         </div>
       </div>
-      <div style={{ display: "flex", gap: 5, marginTop: 12 }}>
+      <div style={{ display: "flex", gap: 4, marginTop: 12 }}>
         {dots.map((s, i) => (
-          <div key={i} style={{ flex: 1, height: 6, borderRadius: 3, background: s === "ex" ? "#5a9e6f" : s === "rest" ? "#3c5273" : "#2a2a2a" }} />
+          <div key={i} style={{ flex: 1, height: 8, borderRadius: 4, background: s === "ex" ? "#5a9e6f" : s === "rest" ? "#3c5273" : "#2a2a2a" }} />
         ))}
       </div>
       {/* 쉬기로 도장을 찍은 날에 "안 하면 끊김"은 틀린 독촉이다 — 계획대로 쉬는 중이다(감사 R-20) */}
       {!recorded && isToday && todayIsRest && (
         <div style={{ marginTop: 12, padding: "9px 10px", border: "1px dashed #3c5273", borderRadius: 10, fontSize: 11, color: "#6a8fc9" }}>
-          😴 오늘은 휴식일 · 연속은 유지돼요{cur > 0 && <span style={{ color: "#707070" }}> (🔥{cur}일)</span>}
+          😴 오늘은 휴식일 · 연속은 유지돼요{cur > 0 && <span style={{ color: "#8a8a8a" }}> (🔥{cur}일)</span>}
         </div>
       )}
       {!recorded && isToday && !todayIsRest && (
-        <div style={{ marginTop: 12, padding: "9px 10px", border: "1px dashed #4a4a4a", borderRadius: 10, fontSize: 11, color: "#707070" }}>
-          오늘 운동 미기록 · 1건만 기록해요!{prevS > 0 && <span style={{ color: "#e05252" }}> 안 하면 🔥{prevS}일 끊김</span>}
+        <div style={{ marginTop: 12, padding: "8px 12px", border: "1px dashed #4a4a4a", borderRadius: 8, fontSize: 12, color: "#8a8a8a" }}>
+          오늘 미기록 · 1건이면 연속 유지{prevS > 0 && <span style={{ color: "#e05252" }}> · 안 하면 🔥{prevS}일 끊김</span>}
         </div>
       )}
     </div>

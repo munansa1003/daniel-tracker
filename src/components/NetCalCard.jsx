@@ -31,33 +31,33 @@ export function NetCalCard({ intake, exercise, targetK, mode = "cut" }) {
 
   return (
     <div style={{ marginTop: 12 }}>
-      <div style={{ background: `${color}11`, border: `1px solid ${color}33`, borderRadius: 16, padding: "12px 14px" }}>
+      <div style={{ background: `${color}11`, border: `1px solid ${color}33`, borderRadius: 16, padding: 16 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div>
-            <div style={{ fontSize: 11, color: "#707070", marginBottom: 2 }}>보정 섭취 {emoji} <span style={{ color }}>{status}</span></div>
-            <div style={{ fontSize: 22, fontWeight: 500, fontFamily: "monospace", color }}>
-              {adj.toLocaleString()} <span style={{ fontSize: 12, color: "#707070" }}>kcal</span>
+            <div style={{ fontSize: 11, color: "#8a8a8a", marginBottom: 4 }}>보정 섭취<span role="img" aria-label={emoji} style={{ display: "inline-block", width: 6, height: 6, borderRadius: 3, background: color, margin: "0 4px 1px 6px" }} /><span style={{ color }}>{status}</span></div>
+            <div style={{ fontSize: 28, fontWeight: 500, lineHeight: 1.2, fontVariantNumeric: "tabular-nums", color }}>
+              {adj.toLocaleString()} <span style={{ fontSize: 12, color: "#8a8a8a" }}>kcal</span>
             </div>
           </div>
-          <div style={{ textAlign: "right", fontSize: 11, color: "#707070", lineHeight: 1.5 }}>
+          <div style={{ textAlign: "right", fontSize: 11, color: "#8a8a8a", lineHeight: 1.5 }}>
             <div>섭취 {intk.toLocaleString()}</div>
             {ex > 0 && <div>− 운동{fbPct}% {eatback.toLocaleString()}</div>}
           </div>
         </div>
         {/* 진행 막대 (A안: 양 끝에 현재치 / 목표치) */}
-        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontFamily: "monospace", marginTop: 10, marginBottom: 4 }}>
-          <span style={{ color, fontWeight: 600 }}>현재 {adj.toLocaleString()}</span>
-          <span style={{ color: "#707070" }}>목표 {t.toLocaleString()}{over && <span style={{ color: "#e05252", marginLeft: 4 }}>(+{(adj - t).toLocaleString()})</span>}</span>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontVariantNumeric: "tabular-nums", marginTop: 12, marginBottom: 8 }}>
+          <span style={{ color, fontWeight: 500 }}>현재 {adj.toLocaleString()}</span>
+          <span style={{ color: "#8a8a8a" }}>목표 {t.toLocaleString()}{over && <span style={{ color: "#e05252", marginLeft: 4 }}>(+{(adj - t).toLocaleString()})</span>}</span>
         </div>
-        <div style={{ height: 10, background: "#2a2a2a", borderRadius: 5, overflow: "hidden" }}>
-          <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 5, transition: "width 0.4s" }} />
+        <div style={{ height: 8, background: "#2a2a2a", borderRadius: 4, overflow: "hidden" }}>
+          <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 4, transition: "width 0.4s" }} />
         </div>
       </div>
-      <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
         {zones.map((z, i) => (
-          <div key={i} style={{ flex: 1, background: z.bg, borderRadius: 8, padding: "6px 4px", textAlign: "center", border: z.active ? `1px solid ${z.c}55` : "1px solid transparent" }}>
-            <div style={{ fontSize: 10, color: z.c, marginBottom: 2 }}>{z.l}</div>
-            <div style={{ fontSize: 10, fontFamily: "monospace", color: z.c }}>{z.r}</div>
+          <div key={i} style={{ flex: 1, background: z.bg, borderRadius: 8, padding: "8px 4px", textAlign: "center", border: z.active ? `1px solid ${z.c}55` : "1px solid transparent" }}>
+            <div style={{ fontSize: 11, color: z.c, marginBottom: 2 }}>{z.l}</div>
+            <div style={{ fontSize: 11, fontVariantNumeric: "tabular-nums", color: z.c }}>{z.r}</div>
           </div>
         ))}
       </div>
