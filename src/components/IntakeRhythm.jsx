@@ -1,8 +1,10 @@
 import { TIME_PERIODS, periodOf } from "../utils.js";
-import { COLORS } from "../data.js";
+import { UI, NUM } from "../theme.jsx";
+import { Tile } from "./ui/Tile.jsx";
 
-// 오늘 시간대 섭취 리듬 — 5시간대(새벽~야간)별 칼로리 막대 + 단백질(파랑) 오버레이.
-// 하루 칼로리가 어디 몰렸는지(저녁/야식 편중)와 끼니별 단백질 분산을 입력 직후 한눈에.
+// 오늘 시간대 섭취 리듬 — 5시간대(새벽~야간)별 칼로리 + 단백질 환산(g×4).
+// 하루 칼로리가 어디 몰렸는지(저녁/야식 편중)와 끼니별 단백질 분산을 한눈에.
+// R2: 가는 가로 막대 → 둥근 기둥 5개(밝은 부분 = 단백질). 계산 동일.
 export function IntakeRhythm({ meals }) {
   if (!meals || meals.length === 0) return null;
   const rows = TIME_PERIODS.map((per) => {
@@ -10,27 +12,31 @@ export function IntakeRhythm({ meals }) {
     meals.forEach((m) => {
       if (periodOf(m.hour).key === per.key) { k += m.k * m.serving; p += m.p * m.serving; }
     });
-    return { name: per.name, emoji: per.emoji, k: Math.round(k), p: Math.round(p) };
+    return { name: per.name, k: Math.round(k), p: Math.round(p) };
   });
   const max = Math.max(1, ...rows.map((r) => r.k));
-  const card = { background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12, boxShadow: "0 4px 24px rgba(0,0,0,0.4), 0 1px 6px rgba(0,0,0,0.2)" };
+  const H = 72;
   return (
-    <div style={card}>
-      <div style={{ fontSize: 13, color: "#707070", marginBottom: 12 }}>오늘 시간대 분포</div>
-      {rows.map((r) => {
-        const has = r.k > 0;
-        return (
-          <div key={r.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }}>
-            <span style={{ width: 46, fontSize: 11, color: has ? "#8a8a8a" : "#4a4a4a" }}>{r.emoji} {r.name}</span>
-            <div style={{ flex: 1, height: 12, background: "#232323", borderRadius: 4, overflow: "hidden", position: "relative" }}>
-              {has && <div style={{ width: (r.k / max * 100) + "%", height: "100%", background: "#3a3320", borderRadius: 4 }} />}
-              {has && <div style={{ width: (Math.min(r.p * 4, r.k) / max * 100) + "%", height: "100%", background: COLORS.p, borderRadius: 4, position: "absolute", top: 0, left: 0 }} />}
+    <Tile style={{ marginBottom: 12 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+        {rows.map((r) => {
+          const has = r.k > 0;
+          const h = has ? Math.max(16, (r.k / max) * H) : 16;
+          const ph = has ? Math.min(h, Math.max(8, (Math.min(r.p * 4, r.k) / max) * H)) : 0;
+          return (
+            <div key={r.name} style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+              <div style={{ height: H, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+                <div style={{ position: "relative", width: 28, height: h, borderRadius: 14, background: has ? UI.fill : UI.chip, overflow: "hidden" }}>
+                  {ph > 0 && <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: ph, borderRadius: 14, background: UI.text }} />}
+                </div>
+              </div>
+              <div style={{ fontSize: UI.fs.sm, color: has ? UI.sub : UI.muted, marginTop: 8 }}>{r.name}</div>
+              <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 2, whiteSpace: "nowrap", ...NUM }}>{has ? `${r.k} · P${r.p}` : "—"}</div>
             </div>
-            <span style={{ width: 84, textAlign: "right", fontSize: 11, fontFamily: "monospace", color: has ? "#707070" : "#4a4a4a" }}>{has ? `${r.k} · P${r.p}` : "—"}</span>
-          </div>
-        );
-      })}
-      <div style={{ fontSize: 10, color: "#707070", marginTop: 8 }}>파랑 = 단백질 환산(g×4)</div>
-    </div>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 12 }}>밝은 부분 = 단백질 환산(g×4)</div>
+    </Tile>
   );
 }

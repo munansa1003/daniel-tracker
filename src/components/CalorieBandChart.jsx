@@ -1,5 +1,7 @@
 import { useState, useMemo } from "react";
 import { aggregateDay, isCalOk, periodStart, today, effectiveDayMode } from "../utils.js";
+import { UI, NUM } from "../theme.jsx";
+import { Tile } from "./ui/Tile.jsx";
 
 const PERIODS = [["1w", "1주"], ["1m", "1달"], ["3m", "3개월"], ["all", "전체"]];
 
@@ -32,10 +34,10 @@ export function buildCalorieSeries(allDays, targetsByMode, mode, period, todaySt
   return { points, targetK, min, max, overCount: points.filter((p) => !p.ok).length, n: points.length };
 }
 
-// D1 · 칼로리 vs 목표 밴드 라인 — 일별 섭취선 + 목표선/적정밴드 + 초과일 빨간점 (기간 토글)
+// D1 · 칼로리 vs 목표 — 일별 섭취선 + 목표 점선/적정 구역 + 초과일 빨간 점 (기간 토글)
+// R2: 둥근 타일·알약 기간 버튼·한 가지 색 선(계산·판정 동일).
 export function CalorieBandChart({ allDays, targetsByMode, mode }) {
   const [period, setPeriod] = useState("1m");
-  const card = { background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12, boxShadow: "0 4px 24px rgba(0,0,0,0.4), 0 1px 6px rgba(0,0,0,0.2)" };
   // allDays/모드/기간이 안 바뀌면 매 렌더(검색 타이핑 등)마다 전체 순회 재계산하지 않도록 메모이제이션
   const s = useMemo(() => buildCalorieSeries(allDays, targetsByMode, mode, period, today()), [allDays, targetsByMode, mode, period]);
 
@@ -47,34 +49,36 @@ export function CalorieBandChart({ allDays, targetsByMode, mode }) {
   const linePts = s.points.map((p, i) => `${X(i)},${Y(p.k)}`).join(" ");
 
   return (
-    <div style={card}>
-      <div style={{ fontSize: 13, color: "#707070", marginBottom: 12, display: "flex", justifyContent: "space-between" }}>
-        <span style={{ color: "#f5f5f0", fontWeight: 500 }}>섭취 vs 목표 밴드</span>
-        <span style={{ fontFamily: "monospace", color: s.overCount > 0 ? "#e05252" : "#5a9e6f" }}>초과 {s.overCount}일 / {s.n}일</span>
+    <Tile style={{ marginBottom: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 12 }}>
+        <span style={{ fontSize: UI.fs.base, color: UI.text, fontWeight: 600 }}>섭취 vs 목표</span>
+        <span style={{ fontSize: UI.fs.sm, color: s.overCount > 0 ? UI.warn : UI.sub, ...NUM }}>초과 {s.overCount}일 / {s.n}일</span>
       </div>
-      <div style={{ display: "flex", background: "#252525", borderRadius: 9, padding: 3, marginBottom: 14 }}>
+      <div role="group" aria-label="기간" style={{ display: "flex", gap: 4, background: UI.chip, borderRadius: 18, padding: 4, marginBottom: 16 }}>
         {PERIODS.map(([k, l]) => (
-          <div key={k} onClick={() => setPeriod(k)} style={{ flex: 1, textAlign: "center", padding: "6px 0", fontSize: 11, borderRadius: 6, cursor: "pointer", background: period === k ? "#d4af37" : "transparent", color: period === k ? "#141414" : "#8a8a8a", fontWeight: period === k ? 600 : 400 }}>{l}</div>
+          <button key={k} type="button" onClick={() => setPeriod(k)} aria-pressed={period === k}
+            style={{ flex: 1, height: 28, borderRadius: 14, borderTop: "none", borderRight: "none", borderBottom: "none", borderLeft: "none", fontSize: UI.fs.sm, fontFamily: "inherit", cursor: "pointer",
+              background: period === k ? UI.text : "transparent", color: period === k ? UI.bg : UI.sub, fontWeight: period === k ? 600 : 400 }}>{l}</button>
         ))}
       </div>
       {s.n === 0 ? (
-        <div style={{ fontSize: 12, color: "#4a4a4a", textAlign: "center", padding: "24px 0" }}>이 기간 식단 기록이 없어요</div>
+        <div style={{ fontSize: UI.fs.sm, color: UI.muted, textAlign: "center", padding: "24px 0" }}>이 기간 식단 기록이 없어요</div>
       ) : (
-        <svg width="100%" viewBox="0 0 300 90" preserveAspectRatio="none" style={{ display: "block" }}>
-          <rect x="0" y={tY} width="300" height={Math.max(0, 80 - tY)} fill="#5a9e6f" opacity="0.1" />
-          <line x1="0" y1={tY} x2="300" y2={tY} stroke="#5a9e6f" strokeWidth="1" strokeDasharray="4 3" opacity="0.7" />
-          <polyline fill="none" stroke="#8a8a8a" strokeWidth="2" strokeLinejoin="round" points={linePts} />
+        <svg width="100%" viewBox="0 0 300 90" preserveAspectRatio="none" style={{ display: "block" }} aria-hidden="true">
+          <rect x="0" y={tY} width="300" height={Math.max(0, 80 - tY)} fill={UI.gold} opacity="0.06" />
+          <line x1="0" y1={tY} x2="300" y2={tY} stroke={UI.gold} strokeWidth="1" strokeDasharray="4 3" opacity="0.8" />
+          <polyline fill="none" stroke={UI.sub} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" points={linePts} />
           {s.points.map((p, i) => (
-            <circle key={i} cx={X(i)} cy={Y(p.k)} r={p.ok ? 2 : 3.2} fill={p.ok ? "#5a9e6f" : "#e05252"} />
+            <circle key={i} cx={X(i)} cy={Y(p.k)} r={p.ok ? 2 : 3.2} fill={p.ok ? UI.text : UI.warn} />
           ))}
         </svg>
       )}
       {s.n > 0 && (
-        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, fontFamily: "monospace", marginTop: 6 }}>
-          <span style={{ color: "#5a9e6f" }}>▬ 목표 {s.targetK.toLocaleString()} · 적정 밴드</span>
-          <span style={{ color: "#e05252" }}>● 초과일</span>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: UI.fs.xs, marginTop: 8, color: UI.muted, ...NUM }}>
+          <span><span style={{ color: UI.gold }}>점선</span> 목표 {s.targetK.toLocaleString()} · 아래가 적정</span>
+          <span><span style={{ color: UI.warn }}>빨간 점</span> 초과일</span>
         </div>
       )}
-    </div>
+    </Tile>
   );
 }
