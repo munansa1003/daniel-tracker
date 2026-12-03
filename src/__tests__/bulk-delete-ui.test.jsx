@@ -67,11 +67,12 @@ async function openDataSettings() {
   // 각 단계가 실제로 열렸는지 확인한다 — 못 열고 조용히 통과하면 이 테스트는 아무것도 안 지킨다.
   // button으로 좁힌다 — "*"로 찾으면 텍스트가 같은 **바깥 래퍼**가 먼저 잡히고,
   // 래퍼에는 onClick이 없어 클릭이 아무 일도 하지 않는다(조용히 실패).
-  const kebab = [...div.querySelectorAll("button")].find((el) => el.textContent === "⋮");
+  // R6(화면 다듬기): ⋮ 글자 → 점 세 개 아이콘 버튼(aria-label "메뉴"), 메뉴 항목은 div → button(아이콘 + 글자)
+  const kebab = [...div.querySelectorAll("button")].find((el) => el.getAttribute("aria-label") === "메뉴");
   expect(kebab, "헤더 ⋮ 메뉴 버튼").toBeTruthy();
   await click(kebab);
 
-  const settings = [...div.querySelectorAll("div")].find((el) => el.textContent.trim() === "⚙설정 / 데이터");
+  const settings = [...div.querySelectorAll("button")].find((el) => el.textContent.trim() === "설정 / 데이터");
   expect(settings, "메뉴의 '설정 / 데이터' 항목").toBeTruthy();
   await click(settings);
 

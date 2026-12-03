@@ -125,28 +125,28 @@ export function ClaudeExport({ state, todayStr, onResync, shareLink, onShareLink
     flash(".md 저장됨 — claude.ai에 첨부하세요 ✓");
   };
 
-  const dateStyle = { flex: 1, minWidth: 0, background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.09)", borderRadius: 9, color: "#f5f5f0", fontSize: 12.5, padding: "8px 10px", fontFamily: "inherit", colorScheme: "dark" };
+  const dateStyle = { flex: 1, minWidth: 0, background: "#211f1c", border: "1px solid rgba(255,255,255,0.09)", borderRadius: 9, color: "#efe9de", fontSize: 12.5, padding: "8px 10px", fontFamily: "inherit", colorScheme: "dark" };
   const canShare = typeof navigator !== "undefined" && !!navigator.share;
 
   return (
     <>
       <div onClick={toggleOpen} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer", background: open ? "rgba(212,175,55,0.06)" : "transparent" }}>
         <div>
-          <div style={{ fontSize: 12, color: open ? "#d4af37" : "#f5f5f0", fontWeight: open ? 600 : 400 }}>클로드 분석용 내보내기</div>
-          <div style={{ fontSize: 10, color: "#707070", marginTop: 2 }}>기간 요약+분석 프롬프트를 한 번에 — 붙여넣으면 끝</div>
+          <div style={{ fontSize: 12, color: open ? "#d4af37" : "#efe9de", fontWeight: open ? 600 : 400 }}>클로드 분석용 내보내기</div>
+          <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>기간 요약+분석 프롬프트를 한 번에 — 붙여넣으면 끝</div>
         </div>
         <span style={{ fontSize: 12, color: "#d4af37" }}>📋</span>
       </div>
 
       {open && (
         <div style={{ padding: "12px 12px 14px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", background: "rgba(212,175,55,0.03)" }}>
-          <div style={{ fontSize: 11, color: "#8a8a8a", fontWeight: 500, marginBottom: 8 }}>분석 기간</div>
+          <div style={{ fontSize: 11, color: "#b0a99b", fontWeight: 500, marginBottom: 8 }}>분석 기간</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {PERIODS.map((p) => {
               const on = period === p.key;
               return (
                 <span key={p.key} onClick={() => setPeriod(p.key)}
-                  style={{ padding: "7px 12px", borderRadius: 18, fontSize: 12, cursor: "pointer", background: on ? "#d4af37" : "#2a2a2a", color: on ? "#141414" : "#8a8a8a", fontWeight: on ? 600 : 400, border: `1px solid ${on ? "#d4af37" : "rgba(255,255,255,0.08)"}` }}>
+                  style={{ padding: "7px 12px", borderRadius: 18, fontSize: 12, cursor: "pointer", background: on ? "#d4af37" : "#2e2b27", color: on ? "#161513" : "#b0a99b", fontWeight: on ? 600 : 400, border: `1px solid ${on ? "#d4af37" : "rgba(255,255,255,0.08)"}` }}>
                   {p.label}
                 </span>
               );
@@ -155,116 +155,116 @@ export function ClaudeExport({ state, todayStr, onResync, shareLink, onShareLink
           {period === "custom" && (
             <div style={{ display: "flex", alignItems: "center", gap: 7, marginTop: 10 }}>
               <input type="date" value={custom.start} max={todayStr} onChange={(e) => setCustom({ ...custom, start: e.target.value })} style={dateStyle} />
-              <span style={{ color: "#707070", fontSize: 13 }}>~</span>
+              <span style={{ color: "#857f73", fontSize: 13 }}>~</span>
               <input type="date" value={custom.end} max={todayStr} onChange={(e) => setCustom({ ...custom, end: e.target.value })} style={dateStyle} />
             </div>
           )}
 
-          <div style={{ fontSize: 11, color: "#8a8a8a", fontWeight: 500, margin: "12px 0 8px" }}>문서 형식</div>
+          <div style={{ fontSize: 11, color: "#b0a99b", fontWeight: 500, margin: "12px 0 8px" }}>문서 형식</div>
           <div style={{ display: "flex", gap: 6 }}>
             {[{ v: false, l: "코치 요약본" }, { v: true, l: "정밀 상세본" }].map((o) => {
               const on = detail === o.v;
               return (
                 <span key={o.l} onClick={() => setDetail(o.v)}
-                  style={{ padding: "7px 12px", borderRadius: 18, fontSize: 12, cursor: "pointer", background: on ? "#5a9e6f" : "#2a2a2a", color: on ? "#141414" : "#8a8a8a", fontWeight: on ? 600 : 400, border: `1px solid ${on ? "#5a9e6f" : "rgba(255,255,255,0.08)"}` }}>
+                  style={{ padding: "7px 12px", borderRadius: 18, fontSize: 12, cursor: "pointer", background: on ? "#d4af37" : "#2e2b27", color: on ? "#161513" : "#b0a99b", fontWeight: on ? 600 : 400, border: `1px solid ${on ? "#d4af37" : "rgba(255,255,255,0.08)"}` }}>
                   {o.l}
                 </span>
               );
             })}
           </div>
-          <div style={{ fontSize: 9.5, color: "#4a4a4a", marginTop: 6, lineHeight: 1.5 }}>
+          <div style={{ fontSize: 9.5, color: "#857f73", marginTop: 6, lineHeight: 1.5 }}>
             {detail ? "상세본 = 요약본 + 날짜별 끼니·운동 세션 전체 (구간 심층 분석용, 용량 큼)" : "요약본 = 집계·판정 중심 (권장 — 문서가 짧아 분석 품질이 좋아요)"}
           </div>
 
           {syncing && (
-            <div style={{ marginTop: 11, fontSize: 11, color: "#4a8fc9", fontWeight: 500 }}>⟳ 최신 데이터 동기화 중… (다른 기기 기록까지 반영)</div>
+            <div style={{ marginTop: 11, fontSize: 11, color: "#d4af37", fontWeight: 500 }}>⟳ 최신 데이터 동기화 중… (다른 기기 기록까지 반영)</div>
           )}
           {offline && (
             <div style={{ marginTop: 11, fontSize: 10.5, color: "#d4af37", lineHeight: 1.5 }}>⚠️ 오프라인 — 이 기기에 저장된 데이터 기준입니다. 다른 기기 기록이 빠질 수 있어요.</div>
           )}
           {meta && (
-            <div style={{ display: "flex", gap: 12, marginTop: 11, fontSize: 10.5, fontFamily: "monospace", color: "#707070", flexWrap: "wrap" }}>
-              <span>기록 <b style={{ color: "#8a8a8a" }}>{meta.days}일</b></span>
-              <span>체중 <b style={{ color: "#8a8a8a" }}>{meta.weighs}건</b></span>
-              <span>컨디션 <b style={{ color: "#8a8a8a" }}>{meta.conds}건</b></span>
-              <span>약 <b style={{ color: "#8a8a8a" }}>{meta.kb}KB</b></span>
-              {lastRecord && <span>최근기록 <b style={{ color: staleDays >= 2 ? "#e05252" : "#8a8a8a" }}>{lastRecord.slice(5)}</b></span>}
+            <div style={{ display: "flex", gap: 12, marginTop: 11, fontSize: 10.5, fontVariantNumeric: "tabular-nums", color: "#857f73", flexWrap: "wrap" }}>
+              <span>기록 <b style={{ color: "#b0a99b" }}>{meta.days}일</b></span>
+              <span>체중 <b style={{ color: "#b0a99b" }}>{meta.weighs}건</b></span>
+              <span>컨디션 <b style={{ color: "#b0a99b" }}>{meta.conds}건</b></span>
+              <span>약 <b style={{ color: "#b0a99b" }}>{meta.kb}KB</b></span>
+              {lastRecord && <span>최근기록 <b style={{ color: staleDays >= 2 ? "#e5484d" : "#b0a99b" }}>{lastRecord.slice(5)}</b></span>}
             </div>
           )}
           {!syncing && staleDays !== null && staleDays >= 2 && (
-            <div style={{ marginTop: 8, fontSize: 10.5, color: "#e05252", lineHeight: 1.5 }}>⚠️ 최근 기록이 {staleDays}일 전이에요 — 어제·오늘 기록이 실제로 있는데 여기 안 보이면, 잠시 후 패널을 다시 열어보세요(동기화 재시도).</div>
+            <div style={{ marginTop: 8, fontSize: 10.5, color: "#e5484d", lineHeight: 1.5 }}>⚠️ 최근 기록이 {staleDays}일 전이에요 — 어제·오늘 기록이 실제로 있는데 여기 안 보이면, 잠시 후 패널을 다시 열어보세요(동기화 재시도).</div>
           )}
 
           <div style={{ display: "flex", gap: 7, marginTop: 12, opacity: syncing ? 0.45 : 1 }}>
-            <button onClick={copyPkg} disabled={syncing} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", borderRadius: 10, fontSize: 11.5, fontWeight: 600, background: "#d4af37", color: "#141414", border: "none", cursor: syncing ? "default" : "pointer" }}><span style={{ fontSize: 15 }}>📋</span>복사</button>
-            {canShare && <button onClick={sharePkg} disabled={syncing} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", borderRadius: 10, fontSize: 11.5, fontWeight: 600, background: "#2a2a2a", color: "#8a8a8a", border: "1px solid rgba(255,255,255,0.09)", cursor: syncing ? "default" : "pointer" }}><span style={{ fontSize: 15 }}>📤</span>공유</button>}
-            <button onClick={() => savePkg()} disabled={syncing} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", borderRadius: 10, fontSize: 11.5, fontWeight: 600, background: "#2a2a2a", color: "#8a8a8a", border: "1px solid rgba(255,255,255,0.09)", cursor: syncing ? "default" : "pointer" }}><span style={{ fontSize: 15 }}>💾</span>.md 저장</button>
-            <button onClick={openLinkMode} disabled={syncing} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", borderRadius: 10, fontSize: 11.5, fontWeight: 600, background: "rgba(74,143,201,0.16)", color: "#4a8fc9", border: "1px solid rgba(74,143,201,0.45)", cursor: syncing ? "default" : "pointer" }}><span style={{ fontSize: 15 }}>🔗</span>링크</button>
+            <button onClick={copyPkg} disabled={syncing} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", borderRadius: 10, fontSize: 11.5, fontWeight: 600, background: "#d4af37", color: "#161513", border: "none", cursor: syncing ? "default" : "pointer" }}><span style={{ fontSize: 15 }}>📋</span>복사</button>
+            {canShare && <button onClick={sharePkg} disabled={syncing} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", borderRadius: 10, fontSize: 11.5, fontWeight: 600, background: "#2e2b27", color: "#b0a99b", border: "1px solid rgba(255,255,255,0.09)", cursor: syncing ? "default" : "pointer" }}><span style={{ fontSize: 15 }}>📤</span>공유</button>}
+            <button onClick={() => savePkg()} disabled={syncing} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", borderRadius: 10, fontSize: 11.5, fontWeight: 600, background: "#2e2b27", color: "#b0a99b", border: "1px solid rgba(255,255,255,0.09)", cursor: syncing ? "default" : "pointer" }}><span style={{ fontSize: 15 }}>💾</span>.md 저장</button>
+            <button onClick={openLinkMode} disabled={syncing} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", borderRadius: 10, fontSize: 11.5, fontWeight: 600, background: "rgba(212,175,55,0.16)", color: "#d4af37", border: "1px solid rgba(212,175,55,0.45)", cursor: syncing ? "default" : "pointer" }}><span style={{ fontSize: 15 }}>🔗</span>링크</button>
           </div>
-          <div style={{ fontSize: 9.5, color: done ? "#5a9e6f" : "#4a4a4a", marginTop: 8, textAlign: "center", lineHeight: 1.5, fontWeight: done ? 600 : 400 }}>
+          <div style={{ fontSize: 9.5, color: done ? "#d4af37" : "#857f73", marginTop: 8, textAlign: "center", lineHeight: 1.5, fontWeight: done ? 600 : 400 }}>
             {done || "복사 후 claude.ai에 붙여넣기 · 🔗 링크 = 클로드가 직접 읽는 주소"}
           </div>
 
           {/* 🔗 AI 공유 링크 — 유효기간 선택 → 발급 → URL 복사·폐기 */}
           {linkMode && !activeLink && (
             <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.06)" }}>
-              <div style={{ fontSize: 11, color: "#8a8a8a", fontWeight: 500, marginBottom: 8 }}>링크 유효기간</div>
+              <div style={{ fontSize: 11, color: "#b0a99b", fontWeight: 500, marginBottom: 8 }}>링크 유효기간</div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {TTL_CHOICES.map((o) => {
                   const on = ttl === o.key;
                   return (
                     <span key={o.key} onClick={() => setTtl(o.key)}
-                      style={{ padding: "7px 12px", borderRadius: 18, fontSize: 12, cursor: "pointer", background: on ? "#4a8fc9" : "#2a2a2a", color: on ? "#fff" : "#8a8a8a", fontWeight: on ? 600 : 400, border: `1px solid ${on ? "#4a8fc9" : "rgba(255,255,255,0.08)"}` }}>
+                      style={{ padding: "7px 12px", borderRadius: 18, fontSize: 12, cursor: "pointer", background: on ? "#d4af37" : "#2e2b27", color: on ? "#161513" : "#b0a99b", fontWeight: on ? 600 : 400, border: `1px solid ${on ? "#d4af37" : "rgba(255,255,255,0.08)"}` }}>
                       {o.label}
                     </span>
                   );
                 })}
               </div>
               <button onClick={makeLink} disabled={busyLink}
-                style={{ width: "100%", marginTop: 11, padding: 11, borderRadius: 10, fontSize: 12.5, fontWeight: 600, background: "#4a8fc9", color: "#fff", border: "none", cursor: busyLink ? "default" : "pointer", opacity: busyLink ? 0.6 : 1 }}>
+                style={{ width: "100%", marginTop: 11, padding: 11, borderRadius: 10, fontSize: 12.5, fontWeight: 600, background: "#d4af37", color: "#161513", border: "none", cursor: busyLink ? "default" : "pointer", opacity: busyLink ? 0.6 : 1 }}>
                 {busyLink ? "만드는 중…" : "🔗 링크 만들기"}
               </button>
               {/* 발급 "직전"에 무엇이 누구에게 보이는지 알린다 — 감사 R-22 */}
               <div style={{ fontSize: 10, color: "#d9a441", marginTop: 8, lineHeight: 1.5, background: "rgba(212,175,55,0.08)", border: "1px solid rgba(212,175,55,0.25)", borderRadius: 8, padding: "8px 9px" }}>
                 🔓 {meta ? sharePrivacyNotice(meta) : "이 URL을 가진 사람은 누구나 로그인 없이 내용을 볼 수 있어요."}
               </div>
-              <div style={{ fontSize: 9.5, color: "#4a4a4a", marginTop: 7, lineHeight: 1.5 }}>
-                지금 설정(기간·문서 형식)으로 만든 <b style={{ color: "#8a8a8a" }}>공유 시점 스냅샷</b>이 저장됩니다. 이후 기록을 추가하면 새 링크를 만들면 돼요.
-                링크를 새로 만들면 <b style={{ color: "#8a8a8a" }}>이전 링크는 즉시 폐기</b>됩니다.
+              <div style={{ fontSize: 9.5, color: "#857f73", marginTop: 7, lineHeight: 1.5 }}>
+                지금 설정(기간·문서 형식)으로 만든 <b style={{ color: "#b0a99b" }}>공유 시점 스냅샷</b>이 저장됩니다. 이후 기록을 추가하면 새 링크를 만들면 돼요.
+                링크를 새로 만들면 <b style={{ color: "#b0a99b" }}>이전 링크는 즉시 폐기</b>됩니다.
               </div>
-              {linkErr && <div style={{ fontSize: 10.5, color: "#e05252", marginTop: 7 }}>{linkErr}</div>}
+              {linkErr && <div style={{ fontSize: 10.5, color: "#e5484d", marginTop: 7 }}>{linkErr}</div>}
             </div>
           )}
 
           {activeLink && (
-            <div style={{ marginTop: 12, background: "#1e1e1e", border: "1px solid rgba(90,158,111,0.35)", borderRadius: 11, padding: "11px 12px" }}>
-              <div style={{ fontFamily: "monospace", fontSize: 10.5, color: "#cfe0f0", wordBreak: "break-all", lineHeight: 1.5, background: "#101010", borderRadius: 7, padding: "8px 9px", border: "1px solid rgba(255,255,255,0.06)" }}>
+            <div style={{ marginTop: 12, background: "#211f1c", border: "1px solid rgba(212,175,55,0.35)", borderRadius: 11, padding: "11px 12px" }}>
+              <div style={{ fontFamily: "monospace", fontSize: 10.5, color: "#cfe0f0", wordBreak: "break-all", lineHeight: 1.5, background: "#161513", borderRadius: 7, padding: "8px 9px", border: "1px solid rgba(255,255,255,0.06)" }}>
                 {shareUrlOf(activeLink.token)}
               </div>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 9, fontSize: 10.5, gap: 6, flexWrap: "wrap" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#5a9e6f", fontWeight: 600 }}>
-                  <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#5a9e6f", display: "inline-block" }} />
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#d4af37", fontWeight: 600 }}>
+                  <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#d4af37", display: "inline-block" }} />
                   활성 · {remainingText(activeLink.expiresAt) || "곧 만료"}
                 </span>
-                <span onClick={dropLink} style={{ fontSize: 11, color: "#e05252", textDecoration: "underline", cursor: busyLink ? "default" : "pointer" }}>
+                <span onClick={dropLink} style={{ fontSize: 11, color: "#e5484d", textDecoration: "underline", cursor: busyLink ? "default" : "pointer" }}>
                   {busyLink ? "처리 중…" : "링크 폐기"}
                 </span>
               </div>
               <div style={{ display: "flex", gap: 7, marginTop: 11 }}>
-                <button onClick={copyLink} style={{ flex: 1, padding: 10, borderRadius: 10, fontSize: 12, fontWeight: 600, background: "#4a8fc9", color: "#fff", border: "none", cursor: "pointer" }}>📋 URL 복사</button>
-                {canShare && <button onClick={shareLinkUrl} style={{ flex: 1, padding: 10, borderRadius: 10, fontSize: 12, fontWeight: 600, background: "#2a2a2a", color: "#8a8a8a", border: "1px solid rgba(255,255,255,0.09)", cursor: "pointer" }}>📤 공유</button>}
+                <button onClick={copyLink} style={{ flex: 1, padding: 10, borderRadius: 10, fontSize: 12, fontWeight: 600, background: "#d4af37", color: "#161513", border: "none", cursor: "pointer" }}>📋 URL 복사</button>
+                {canShare && <button onClick={shareLinkUrl} style={{ flex: 1, padding: 10, borderRadius: 10, fontSize: 12, fontWeight: 600, background: "#2e2b27", color: "#b0a99b", border: "1px solid rgba(255,255,255,0.09)", cursor: "pointer" }}>📤 공유</button>}
               </div>
               <div style={{ fontSize: 9.5, color: "#d4af37", marginTop: 9, lineHeight: 1.5, background: "rgba(212,175,55,0.07)", border: "1px solid rgba(212,175,55,0.22)", borderRadius: 8, padding: "7px 9px" }}>
                 {/* "무엇이 빠지는지"만 적으면 민감한 것이 없다고 읽힌다 — 실리는 것도 함께 적는다(감사 R-22) */}
                 ⚠️ 이 주소를 아는 사람은 <b>로그인 없이</b> 내 기록 요약을 볼 수 있어요. 클로드 대화에만 붙여넣고, 끝나면 <b>폐기</b>하세요.
                 진행 사진·이름은 포함되지 않지만, <b>직접 쓴 컨디션 메모(부상·질병 등)는 그대로 실립니다.</b>
               </div>
-              {linkErr && <div style={{ fontSize: 10.5, color: "#e05252", marginTop: 7 }}>{linkErr}</div>}
+              {linkErr && <div style={{ fontSize: 10.5, color: "#e5484d", marginTop: 7 }}>{linkErr}</div>}
             </div>
           )}
 
           {linkMode && !activeLink && expiredLink && (
-            <div style={{ marginTop: 8, fontSize: 10.5, color: "#707070" }}>이전 링크는 만료됐어요 — 위에서 새로 만들 수 있습니다.</div>
+            <div style={{ marginTop: 8, fontSize: 10.5, color: "#857f73" }}>이전 링크는 만료됐어요 — 위에서 새로 만들 수 있습니다.</div>
           )}
         </div>
       )}

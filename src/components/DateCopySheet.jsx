@@ -34,7 +34,7 @@ export function DateCopySheet({ type, allDays, todayStr, srcDate, onPickDate, on
   const src = allDays[srcDate] || {};
   const items = type === "diet" ? src.meals || [] : src.exercises || [];
   const groups = type === "diet" ? groupMealsByTime(items) : groupExercisesByTime(items);
-  const color = type === "diet" ? "#4a8fc9" : "#5a9e6f";
+  const color = "#d4af37"; // R6: 식단 파랑·운동 초록 → 금색 하나(D5)
   const a = aggregateDay(src);
   const totalK = Math.round(type === "diet" ? a.k : a.ex);
 
@@ -45,20 +45,20 @@ export function DateCopySheet({ type, allDays, todayStr, srcDate, onPickDate, on
         {days.map((d) => {
           const on = d.ds === srcDate;
           return (
-            <div key={d.ds} onClick={() => onPickDate(d.ds)} style={{ flexShrink: 0, background: on ? "rgba(212,175,55,0.15)" : "#252525", border: `1px solid ${on ? "#d4af37" : "rgba(255,255,255,0.08)"}`, borderRadius: 20, padding: "6px 11px", fontSize: 12, color: on ? "#d4af37" : "#f5f5f0", cursor: "pointer", whiteSpace: "nowrap", fontWeight: on ? 600 : 400 }}>
-              {d.label} <span style={{ fontFamily: "monospace", color: on ? "#d4af37" : "#707070" }}>{d.kcal.toLocaleString()}</span>
+            <div key={d.ds} onClick={() => onPickDate(d.ds)} style={{ flexShrink: 0, background: on ? "rgba(212,175,55,0.15)" : "#2e2b27", border: `1px solid ${on ? "#d4af37" : "rgba(255,255,255,0.08)"}`, borderRadius: 20, padding: "6px 11px", fontSize: 12, color: on ? "#d4af37" : "#efe9de", cursor: "pointer", whiteSpace: "nowrap", fontWeight: on ? 600 : 400 }}>
+              {d.label} <span style={{ fontVariantNumeric: "tabular-nums", color: on ? "#d4af37" : "#857f73" }}>{d.kcal.toLocaleString()}</span>
             </div>
           );
         })}
       </div>
 
       {items.length === 0 ? (
-        <div style={{ fontSize: 13, color: "#4a4a4a", textAlign: "center", padding: "24px 0" }}>이 날짜엔 기록이 없어요</div>
+        <div style={{ fontSize: 13, color: "#857f73", textAlign: "center", padding: "24px 0" }}>이 날짜엔 기록이 없어요</div>
       ) : (
         <>
           <div onClick={() => onCopyAll(items)} style={{ background: `${color}14`, border: `1px solid ${color}33`, borderRadius: 12, padding: "10px 14px", marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
             <span style={{ fontSize: 13, color, fontWeight: 600 }}>그날 전체 복사</span>
-            <span style={{ fontSize: 11, color: "#707070", fontFamily: "monospace" }}>{items.length}건 · {totalK.toLocaleString()}kcal</span>
+            <span style={{ fontSize: 11, color: "#857f73", fontVariantNumeric: "tabular-nums" }}>{items.length}건 · {totalK.toLocaleString()}kcal</span>
           </div>
           {groups.map((g) => {
             const gItems = type === "diet" ? g.meals : g.items;
@@ -67,11 +67,11 @@ export function DateCopySheet({ type, allDays, todayStr, srcDate, onPickDate, on
               <div key={g.key} style={{ marginBottom: 14 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                   <span style={{ fontSize: 12, fontWeight: 600 }}>{g.label}</span>
-                  <span onClick={() => onCopyGroup(gItems)} style={{ fontSize: 11, color: "#fff", background: color, borderRadius: 8, padding: "5px 10px", cursor: "pointer" }}>{short} 전체 +</span>
+                  <span onClick={() => onCopyGroup(gItems)} style={{ fontSize: 11, color: "#161513", background: color, borderRadius: 8, padding: "5px 10px", cursor: "pointer" }}>{short} 전체 +</span>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   {gItems.map((it, i) => (
-                    <div key={i} onClick={() => onCopyItem(it)} style={{ background: "#252525", border: `1px solid ${color}33`, borderRadius: 20, padding: "6px 12px", fontSize: 12, cursor: "pointer", color: "#f5f5f0", display: "flex", gap: 4, alignItems: "center" }}>
+                    <div key={i} onClick={() => onCopyItem(it)} style={{ background: "#2e2b27", border: `1px solid ${color}33`, borderRadius: 20, padding: "6px 12px", fontSize: 12, cursor: "pointer", color: "#efe9de", display: "flex", gap: 4, alignItems: "center" }}>
                       <span>{type === "diet" ? `${it.n}${it.serving !== 1 ? ` ×${it.serving}` : ""}` : `${it.n} ${it.duration}분`}</span>
                       <span style={{ color }}>+</span>
                     </div>
