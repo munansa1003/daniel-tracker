@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { THEME } from "../theme.jsx";
+import { UI } from "../theme.jsx";
 import { APP_NAME } from "../data.js";
 
 // ── 인앱 브라우저 감지 (카톡·인스타·페북·네이버·라인 등) ──
@@ -105,20 +105,20 @@ export function LoginScreen({ onGoogle, externalError }) {
   const shownError = error || externalError;
 
   return (
-    <div style={{ background: THEME.bg, color: THEME.text, minHeight: "100vh", maxWidth: 480, margin: "0 auto", padding: "26px 24px 30px", display: "flex", flexDirection: "column", boxSizing: "border-box" }}>
+    <div style={{ background: UI.bg, color: UI.text, minHeight: "100vh", maxWidth: 480, margin: "0 auto", padding: "26px 24px 30px", display: "flex", flexDirection: "column", boxSizing: "border-box" }}>
       {/* 상단 브랜드 (초대·온보딩 화면과 공통 모티프) */}
       <div className="dbp-fade" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ width: 5, height: 5, borderRadius: "50%", background: THEME.gold }} />
+        <span style={{ width: 5, height: 5, borderRadius: "50%", background: UI.gold }} />
         <span style={{ fontSize: 14, fontWeight: 500, letterSpacing: "-0.5px" }}>{APP_NAME}</span>
       </div>
 
       {/* 히어로 카피 — 이 앱의 차별점(실측 캘리브레이션 철학)을 정면에 */}
       <div className="dbp-fade-d1" style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center" }}>
         <div style={{ fontSize: 30, lineHeight: 1.42, fontWeight: 600, letterSpacing: "-0.8px" }}>
-          공식을 믿지 말고,<br /><span style={{ color: THEME.gold }}>실측으로</span> 보정하라.
+          공식을 믿지 말고,<br /><span style={{ color: UI.gold }}>실측으로</span> 보정하라.
         </div>
-        <div style={{ width: 34, height: 2, background: THEME.gold, opacity: 0.7, margin: "20px 0 14px" }} />
-        <div style={{ fontSize: 12, color: THEME.sub, lineHeight: 1.75 }}>
+        <div style={{ width: 34, height: 2, background: UI.gold, opacity: 0.7, margin: "20px 0 14px" }} />
+        <div style={{ fontSize: 12, color: UI.sub, lineHeight: 1.75 }}>
           7개월의 실사용 데이터로 다듬은<br />식단 · 운동 · 체성분 기록 도구.
         </div>
       </div>
@@ -129,21 +129,21 @@ export function LoginScreen({ onGoogle, externalError }) {
       {/* 인앱 브라우저 경고 — Google이 WebView 로그인을 차단하므로 탈출 경로 제공 */}
       {inApp && (
         <div style={{ background: "rgba(212,175,55,0.08)", border: "1px solid rgba(212,175,55,0.35)", borderRadius: 14, padding: "14px 16px", marginBottom: 14 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: THEME.gold, marginBottom: 6 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: UI.gold, marginBottom: 6 }}>
             {inApp === "kakao" ? "카카오톡" : "이 앱의 내장"} 브라우저에서는 Google 로그인이 차단돼요
           </div>
-          <div style={{ fontSize: 11.5, color: THEME.sub, lineHeight: 1.65, marginBottom: 10 }}>
+          <div style={{ fontSize: 11.5, color: UI.sub, lineHeight: 1.65, marginBottom: 10 }}>
             Google 보안 정책이에요. Chrome이나 Safari 같은 일반 브라우저로 열면 정상 로그인됩니다.
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             {(inApp === "kakao" || /android/i.test(navigator.userAgent || "")) && (
               <button onClick={openExternalBrowser} className="dbp-btn"
-                style={{ flex: 1, padding: "11px 12px", background: THEME.gold, border: "none", borderRadius: 10, color: "#141414", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+                style={{ flex: 1, padding: "11px 12px", background: UI.gold, border: "none", borderRadius: 10, color: "#161513", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 기본 브라우저로 열기
               </button>
             )}
             <button onClick={copyUrl} className="dbp-btn"
-              style={{ flex: 1, padding: "11px 12px", background: "transparent", border: `1px solid ${THEME.borderLight}`, borderRadius: 10, color: THEME.text, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              style={{ flex: 1, padding: "11px 12px", background: "transparent", border: `1px solid ${UI.line}`, borderRadius: 10, color: UI.text, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
               {copied ? "복사됨! 브라우저에 붙여넣으세요" : "주소 복사"}
             </button>
           </div>
@@ -152,12 +152,12 @@ export function LoginScreen({ onGoogle, externalError }) {
 
       <div className="dbp-fade-d2">
         <button onClick={handleClick} disabled={busy} className="dbp-btn"
-          style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, width: "100%", padding: "14px 20px", background: "transparent", border: "1px solid rgba(255,255,255,0.28)", borderRadius: 14, color: THEME.text, fontSize: 15, fontWeight: 600, cursor: busy ? "wait" : "pointer", opacity: busy ? 0.7 : 1 }}>
+          style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, width: "100%", padding: "14px 20px", background: "transparent", border: "1px solid rgba(255,255,255,0.28)", borderRadius: 14, color: UI.text, fontSize: 15, fontWeight: 600, cursor: busy ? "wait" : "pointer", opacity: busy ? 0.7 : 1 }}>
           <GoogleLogo />
           {busy ? "로그인 중..." : "Google로 계속하기"}
         </button>
-        {shownError && <div style={{ fontSize: 12, color: "#e05252", marginTop: 12, textAlign: "center" }}>{shownError}</div>}
-        <div style={{ fontSize: 11, color: THEME.sub, marginTop: 16, lineHeight: 1.7, textAlign: "center" }}>
+        {shownError && <div style={{ fontSize: 12, color: "#e5484d", marginTop: 12, textAlign: "center" }}>{shownError}</div>}
+        <div style={{ fontSize: 11, color: UI.sub, marginTop: 16, lineHeight: 1.7, textAlign: "center" }}>
           초대받은 사용자만 이용할 수 있어요. 로그인 후 초대 코드를 입력합니다.
         </div>
       </div>
