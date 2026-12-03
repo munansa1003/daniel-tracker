@@ -92,10 +92,14 @@ describe("App 렌더 스모크", () => {
     const labels = [...dowCells[0].children].map(c => c.textContent);
     expect(labels).toEqual(["일","월","화","수","목","금","토"]); // 일요일 시작
 
-    // 날짜별 복사(컨셉 D): 식단 탭 → '📅 날짜' 칩 → 모달 열림 확인 (모달 핸들러 배선 방어)
+    // 날짜별 복사(컨셉 D): 식단 탭 → 음식 넣기 시트 → '날짜 골라 가져오기' → 모달 열림 확인 (모달 핸들러 배선 방어)
+    // R2(2026-12): 입력 영역이 시트로 옮겨지고 '📅 날짜' 칩이 아이콘 + '날짜 골라 가져오기' 버튼이 됨.
     await act(async () => { [...div.querySelectorAll("button")].find(b => b.textContent === "식단")?.click(); });
-    const importBtn = [...div.querySelectorAll("span")].find(el => el.textContent === "📅 날짜");
-    expect(importBtn, "식단 '📅 날짜' 칩").toBeTruthy();
+    const openSheet = [...div.querySelectorAll("button")].find(b => b.textContent.includes("음식 검색 · 사진 · 직접 입력"));
+    expect(openSheet, "식단 '음식 넣기' 시트 버튼").toBeTruthy();
+    await act(async () => { openSheet.click(); });
+    const importBtn = [...div.querySelectorAll("button")].find(el => el.textContent === "날짜 골라 가져오기");
+    expect(importBtn, "식단 '날짜 골라 가져오기' 버튼").toBeTruthy();
     await act(async () => { importBtn.click(); });
     expect(div.textContent, "날짜별 복사 모달 렌더").toContain("그날 전체 복사");
 

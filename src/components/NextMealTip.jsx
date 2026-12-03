@@ -1,18 +1,22 @@
 import { periodOf, TIME_PERIODS } from "../utils.js";
-import { COLORS } from "../data.js";
+import { UI, NUM } from "../theme.jsx";
+import { Tile } from "./ui/Tile.jsx";
+import { Icon } from "./ui/Icon.jsx";
 
 // 다음 끼니 한 입 — 남은 매크로를 '남은 끼니 수'로 나눠 다음 한 끼 타깃을 즉시 제시.
 // tC=adjustedC(운동 보충 포함), tK=effectiveTargetK(되먹기 반영). nowHour는 호출부에서 주입(테스트 용이).
-// 남은 끼니 = 현재 시간대부터 아직 기록 없는 시간대 수(최소 1).
+// 남은 끼니 = 현재 시간대부터 아직 기록 없는 시간대 수(최소 1). (R2: 모양만 둥근 타일로, 계산 동일)
 export function NextMealTip({ totals, meals, nowHour, tP, tC, tK }) {
-  const card = { background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12, boxShadow: "0 4px 24px rgba(0,0,0,0.4), 0 1px 6px rgba(0,0,0,0.2)" };
   const remK = Math.round(tK - totals.k);
   if (remK <= 0) {
     return (
-      <div style={card}>
-        <div style={{ fontSize: 13, color: "#707070", marginBottom: 6 }}>다음 끼니 권장</div>
-        <div style={{ fontSize: 14, color: "#5a9e6f" }}>오늘 목표 다 채웠어요 ✓</div>
-      </div>
+      <Tile style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+        <span style={{ color: UI.gold, display: "inline-flex" }}><Icon name="check" /></span>
+        <span>
+          <span style={{ display: "block", fontSize: UI.fs.sm, color: UI.sub }}>다음 끼니 권장</span>
+          <span style={{ display: "block", fontSize: UI.fs.base, color: UI.text, marginTop: 2 }}>오늘 목표 다 채웠어요</span>
+        </span>
+      </Tile>
     );
   }
   const curIdx = TIME_PERIODS.findIndex((p) => nowHour >= p.start && nowHour <= p.end);
@@ -24,16 +28,18 @@ export function NextMealTip({ totals, meals, nowHour, tP, tC, tK }) {
   const cPer = per(tC, totals.c);
   const kPer = Math.max(0, Math.round(remK / remainingMeals));
   return (
-    <div style={card}>
-      <div style={{ fontSize: 13, color: "#707070", marginBottom: 12 }}>다음 끼니 권장</div>
-      <div style={{ display: "flex", gap: 14, alignItems: "baseline" }}>
-        <span style={{ fontSize: 20, fontWeight: 600, fontFamily: "monospace", color: COLORS.p }}>P{pPer}</span>
-        <span style={{ fontSize: 20, fontWeight: 600, fontFamily: "monospace", color: COLORS.c }}>C{cPer}</span>
-        <span style={{ fontSize: 20, fontWeight: 600, fontFamily: "monospace", color: COLORS.k }}>{kPer}<span style={{ fontSize: 11, color: "#707070" }}>kcal</span></span>
+    <Tile style={{ marginBottom: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
+        <span style={{ fontSize: UI.fs.sm, color: UI.sub }}>다음 끼니 권장</span>
+        <span style={{ fontSize: UI.fs.sm, color: UI.sub, ...NUM }}>{`P${pPer} · C${cPer}`}</span>
       </div>
-      <div style={{ fontSize: 10, color: "#707070", marginTop: 8 }}>
-        남은 목표(P{Math.max(0, Math.round(tP - totals.p))}·{remK.toLocaleString()}kcal) ÷ 남은 끼니 {remainingMeals}
+      <div style={{ marginTop: 4, ...NUM }}>
+        <span style={{ fontSize: UI.fs.h2, fontWeight: 600, color: UI.text }}>{kPer.toLocaleString()}</span>
+        <span style={{ fontSize: UI.fs.sm, color: UI.muted, marginLeft: 4 }}>kcal</span>
       </div>
-    </div>
+      <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 8, ...NUM }}>
+        {`남은 목표(P${Math.max(0, Math.round(tP - totals.p))}·${remK.toLocaleString()}kcal) ÷ 남은 끼니 ${remainingMeals}`}
+      </div>
+    </Tile>
   );
 }

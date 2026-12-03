@@ -18,6 +18,9 @@ const PATHS = {
   scale: <><rect x="4" y="4" width="16" height="16" rx="4" /><path d="M9 9.5a3.5 3.5 0 0 1 6 0" /><path d="m12 9.5 1-1.5" /></>,
   backup: <><path d="M12 4v11" /><path d="m8 11 4 4 4-4" /><path d="M5 19h14" /></>,
   watch: <><rect x="7" y="7" width="10" height="10" rx="3" /><path d="M9 7 10 3h4l1 4" /><path d="m9 17 1 4h4l1-4" /></>,
+  search: <><circle cx="11" cy="11" r="6" /><path d="m20 20-4.5-4.5" /></>,
+  camera: <><rect x="3" y="7" width="18" height="13" rx="4" /><circle cx="12" cy="13.5" r="3.5" /><path d="M9 7l1.5-3h3L15 7" /></>,
+  trash: <><path d="M5 7h14" /><path d="M10 4h4" /><path d="M7 7l1 13h8l1-13" /></>,
   flame: <path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5 .3 1.5 1 2.5 2 3 .5-3-.5-5.5.5-8z" />,
 };
 
