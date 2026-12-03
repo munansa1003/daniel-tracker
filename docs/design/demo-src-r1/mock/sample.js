@@ -22,7 +22,7 @@ export function buildSample() {
   }
   data.bodylog = bodylog;
   // 컨디션 뱃지가 보이도록 진행 중인 가벼운 부상 하나(지어낸 값)
-  data.goals = { healthEvents: [{ id: "demo-ev-1", type: "injury", label: "어깨", start: dayStr(2), end: null, note: "", exclude: false }] };
+  data.goals = { weight: 66, fatPct: 16, muscle: 31.5, healthEvents: [{ id: "demo-ev-1", type: "injury", label: "어깨", start: dayStr(2), end: null, note: "", exclude: false }] };
   data.profile = { name: "샘플", height: 170, age: 35, targetFat: 16, color: "#4a8fc9", createdAt: "2026-01-01T00:00:00.000Z" };
   return data;
 }
