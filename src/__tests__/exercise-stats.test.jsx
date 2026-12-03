@@ -17,15 +17,20 @@ const HIST = {
   "2026-06-10": { exercises: [{}] },
 };
 
+// R3(2026-12): 연속 표시가 '🔥'(작게) + '3일'(크게) 두 조각이 됨 → 태그를 걷어낸 글자로 확인한다.
+const textOf = (h) => h.replace(/<[^>]+>/g, "");
+
 describe("WorkoutStamp (L) — 오늘 운동 도장 & 스트릭", () => {
   it("기록일: 분·평균MET·소모 + 현재 연속 3일 / 최장 5", () => {
     const h = renderToStaticMarkup(
       <WorkoutStamp date="2026-06-26" exercises={HIST["2026-06-26"].exercises} exTotal={420} allDays={HIST} todayStr="2026-06-26" />
     );
     expect(h).toContain("45분");
-    expect(h).toContain("평균 MET 7.0");
+    // R3(2026-12): 한 줄 요약 → 타일 3장(시간 · 소모 kcal · 평균 MET). 숫자는 같다.
+    expect(h).toContain("평균 MET");
+    expect(h).toContain("7.0");
     expect(h).toContain("-420");
-    expect(h).toContain("🔥 3일");
+    expect(textOf(h)).toContain("🔥 3일");
     expect(h).toContain("최장 5");
     expect(h).not.toContain("미기록");
   });
@@ -37,7 +42,7 @@ describe("WorkoutStamp (L) — 오늘 운동 도장 & 스트릭", () => {
     );
     expect(h).toContain("미기록");
     expect(h).toContain("🔥2일 끊김");
-    expect(h).toContain("🔥 0일");
+    expect(textOf(h)).toContain("🔥 0일");
   });
 
   it("분가중 평균 MET: (6×30 + 10×30)/60 = 8.0", () => {
@@ -46,8 +51,8 @@ describe("WorkoutStamp (L) — 오늘 운동 도장 & 스트릭", () => {
       <WorkoutStamp date="2026-06-26" exercises={ex} exTotal={550} allDays={{ "2026-06-26": { exercises: ex } }} todayStr="2026-06-26" />
     );
     expect(h).toContain("60분");
-    expect(h).toContain("평균 MET 8.0");
-    expect(h).toContain("🔥 1일");
+    expect(h).toContain("8.0"); // 평균 MET 타일(R3)
+    expect(textOf(h)).toContain("🔥 1일");
   });
 });
 
