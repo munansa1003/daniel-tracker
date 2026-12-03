@@ -2,15 +2,15 @@
 import React from "react";
 import { buildSample, dayStr } from "./mock/sample.js";
 import { fmt, num, FONT, EASE, Icon, I, TABS } from "./homeData.jsx";
-const C = { bg: "#161513", line: "rgba(239,233,222,0.12)", text: "#efe9de", sub: "#b0a99b", muted: "#857f73", gold: "#d4af37", tile: "#211f1c", chip: "#2e2b27", fill: "#4a453d", bad: "#e5484d" };
-const KF = `@keyframes bp-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }`;
-const rise = (i) => ({ animation: `bp-rise 420ms ${EASE} ${i * 50}ms both` });
-const tile = { background: C.tile, borderRadius: 24, padding: 20 };
+export const C = { bg: "#161513", line: "rgba(239,233,222,0.12)", text: "#efe9de", sub: "#b0a99b", muted: "#857f73", gold: "#d4af37", tile: "#211f1c", chip: "#2e2b27", fill: "#4a453d", bad: "#e5484d" };
+export const KF = `@keyframes bp-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }`;
+export const rise = (i) => ({ animation: `bp-rise 420ms ${EASE} ${i * 50}ms both` });
+export const tile = { background: C.tile, borderRadius: 24, padding: 20 };
 const DOW = ["일", "월", "화", "수", "목", "금", "토"];
-const X = { search: <><circle cx="11" cy="11" r="6" /><path d="m20 20-4.5-4.5" /></>, cam: <><rect x="3" y="7" width="18" height="13" rx="3" /><circle cx="12" cy="13.5" r="3.5" /><path d="M9 7l1.5-2h3L15 7" /></>, plus: <path d="M12 6v12M6 12h12" /> };
+export const X = { search: <><circle cx="11" cy="11" r="6" /><path d="m20 20-4.5-4.5" /></>, cam: <><rect x="3" y="7" width="18" height="13" rx="3" /><circle cx="12" cy="13.5" r="3.5" /><path d="M9 7l1.5-2h3L15 7" /></>, plus: <path d="M12 6v12M6 12h12" /> };
 const BUCKET = [["새벽", 0, 6], ["아침", 6, 11], ["점심", 11, 15], ["저녁", 15, 21], ["야간", 21, 24]];
 
-function data() {
+export function data() {
   const all = buildSample(); const day = (n) => all["day:" + dayStr(n)]; const t = day(0);
   const kc = (m) => m.k * m.serving, sum = (ms, k) => Math.round(ms.reduce((s, m) => s + m[k] * m.serving, 0));
   const intake = sum(t.meals, "k"), ex = t.exercises.reduce((s, e) => s + e.kcal, 0), adj = intake - Math.round(ex * 0.5), T = 1470;
@@ -39,7 +39,7 @@ function data() {
     exBuckets: BUCKET.map(([l, a, b]) => ({ l, v: t.exercises.filter((e) => e.hour >= a && e.hour < b).reduce((s2, e) => s2 + e.duration, 0), hot: true })) };
 }
 
-function Shell({ tab, title, D, children }) {
+export function Shell({ tab, title, D, children }) {
   return (
     <div style={{ fontFamily: FONT, background: C.bg, color: C.text, minHeight: "100vh", maxWidth: 480, margin: "0 auto", padding: "0 20px 112px" }}>
       <style>{KF}</style>
@@ -55,7 +55,7 @@ function Shell({ tab, title, D, children }) {
     </div>
   );
 }
-const H = ({ children, right }) => <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", margin: "32px 4px 12px" }}><span style={{ fontSize: 16, fontWeight: 600 }}>{children}</span>{right && <span style={{ fontSize: 12, color: C.muted, ...num }}>{right}</span>}</div>;
+export const H = ({ children, right }) => <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", margin: "32px 4px 12px" }}><span style={{ fontSize: 16, fontWeight: 600 }}>{children}</span>{right && <span style={{ fontSize: 12, color: C.muted, ...num }}>{right}</span>}</div>;
 const Search = ({ ph, cam }) => (
   <div style={{ display: "flex", gap: 8 }}>
     <div style={{ flex: 1, height: 52, borderRadius: 26, background: C.tile, display: "flex", alignItems: "center", gap: 12, padding: "0 20px", color: C.muted, fontSize: 14 }}><Icon d={X.search} />{ph}</div>
@@ -67,7 +67,7 @@ const Chips = ({ items }) => (
     {items.map((n) => <span key={n} style={{ height: 36, padding: "0 12px 0 14px", borderRadius: 18, background: C.chip, fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>{n}<span style={{ color: C.muted, display: "flex" }}><Icon d={X.plus} size={14} /></span></span>)}
   </div>
 );
-const Pillars = ({ items, h = 96, unit = "" }) => { const max = Math.max(1, ...items.map((b) => b.v)); return (
+export const Pillars = ({ items, h = 96, unit = "" }) => { const max = Math.max(1, ...items.map((b) => b.v)); return (
   <div style={{ display: "flex", gap: 8 }}>
     {items.map((b) => (
       <div key={b.l} style={{ flex: 1, textAlign: "center" }}>
@@ -79,7 +79,7 @@ const Pillars = ({ items, h = 96, unit = "" }) => { const max = Math.max(1, ...i
       </div>
     ))}
   </div>); };
-function Spark({ D }) {
+export function Spark({ D }) {
   const W = 320, Hh = 88, mx = Math.max(...D.series, D.T) * 1.05, mn = Math.min(...D.series) * 0.9;
   const x = (i) => (i / (D.series.length - 1)) * W, y = (v) => Hh - ((v - mn) / (mx - mn)) * Hh;
   let d = `M ${x(0)} ${y(D.series[0])}`; for (let i = 1; i < D.series.length; i++) { const xm = (x(i - 1) + x(i)) / 2; d += ` C ${xm} ${y(D.series[i - 1])}, ${xm} ${y(D.series[i])}, ${x(i)} ${y(D.series[i])}`; }
@@ -256,7 +256,7 @@ export function ExB() {
 }
 
 const Fab = () => <div style={{ position: "fixed", left: 0, right: 0, bottom: 84, pointerEvents: "none" }}><div style={{ maxWidth: 480, margin: "0 auto", display: "flex", justifyContent: "flex-end", padding: "0 20px" }}><span style={{ width: 56, height: 56, borderRadius: 28, background: C.gold, color: C.bg, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 8px 24px rgba(0,0,0,0.4)" }}><Icon d={X.plus} size={26} sw={2} /></span></div></div>;
-const arcPath = (cx, cy, r, a0, a1) => { const p = (a) => [cx + r * Math.cos((a - 90) * Math.PI / 180), cy + r * Math.sin((a - 90) * Math.PI / 180)]; const [x0, y0] = p(a0), [x1, y1] = p(a1); return `M ${x0} ${y0} A ${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`; };
+export const arcPath = (cx, cy, r, a0, a1) => { const p = (a) => [cx + r * Math.cos((a - 90) * Math.PI / 180), cy + r * Math.sin((a - 90) * Math.PI / 180)]; const [x0, y0] = p(a0), [x1, y1] = p(a1); return `M ${x0} ${y0} A ${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`; };
 
 /* 식단 3 — 큰 링 하나: 구성 비율이 링, 끼니는 옆으로 넘기는 카드, 추가는 떠 있는 + 버튼 */
 export function DietC() {
