@@ -182,6 +182,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const lpMeal = useLongPress(400);
   const [foodSheet, setFoodSheet] = useState(false);     // R2: 음식 넣기 시트
   const [closedSlots, setClosedSlots] = useState({});    // R2: 접은 끼니 칸(기본은 모두 펼침)
+  const [exSheet, setExSheet] = useState(false);         // R3: 운동 넣기 시트
   const lpEx = useLongPress(400);
   const [showManage, setShowManage] = useState(false);
   const [manageTab, setManageTab] = useState("freq");
@@ -1560,203 +1561,150 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           );
         })()}
 
-        {/* EXERCISE — 가로: [도장·리듬·레이더 | 입력+오늘 기록] 2컬럼. 트리 고정, 스타일만 분기 */}
-        {tab === "exercise" && (<div style={landscape ? { maxWidth: 960, margin: "0 auto" } : undefined}>
-          <div style={landscape ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, alignItems: "start" } : undefined}>
-          <div>
-          {/* 입력 화면 상단 통계: 오늘 운동 도장 & 스트릭 → 시간대 분포 */}
-          <WorkoutStamp date={date} exercises={exercises} exTotal={exTotal} allDays={allDays} todayStr={today()} />
-          <ExerciseRhythm exercises={exercises} />
-          {/* 기간 통계(E9): 요일별 운동 밸런스 레이더 */}
-          <WeekdayRadar allDays={allDays} />
-          </div>
-          <div>
-          {/* 시간 선택 (먼저) */}
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, padding: "8px 12px", background: "#1e1e1e", borderRadius: 8, border: "1px solid rgba(255,255,255,0.06)" }}>
-            <span style={{ fontSize: 13, color: "#707070" }}>운동 시간</span>
-            <select value={exHour} onChange={e => setExHour(parseInt(e.target.value))}
-              style={{ flex: 1, padding: "6px 8px", background: "#252525", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 6, color: "#f5f5f0", fontSize: 14, fontFamily: "monospace" }}>
-              {Array.from({ length: 24 }, (_, h) => (
-                <option key={h} value={h}>{String(h).padStart(2, "0")}:00 {periodOf(h).name}</option>
-              ))}
-            </select>
-            <button onClick={() => setExHour(nowHour())} style={{ padding: "6px 10px", background: "#2a2a2a", border: "none", borderRadius: 6, color: "#8a8a8a", fontSize: 11, cursor: "pointer", whiteSpace: "nowrap" }}>지금</button>
-          </div>
-
-          {/* 어제 운동 빠른 복사 */}
-          {yesterdayData.exercises.length > 0 && (
-            <div style={{ marginBottom: 8 }}>
-              <div style={{ fontSize: 13, color: "#707070", marginBottom: 8 }}>어제 운동</div>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {yesterdayData.exercises.map((e, i) => (
-                  <div key={i} onClick={() => copyExFromYesterday(e)}
-                    style={{ background: "#252525", border: "1px solid rgba(90,158,111,0.2)", borderRadius: 20, padding: "6px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 4, cursor: "pointer", color: "#f5f5f0" }}>
-                    <span>{e.n} {e.duration}분</span>
-                    <span style={{ color: "#5a9e6f", fontSize: 14 }}>+</span>
-                  </div>
-                ))}
+        {/* EXERCISE — "3 일주일 링"(R3). 주인공은 최근 7일 링과 연속 일수(WorkoutStamp).
+            입력(시간·검색·AI 강도·직접 입력·어제/날짜 가져오기)은 아래 시트로, 핸들러·저장 그대로.
+            가로: [링·오늘 운동 | 살펴보기] 2컬럼 */}
+        {tab === "exercise" && (() => {
+          const exMinTotal = exercises.reduce((s, e) => s + (e.duration || 0), 0);
+          const exRow = (e, key, onAdd, tone = "solid", badge = null, sub = null) => (
+            <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 4px", minHeight: 56 }}>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: "block", fontSize: 15, color: UI.text }}>{e.n}{badge}</span>
+                <span style={{ display: "block", fontSize: 12, color: UI.muted, marginTop: 2, ...NUM }}>{sub || <>MET {e.m}{e.memo ? ` · ${e.memo}` : ""}</>}</span>
+              </span>
+              <input type="number" min="5" step="5" placeholder="30" aria-label={`${e.n} 시간(분)`} value={exMin[key] || ""} onChange={ev => setExMin({ ...exMin, [key]: ev.target.value })} style={NUM_FIELD} />
+              <span style={{ fontSize: 12, color: UI.muted }}>분</span>
+              <IconButton icon="plus" label={`${e.n} 추가`} tone={tone} onClick={() => onAdd(exMin[key] || "30")} />
+            </div>
+          );
+          const srcLabel = (color, text) => <div style={{ fontSize: 12, color: UI.sub, margin: "16px 4px 4px", display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 6, height: 6, borderRadius: 3, background: color }} />{text}</div>;
+          const groups = groupExercisesByTime(exercises);
+          const main = (
+            <div>
+              <div className="bp-rise" style={rise(0)}>
+                <WorkoutStamp date={date} exercises={exercises} exTotal={exTotal} allDays={allDays} todayStr={today()} />
+              </div>
+              <PillButton tone="gold" onClick={() => setExSheet(true)} style={{ width: "100%", height: 52, borderRadius: 26, fontSize: 15, fontWeight: 600, marginTop: 4 }}><Icon name="plus" sw={2} />운동 넣기</PillButton>
+              <div className="bp-rise" style={{ marginTop: 32, ...rise(1) }}>
+                <SectionHeader right={`${exMinTotal}분 · 소모 ${exTotal.toLocaleString()} kcal`}>오늘 운동</SectionHeader>
+                <Tile padding="8px 16px">
+                  {!exercises.length && <div style={{ padding: "16px 0", fontSize: 13, color: UI.muted, textAlign: "center" }}>아직 기록이 없습니다</div>}
+                  {groups.map((group, gi) => {
+                    const gKcal = Math.round(group.items.reduce((s, e) => s + (e.kcal || 0), 0));
+                    const gMin = group.items.reduce((s, e) => s + (e.duration || 0), 0);
+                    return (
+                      <div key={group.key} style={{ borderTop: gi ? `1px solid ${UI.line}` : "none" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "12px 0 4px", fontSize: 12, color: UI.muted, ...NUM }}>
+                          <span style={{ color: UI.sub, fontWeight: 500 }}>{periodOf(group.items[0].hour).name} · {group.items.length}건</span>
+                          <span>{gMin}분 · -{gKcal}kcal</span>
+                        </div>
+                        {group.items.map((e) => (
+                          <div key={e._idx}>
+                            <div className="dbp-lp-item" {...lpEx.bind(e._idx)} onClick={() => { if (!lpEx.wasLongPress()) setEditExIdx(e._idx); }}
+                              style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 52, cursor: "pointer", borderRadius: 12, background: lpEx.selectedIdx === e._idx ? UI.goldSoft : "transparent" }}>
+                              <span style={{ width: 36, fontSize: 12, color: UI.muted, flexShrink: 0, ...NUM }}>{String(e.hour || 0).padStart(2, "0")}시</span>
+                              <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: UI.gold, display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                                {e.n}
+                                {e.source === "watch" && <span title="워치 자동 기록" aria-label="워치 자동 기록" style={{ color: UI.muted, display: "inline-flex" }}><Icon name="watch" size={14} /></span>}
+                                <span style={{ color: UI.muted, fontSize: 12, ...NUM }}>{e.duration}분{e.memo ? ` · ${e.memo}` : ""}</span>
+                              </span>
+                              <span style={{ fontSize: 14, color: UI.text, ...NUM }}>-{e.kcal}</span>
+                              <span style={{ color: UI.muted, display: "inline-flex" }}><Icon name="right" size={16} /></span>
+                            </div>
+                            {lpEx.selectedIdx === e._idx && (
+                              <LongPressActionBar onEdit={() => { lpEx.clear(); setEditExIdx(e._idx); }} onDelete={() => { lpEx.clear(); removeExercise(e._idx); }} onCancel={lpEx.clear} />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                  {exercises.length > 0 && <div style={{ fontSize: 11, color: UI.muted, padding: "4px 0 8px" }}>누르면 수정 · 꾹 눌러서 수정/삭제</div>}
+                </Tile>
               </div>
             </div>
-          )}
-          {/* 이전 기록 가져오기 — 한 줄 (컨셉 D: 라벨 + 칩) */}
-          {(yesterdayData.exercises.length > 0 || hasExCopySrc) && (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 12 }}>
-              <span style={{ fontSize: 12.5, color: "#8a8a8a" }}>이전 기록 가져오기</span>
-              <div style={{ display: "flex", gap: 7 }}>
-                {yesterdayData.exercises.length > 0 && (
-                  <span onClick={copyAllExFromYesterday} title="어제 운동 전체 복사"
-                    style={{ background: "#2a2a2a", border: "1px solid rgba(90,158,111,0.28)", borderRadius: 20, padding: "7px 14px", fontSize: 12, color: "#5a9e6f", display: "flex", alignItems: "center", gap: 5, cursor: "pointer", whiteSpace: "nowrap" }}>↓ 어제</span>
-                )}
-                {hasExCopySrc && (
-                  <span onClick={() => openDateCopy("exercise")}
-                    style={{ background: "#2a2a2a", border: "1px solid rgba(90,158,111,0.28)", borderRadius: 20, padding: "7px 14px", fontSize: 12, color: "#5a9e6f", display: "flex", alignItems: "center", gap: 5, cursor: "pointer", whiteSpace: "nowrap" }}>📅 날짜</span>
-                )}
-              </div>
+          );
+          const insights = (
+            <div className="bp-rise" style={rise(2)}>
+              {exercises.length > 0 && <SectionHeader right="kcal · 분">오늘 시간대</SectionHeader>}
+              <ExerciseRhythm exercises={exercises} />
+              <SectionHeader style={{ paddingTop: exercises.length ? 20 : 0 }}>요일별</SectionHeader>
+              <WeekdayRadar allDays={allDays} />
             </div>
-          )}
+          );
+          return (
+            <div style={{ color: UI.text, ...(landscape ? { maxWidth: 960, margin: "0 auto" } : null) }}>
+              <div style={landscape ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, alignItems: "start" } : undefined}>
+                {main}
+                <div style={landscape ? undefined : { marginTop: 32 }}>{insights}</div>
+              </div>
 
-          {/* 검색 */}
-          <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-            <input type="text" placeholder="운동 검색..." value={exSearch} onChange={e => setExSearch(e.target.value)} style={{ flex: 1, padding: "10px 12px", background: "#1e1e1e", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "#f5f5f0", fontSize: 14, boxSizing: "border-box" }} />
-          </div>
-          <div style={{ maxHeight: 400, overflowY: "auto", marginBottom: 16 }}>
-            {/* 내 DB 결과 */}
-            {filteredEx.length > 0 && (
-              <div style={{ marginBottom: 8 }}>
-                <div style={{ fontSize: 11, color: "#5a9e6f", marginBottom: 6, display: "flex", alignItems: "center", gap: 4 }}>
-                  <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: 3, background: "#5a9e6f" }}></span> 내 DB ({filteredEx.length})
+              {/* 운동 넣기 시트 — 옛 입력 영역 전체(동작 동일) */}
+              <Sheet open={exSheet} onClose={() => setExSheet(false)} title="운동 넣기">
+                <div style={{ fontSize: 12, color: UI.muted, margin: "-8px 4px 12px", ...NUM }}>오늘 {exercises.length}건 · {exMinTotal}분 · 소모 {exTotal.toLocaleString()} kcal</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: 13, color: UI.sub, flexShrink: 0 }}>운동 시간</span>
+                  <select value={exHour} onChange={e => setExHour(parseInt(e.target.value))} aria-label="운동 시간" style={{ ...FIELD, flex: 1, height: 44, ...NUM }}>
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <option key={h} value={h}>{String(h).padStart(2, "0")}:00 {periodOf(h).name}</option>
+                    ))}
+                  </select>
+                  <PillButton tone="soft" onClick={() => setExHour(nowHour())} style={{ color: UI.sub }}>지금</PillButton>
                 </div>
-                {filteredEx.map((e, i) => (
-                  <div key={i} style={{ ...cs, padding: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 14, fontWeight: 500 }}>{e.n}</div>
-                      <div style={{ fontSize: 11, color: "#707070" }}>MET {e.m} {e.memo && `· ${e.memo}`}</div>
-                    </div>
-                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <input type="number" min="5" step="5" placeholder="30" value={exMin["db_"+i] || ""} onChange={ev => setExMin({ ...exMin, ["db_"+i]: ev.target.value })} style={{ width: 50, padding: "6px 8px", background: "#252525", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 6, color: "#f5f5f0", fontSize: 13, textAlign: "center" }} />
-                      <span style={{ fontSize: 11, color: "#4a4a4a" }}>분</span>
-                      <button onClick={() => addExercise(e, exMin["db_"+i] || "30")} style={{ padding: "6px 14px", background: "#5a9e6f", border: "none", borderRadius: 6, color: "#fff", fontSize: 13, fontWeight: 500, cursor: "pointer" }}>+</button>
-                    </div>
+                <input type="text" placeholder="운동 검색..." aria-label="운동 검색" value={exSearch} onChange={e => setExSearch(e.target.value)} style={{ ...FIELD, marginTop: 12 }} />
+
+                {filteredEx.length > 0 && (<>
+                  {srcLabel("#5a9e6f", `내 DB (${filteredEx.length})`)}
+                  {filteredEx.map((e, i) => exRow(e, "db_" + i, (m) => addExercise(e, m)))}
+                </>)}
+                {filteredSharedEx.length > 0 && (<>
+                  {srcLabel(UI.gold, `공용 DB (${filteredSharedEx.length})`)}
+                  {filteredSharedEx.map((e, i) => exRow(e, "sh_" + i, (m) => addExercise(e, m), "solid", e.source === "ai" ? <span style={{ fontSize: 11, color: UI.gold, marginLeft: 6 }}>AI</span> : null))}
+                </>)}
+                {exSearch.trim() && filteredEx.length === 0 && filteredSharedEx.length === 0 && !aiExResults && (
+                  <div style={{ textAlign: "center", padding: "16px 0 0" }}>
+                    <div style={{ fontSize: 13, color: UI.muted, marginBottom: 12 }}>DB에서 찾을 수 없습니다</div>
+                    <PillButton tone="soft" onClick={() => analyzeExercise(exSearch.trim())} disabled={aiExLoading} style={{ width: "100%", color: aiExLoading ? UI.muted : UI.gold, cursor: aiExLoading ? "wait" : "pointer" }}>
+                      {aiExLoading ? "AI 분석 중..." : `"${exSearch.trim()}" AI 분석`}
+                    </PillButton>
+                    {aiExError && <div style={{ fontSize: 12, color: UI.warn, marginTop: 8 }}>{aiExError}</div>}
                   </div>
-                ))}
-              </div>
-            )}
+                )}
+                {exSearch.trim() && (filteredEx.length > 0 || filteredSharedEx.length > 0) && !aiExResults && (
+                  <PillButton tone="soft" onClick={() => analyzeExercise(exSearch.trim())} disabled={aiExLoading} style={{ width: "100%", marginTop: 12, color: UI.gold, cursor: aiExLoading ? "wait" : "pointer" }}>
+                    {aiExLoading ? "분석 중..." : "원하는 운동이 없나요? AI 분석"}
+                  </PillButton>
+                )}
+                {aiExResults && (<>
+                  {srcLabel(UI.gold, `AI 분석 결과 (${aiExResults.length}개 강도)`)}
+                  {aiExResults.map((ex, i) => exRow(ex, "ai_" + i, (m) => { addExerciseFromAI(ex, m); setAiExResults(null); }, "gold", null,
+                    <>MET {ex.m} · 30분 시 약 {Math.round((ex.m * TARGETS.weight * 30) / 60)}kcal{ex.memo ? ` · ${ex.memo}` : ""}</>))}
+                  <div style={{ fontSize: 11, color: UI.muted, padding: "0 4px" }}>선택한 운동이 공용 DB에 자동 저장됩니다</div>
+                </>)}
+                {exSearch.trim() && !aiExLoading && (
+                  <PillButton tone="soft" onClick={() => setShowAddEx(true)} style={{ width: "100%", marginTop: 8, color: UI.sub }}>직접 입력하기</PillButton>
+                )}
 
-            {/* 공용 DB 결과 */}
-            {filteredSharedEx.length > 0 && (
-              <div style={{ marginBottom: 8 }}>
-                <div style={{ fontSize: 11, color: "#4a8fc9", marginBottom: 6, display: "flex", alignItems: "center", gap: 4 }}>
-                  <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: 3, background: "#4a8fc9" }}></span> 공용 DB ({filteredSharedEx.length})
-                </div>
-                {filteredSharedEx.map((e, i) => (
-                  <div key={i} style={{ ...cs, padding: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 14, fontWeight: 500 }}>{e.n} {e.source === "ai" && <span style={{ fontSize: 9, color: "#4a8fc9", background: "rgba(74,143,201,0.12)", padding: "1px 5px", borderRadius: 4, marginLeft: 4 }}>AI</span>}</div>
-                      <div style={{ fontSize: 11, color: "#707070" }}>MET {e.m} {e.memo && `· ${e.memo}`}</div>
-                    </div>
-                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <input type="number" min="5" step="5" placeholder="30" value={exMin["sh_"+i] || ""} onChange={ev => setExMin({ ...exMin, ["sh_"+i]: ev.target.value })} style={{ width: 50, padding: "6px 8px", background: "#252525", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 6, color: "#f5f5f0", fontSize: 13, textAlign: "center" }} />
-                      <span style={{ fontSize: 11, color: "#4a4a4a" }}>분</span>
-                      <button onClick={() => addExercise(e, exMin["sh_"+i] || "30")} style={{ padding: "6px 14px", background: "#5a9e6f", border: "none", borderRadius: 6, color: "#fff", fontSize: 13, fontWeight: 500, cursor: "pointer" }}>+</button>
-                    </div>
+                {!exSearch.trim() && yesterdayData.exercises.length > 0 && (<>
+                  <FieldLabel>어제 운동</FieldLabel>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {yesterdayData.exercises.map((e, i) => (
+                      <PillButton key={i} tone="soft" size="sm" onClick={() => copyExFromYesterday(e)} style={{ height: 36, borderRadius: 18 }}>
+                        {e.n} {e.duration}분<span style={{ color: UI.muted, display: "inline-flex" }}><Icon name="plus" size={14} /></span>
+                      </PillButton>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
-
-            {/* DB에 없을 때 AI 분석 버튼 */}
-            {exSearch.trim() && filteredEx.length === 0 && filteredSharedEx.length === 0 && !aiExResults && (
-              <div style={{ textAlign: "center", padding: 20 }}>
-                <div style={{ fontSize: 13, color: "#4a4a4a", marginBottom: 12 }}>DB에서 찾을 수 없습니다</div>
-                <button
-                  onClick={() => analyzeExercise(exSearch.trim())}
-                  disabled={aiExLoading}
-                  className="dbp-btn"
-                  style={{ padding: "10px 20px", background: aiExLoading ? "#252525" : "rgba(74,143,201,0.15)", border: "1px solid rgba(74,143,201,0.3)", borderRadius: 10, color: aiExLoading ? "#707070" : "#4a8fc9", fontSize: 13, fontWeight: 500, cursor: aiExLoading ? "wait" : "pointer", marginBottom: 8 }}>
-                  {aiExLoading ? "AI 분석 중..." : `"${exSearch.trim()}" AI 분석`}
-                </button>
-                {aiExError && <div style={{ fontSize: 12, color: "#e05252", marginTop: 8 }}>{aiExError}</div>}
-              </div>
-            )}
-
-            {/* 검색 결과 있지만 원하는 게 없을 때도 AI 분석 가능 */}
-            {exSearch.trim() && (filteredEx.length > 0 || filteredSharedEx.length > 0) && !aiExResults && (
-              <div style={{ textAlign: "center", padding: 8 }}>
-                <button
-                  onClick={() => analyzeExercise(exSearch.trim())}
-                  disabled={aiExLoading}
-                  style={{ padding: "6px 14px", background: "transparent", border: "1px solid rgba(74,143,201,0.2)", borderRadius: 8, color: "#4a8fc9", fontSize: 11, cursor: aiExLoading ? "wait" : "pointer" }}>
-                  {aiExLoading ? "분석 중..." : "원하는 운동이 없나요? AI 분석"}
-                </button>
-              </div>
-            )}
-
-            {/* AI 분석 결과 (복수 강도) */}
-            {aiExResults && (
-              <div style={{ background: "rgba(74,143,201,0.06)", border: "1px solid rgba(74,143,201,0.2)", borderRadius: 16, padding: 16, marginBottom: 8 }}>
-                <div style={{ fontSize: 11, color: "#4a8fc9", marginBottom: 10, display: "flex", alignItems: "center", gap: 4 }}>
-                  <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: 3, background: "#4a8fc9" }}></span> AI 분석 결과 ({aiExResults.length}개 강도)
-                </div>
-                {aiExResults.map((ex, i) => (
-                  <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: i < aiExResults.length - 1 ? "1px solid rgba(74,143,201,0.1)" : "none" }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>{ex.n}</div>
-                      <div style={{ fontSize: 11, color: "#707070", fontFamily: "monospace", marginTop: 2 }}>
-                        MET {ex.m} · 30분 시 약 {Math.round((ex.m * TARGETS.weight * 30) / 60)}kcal
-                      </div>
-                      {ex.memo && <div style={{ fontSize: 10, color: "#4a4a4a", marginTop: 2 }}>{ex.memo}</div>}
-                    </div>
-                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <input type="number" min="5" step="5" placeholder="30" value={exMin["ai_"+i] || ""} onChange={ev => setExMin({ ...exMin, ["ai_"+i]: ev.target.value })} style={{ width: 50, padding: "6px 8px", background: "#252525", border: "1px solid rgba(74,143,201,0.2)", borderRadius: 6, color: "#f5f5f0", fontSize: 13, textAlign: "center" }} />
-                      <span style={{ fontSize: 11, color: "#4a4a4a" }}>분</span>
-                      <button onClick={() => { addExerciseFromAI(ex, exMin["ai_"+i] || "30"); setAiExResults(null); }} style={{ padding: "6px 14px", background: "#4a8fc9", border: "none", borderRadius: 6, color: "#fff", fontSize: 13, fontWeight: 500, cursor: "pointer" }}>+</button>
-                    </div>
+                </>)}
+                {!exSearch.trim() && (yesterdayData.exercises.length > 0 || hasExCopySrc) && (
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    {yesterdayData.exercises.length > 0 && <PillButton tone="soft" onClick={copyAllExFromYesterday} title="어제 운동 전체 복사" style={{ flex: 1 }}>어제 전체 가져오기</PillButton>}
+                    {hasExCopySrc && <PillButton tone="soft" onClick={() => openDateCopy("exercise")} style={{ flex: 1 }}><Icon name="calendar" size={16} />날짜 골라 가져오기</PillButton>}
                   </div>
-                ))}
-                <div style={{ fontSize: 10, color: "#4a4a4a", marginTop: 8 }}>선택한 운동이 공용 DB에 자동 저장됩니다</div>
-              </div>
-            )}
-
-            {/* 직접 추가 */}
-            {exSearch.trim() && !aiExLoading && (
-              <div style={{ textAlign: "center", padding: 8 }}>
-                <button onClick={() => setShowAddEx(true)} style={{ padding: "8px 16px", background: "transparent", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "#707070", fontSize: 12, cursor: "pointer" }}>
-                  직접 입력하기
-                </button>
-              </div>
-            )}
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <span style={{ fontSize: 13, color: "#707070" }}>오늘 운동 (소모: {exTotal}kcal)</span>
-            {exercises.length > 0 && <span style={{ fontSize: 10, color: "#4a4a4a" }}>꾹 눌러서 수정/삭제</span>}
-          </div>
-          {groupExercisesByTime(exercises).map((group) => {
-            const gKcal = Math.round(group.items.reduce((s, e) => s + (e.kcal || 0), 0));
-            const gMin = group.items.reduce((s, e) => s + (e.duration || 0), 0);
-            return (
-              <div key={group.key} style={{ marginBottom: 10 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-                  <span style={{ fontSize: 13, fontWeight: 500 }}>{group.label} ({group.items.length}건)</span>
-                  <span style={{ fontSize: 11, fontFamily: "monospace", color: "#707070" }}>{gMin}분 · -{gKcal}kcal</span>
-                </div>
-                {group.items.map((e) => (
-                  <div key={e._idx}>
-                    <div className={`dbp-lp-item ${lpEx.selectedIdx === e._idx ? "dbp-lp-selected" : ""}`} {...lpEx.bind(e._idx)} onClick={() => { if (!lpEx.wasLongPress()) setEditExIdx(e._idx); }} style={{ ...cs, padding: 10, display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer", marginBottom: lpEx.selectedIdx === e._idx ? 0 : 12, borderRadius: lpEx.selectedIdx === e._idx ? "16px 16px 0 0" : 16, borderBottom: lpEx.selectedIdx === e._idx ? "none" : cs.border }}>
-                      <div style={{ flex: 1 }}><span style={{ color: "#4a8fc9", fontSize: 11, marginRight: 6, fontFamily: "monospace" }}>{String(e.hour || 0).padStart(2, "0")}시</span><span style={{ fontSize: 13 }}>{e.n}</span>{e.source === "watch" && <span title="워치 자동 기록" style={{ marginLeft: 4, fontSize: 10 }}>⌚</span>}<span style={{ color: "#707070", fontSize: 12, marginLeft: 4 }}>{e.duration}분</span><div style={{ fontSize: 11, color: "#4a8fc9", fontFamily: "monospace" }}>-{e.kcal} kcal</div></div>
-                    </div>
-                    {lpEx.selectedIdx === e._idx && (
-                      <div style={{ ...cs, padding: 0, marginTop: 0, borderRadius: "0 0 16px 16px", overflow: "hidden", borderTop: "none" }}>
-                        <LongPressActionBar onEdit={() => { lpEx.clear(); setEditExIdx(e._idx); }} onDelete={() => { lpEx.clear(); removeExercise(e._idx); }} onCancel={lpEx.clear} />
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            );
-          })}
-          </div>
-          </div>
-        </div>)}
+                )}
+              </Sheet>
+            </div>
+          );
+        })()}
 
         {/* 가로모드 폭 캡(홈과 동일 960) — 초광폭 창에서 히어로 차트·2컬럼 카드 무제한 확장 방지 */}
         {tab === "body" && <div style={landscape ? { maxWidth: 960, margin: "0 auto" } : undefined}><BodyTab bodyLog={bodyLog} addBody={addBody} date={date} onEditBody={editBody} onDeleteBody={deleteBody} user={user} goals={goals} onSaveGoals={saveGoals} allDays={allDays} bodyDrafts={bodyDrafts} onConfirmDraft={confirmBodyDraft} onDiscardDraft={discardBodyDraft} /></div>}
