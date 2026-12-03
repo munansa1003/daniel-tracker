@@ -28,11 +28,22 @@ export function rollingAverage(log, key, days = 7) {
 // 지난주 대비 변화: 최신 7일 평균 − (최신 측정일보다 7일 이상 앞선 마지막 측정일의 7일 평균).
 // 비교할 날이 없거나 평균이 없으면 null.
 export function weeklyChange(log, avgs, days = 7) {
+  const c = changeSince(log, avgs, days);
+  return c ? c.diff : null;
+}
+
+// weeklyChange와 같은 비교에 "비교한 날이 최신 측정일보다 며칠 앞인지(gap)"를 함께 돌려준다.
+// 측정 공백 뒤 첫 측정이면 gap이 커진다 — 화면은 이 값으로 "지난주보다"와 "N일 전보다"를 가른다
+// (감사 #116 F1: 3.5개월 전과 비교한 값을 "지난주보다"라고 쓰던 문제). 반환 { diff, gap } 또는 null.
+export function changeSince(log, avgs, days = 7) {
   if (!Array.isArray(log) || log.length < 2 || !Array.isArray(avgs)) return null;
   const n = log.length - 1;
   const last = dayNum(log[n].date);
   let k = -1;
   for (let i = n - 1; i >= 0; i--) { if (dayNum(log[i].date) <= last - days) { k = i; break; } }
   if (k < 0 || avgs[n] == null || avgs[k] == null) return null;
-  return round1(avgs[n] - avgs[k]);
+  return { diff: round1(avgs[n] - avgs[k]), gap: last - dayNum(log[k].date) };
 }
+
+// 변화 칩 문구의 비교 대상 이름. 7~13일 전이면 "지난주", 그보다 오래면 "N일 전"(공백을 숨기지 않게).
+export const changeLabel = (gap) => (gap <= 13 ? "지난주" : `${gap}일 전`);

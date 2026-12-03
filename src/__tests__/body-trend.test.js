@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { rollingAverage, weeklyChange, dayNum } from "../bodyTrend.js";
+import { rollingAverage, weeklyChange, changeSince, changeLabel, dayNum } from "../bodyTrend.js";
 
 const log = [
   { date: "2026-11-01", weight: 74.0, muscle: 34.0, fatPct: 14.5 },
@@ -56,5 +56,26 @@ describe("weeklyChange (지난주 대비)", () => {
     const short = log.slice(0, 3);
     expect(weeklyChange(short, rollingAverage(short, "weight"))).toBeNull();
     expect(weeklyChange([log[0]], [74])).toBeNull();
+  });
+});
+
+describe("changeSince · changeLabel (감사 #116 F1 — 측정 공백 뒤 비교 문구)", () => {
+  it("weeklyChange와 같은 차이 + 비교한 날까지의 일수", () => {
+    const a = rollingAverage(log, "weight");
+    expect(changeSince(log, a)).toEqual({ diff: -0.6, gap: 7 });
+  });
+  it("3.5개월 공백 뒤 첫 측정: 차이는 그대로, gap은 108일", () => {
+    const g = [{ date: "2026-08-15", weight: 80 }, { date: "2026-12-01", weight: 75 }];
+    expect(changeSince(g, rollingAverage(g, "weight"))).toEqual({ diff: -5, gap: 108 });
+    expect(weeklyChange(g, rollingAverage(g, "weight"))).toBe(-5);
+  });
+  it("7~13일 전은 '지난주', 14일 이상은 'N일 전'", () => {
+    expect(changeLabel(7)).toBe("지난주");
+    expect(changeLabel(13)).toBe("지난주");
+    expect(changeLabel(14)).toBe("14일 전");
+    expect(changeLabel(108)).toBe("108일 전");
+  });
+  it("비교할 날이 없으면 null", () => {
+    expect(changeSince(log.slice(0, 3), rollingAverage(log.slice(0, 3), "weight"))).toBeNull();
   });
 });
