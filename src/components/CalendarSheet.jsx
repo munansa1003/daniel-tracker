@@ -71,7 +71,8 @@ function DayCell({ info, selected, onPick }) {
   const over = info.calOk === false;
   const circle = selected ? { background: UI.text, color: UI.bg, ...(over ? { boxShadow: `inset 0 0 0 2px ${UI.warn}` } : null) }
     : over ? { boxShadow: `inset 0 0 0 1.5px ${UI.warn}`, color: UI.text }
-    : info.has ? { background: UI.fill, color: UI.text } : { color: UI.muted };
+    // 채운 원은 "적정" 판정이 난 날만. 오늘은 아직 덜 먹은 날이라 판정하지 않으므로(calOk = null) 금색 테만 — 예전 달력과 같다.
+    : info.calOk === true ? { background: UI.fill, color: UI.text } : { color: info.has ? UI.text : UI.muted };
   const lit = macroDots(info);
   return (
     <button type="button" aria-label={cellLabel(info)} aria-pressed={selected} data-day={info.ds} data-state={over ? "over" : info.calOk ? "ok" : info.has ? "has" : "empty"}
