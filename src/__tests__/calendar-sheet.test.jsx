@@ -115,6 +115,18 @@ describe("CalendarSheet — 달력 창", () => {
     expect(dlg.textContent).not.toContain("😴");
   });
 
+  it("감사 F1: 오늘은 기록이 있고 목표를 넘겨도 채운 원(적정)도 빨간 테(초과)도 아니다 — 지난 날을 보는 중에 열어도", async () => {
+    await render(sheet({ date: "2026-12-01" }).el); // 고른 날 = 12-01이라 오늘 칸은 '고른 날' 모양이 아니다
+    const circle = (ds) => document.querySelector(`[data-day="${ds}"] > span`);
+    const fill = circle("2026-12-03").style.background; // 적정한 날(고르지 않은 날)의 채운 원 색
+    expect(fill).not.toBe("");
+    expect(circle("2026-12-04").style.background).toBe("");   // 오늘: 칠하지 않음
+    expect(circle("2026-12-04").style.boxShadow).toBe("");    // 오늘: 초과 테도 없음
+    expect(circle("2026-12-04").style.outline).toMatch(/solid/); // 금색 테로 오늘만 표시
+    expect(circle("2026-12-02").style.background).toBe("");   // 초과한 날은 테만
+    expect(circle("2026-12-05").style.background).toBe("");   // 기록 없는 날
+  });
+
   it("유지 모드면 범례가 적정(유지)", async () => {
     await render(sheet({ maintain: true }).el);
     expect(document.body.textContent).toContain("적정(유지)");
