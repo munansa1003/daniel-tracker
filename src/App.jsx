@@ -21,6 +21,7 @@ import { useOrientation } from "./hooks/useOrientation.js";
 import { LongPressActionBar } from "./components/LongPressActionBar.jsx";
 import { Modal } from "./components/Modal.jsx";
 import { HomeTab } from "./components/HomeTab.jsx";
+import { AppHeader, CalendarSheet, calDay } from "./components/CalendarSheet.jsx";
 import { Icon } from "./components/ui/Icon.jsx";
 import { Tile } from "./components/ui/Tile.jsx";
 import { PillButton } from "./components/ui/Pill.jsx";
@@ -191,6 +192,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const [showHealth, setShowHealth] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
+  const closeCalendar = useCallback(() => setShowCalendar(false), []);
   const [calMonth, setCalMonth] = useState(() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); });
   const [yesterdayData, setYesterdayData] = useState({ meals: [], exercises: [] });
   const [dateCopyType, setDateCopyType] = useState(null); // null | "diet" | "exercise"
@@ -1158,19 +1160,13 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
   return (
     <div style={{ background: UI.bg, color: THEME.text, minHeight: "100vh", ...(landscape ? { paddingLeft: 68 } : { maxWidth: 480, margin: "0 auto" }) }}>
-      {/* Header — 가로모드에선 슬림(한 줄) 헤더로 세로 공간 절약 */}
-      <div style={{ padding: landscape ? "9px 20px" : "16px 20px 12px", borderBottom: `1px solid ${THEME.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div style={landscape ? { display: "flex", alignItems: "baseline", gap: 10 } : undefined}>
-          <div style={{ fontSize: landscape ? 15 : 18, fontWeight: 500, letterSpacing: "-0.3px" }}>{APP_NAME}</div>
-          <div style={{ fontSize: landscape ? 10 : 11, color: THEME.gold, fontVariantNumeric: "tabular-nums", opacity: 0.7 }}>체지방 {user.targetFat || 15}% · {mode === "maintain" ? "유지 모드" : "감량 모드"} · {user.name}</div>
-        </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <button onClick={() => { setShowCalendar(v => { if (!v) setCalMonth(date.slice(0, 7)); return !v; }); }} style={{ background: showCalendar ? "rgba(212,175,55,0.1)" : THEME.card, border: `1px solid ${showCalendar ? "rgba(212,175,55,0.3)" : THEME.borderLight}`, borderRadius: 8, color: showCalendar ? "#d4af37" : THEME.text, padding: "6px 10px", fontSize: 11, fontVariantNumeric: "tabular-nums", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
-            {date.slice(5, 7)}.{date.slice(8, 10)}
-            <span style={{ fontSize: 9, color: showCalendar ? "#d4af37" : "#707070" }}>{showCalendar ? "▲" : "▼"}</span>
-          </button>
+      {/* 머리줄 — "C 채운 원"(2026-12): 상태 줄 + 큰 날짜 제목. 제목을 누르면 아래에서 달력 창이 올라온다.
+          가로모드에선 한 줄로 줄여 세로 공간 절약 */}
+      <AppHeader appName={APP_NAME} mode={mode} targetFat={user.targetFat || 15} userName={user.name} date={date} todayStr={today()}
+        calOpen={showCalendar} landscape={landscape}
+        onToggleCal={() => { setShowCalendar(v => { if (!v) setCalMonth(date.slice(0, 7)); return !v; }); }}>
           <div style={{ position: "relative" }}>
-            <button type="button" aria-label="메뉴" aria-expanded={showHeaderMenu} onClick={() => setShowHeaderMenu(v => !v)} style={{ width: 40, height: 40, borderRadius: 20, display: "flex", alignItems: "center", justifyContent: "center", color: UI.sub, cursor: "pointer", background: showHeaderMenu ? UI.chip : "transparent", border: "none", padding: 0 }}><Icon name="more" /></button>
+            <button type="button" aria-label="메뉴" aria-expanded={showHeaderMenu} onClick={() => setShowHeaderMenu(v => !v)} style={{ width: UI.hit, height: UI.hit, borderRadius: UI.hit / 2, display: "flex", alignItems: "center", justifyContent: "center", color: UI.sub, cursor: "pointer", background: showHeaderMenu ? UI.chip : "transparent", border: "none", padding: 0 }}><Icon name="more" /></button>
             {showHeaderMenu && (<>
               <div onClick={() => setShowHeaderMenu(false)} style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, zIndex: 99 }} />
               {/* 헤더 메뉴 — R6: 장식 기호를 선 아이콘으로(D2, 컨디션 🩹은 내용 이모지라 유지), 줄 높이 44 */}
@@ -1191,93 +1187,14 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               </div>
             </>)}
           </div>
-        </div>
-      </div>
+      </AppHeader>
 
-      {/* 링 캘린더 */}
-      {showCalendar && (() => {
-        const [calY, calM] = calMonth.split("-").map(Number);
-        const firstDay = new Date(calY, calM - 1, 1).getDay();
-        const daysInMonth = new Date(calY, calM, 0).getDate();
-        const offset = firstDay;
-        const todayStr = today();
-        const prevMonth = () => { const d = new Date(calY, calM - 2, 1); setCalMonth(d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")); };
-        const nextMonth = () => { const d = new Date(calY, calM, 1); setCalMonth(d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")); };
-        // 오늘로 가기: 선택일을 오늘로 되돌리고 달력을 닫는다. 이미 오늘·당월에 있으면 칩 숨김.
-        const goToday = () => { setDate(todayStr); setShowCalendar(false); };
-        const showTodayChip = calMonth !== todayStr.slice(0, 7) || date !== todayStr;
-        const ring = (cx, cy, r, pct, color, sw = 2.5) => {
-          const c = 2 * Math.PI * r;
-          const p = Math.min(Math.max(pct, 0), 1);
-          return (<><circle cx={cx} cy={cy} r={r} fill="none" stroke={color + "33"} strokeWidth={sw} /><circle cx={cx} cy={cy} r={r} fill="none" stroke={color} strokeWidth={sw} strokeDasharray={c} strokeDashoffset={c * (1 - p)} transform={`rotate(-90 ${cx} ${cy})`} strokeLinecap="round" /></>);
-        };
-        return (
-          <div style={{ background: "#1e1e1e", borderBottom: "1px solid rgba(212,175,55,0.15)", padding: "12px 16px 14px" }}>
-          {/* 가로모드에선 달력 셀이 과도하게 늘어나지 않도록 폭 캡 */}
-          <div style={landscape ? { maxWidth: 520, margin: "0 auto" } : undefined}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <span onClick={prevMonth} style={{ fontSize: 14, color: "#707070", cursor: "pointer", padding: "4px 8px" }}>◀</span>
-              <span style={{ fontSize: 14, fontWeight: 500, color: "#f5f5f0" }}>{calY}년 {calM}월</span>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                {showTodayChip && <button onClick={goToday} style={{ background: "rgba(212,175,55,0.15)", border: "1px solid rgba(212,175,55,0.35)", borderRadius: 12, color: "#d4af37", padding: "3px 9px", fontSize: 10, fontWeight: 600, cursor: "pointer" }}>⊙ 오늘</button>}
-                <span onClick={nextMonth} style={{ fontSize: 14, color: "#707070", cursor: "pointer", padding: "4px 8px" }}>▶</span>
-              </div>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 1, marginBottom: 4 }}>
-              {["일", "월", "화", "수", "목", "금", "토"].map(d => <div key={d} style={{ textAlign: "center", fontSize: 9, color: d === "토" || d === "일" ? "#707070" : "#4a4a4a", padding: "2px 0" }}>{d}</div>)}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 2 }}>
-              {Array.from({ length: offset }, (_, i) => <div key={"e" + i} />)}
-              {Array.from({ length: daysInMonth }, (_, i) => {
-                const day = i + 1;
-                const ds = `${calY}-${String(calM).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-                const dd = allDays[ds];
-                const isToday = ds === todayStr;
-                const isSelected = ds === date;
-                const a = dd ? aggregateDay(dd) : null;
-                // 그 날의 모드로 목표/되먹기를 골라 판정(과거 감량일은 감량 기준 그대로 유지).
-                // 휴식일 도장(+운동 ≤300)은 고정 1,675 기준 — 홈·통계·내보내기와 같은 규칙.
-                const dMode = effectiveDayMode(dd, a ? a.ex : 0, dd?.mode || "cut");
-                const dT = targetsByMode[dMode] || targetsByMode.cut;
-                const pP = a ? Math.min(a.p / dT.p, 1) : 0;
-                const pC = a ? Math.min(a.c / dT.c, 1) : 0;
-                const pF = a ? Math.min(a.f / dT.f, 1) : 0;
-                // 오늘은 미완성이므로 적자/초과 판정 dot을 보이지 않음 (false positive 방지)
-                // 영양소 ring은 진행률 의미로 자연스러우므로 그대로 표시
-                const calOk = a && !isToday ? isCalOk(a.k, a.ex, dayTargetK(dMode, ds), dMode) : null;
-                const hasData = !!a && a.k > 0;
-                const dow = (offset + i) % 7;
-                const hev = eventsForDate(healthEvents, ds)[0];
-                return (
-                  <div key={day} onClick={() => { setDate(ds); setShowCalendar(false); }} style={{ textAlign: "center", cursor: "pointer", padding: "1px 0" }}>
-                    <div style={{ fontSize: 7, color: isToday ? "#d4af37" : isSelected ? "#f5f5f0" : (dow === 0 || dow === 6) ? "#707070" : "#4a4a4a", fontWeight: isToday ? 500 : 400, marginBottom: 1 }}>{day}</div>
-                    <div style={{ position: "relative", display: "inline-block" }}>
-                      {isToday && <div style={{ position: "absolute", top: -2, left: -2, right: -2, bottom: -2, border: "1.5px solid rgba(212,175,55,0.4)", borderRadius: "50%" }} />}
-                      <svg width="36" height="36" viewBox="0 0 36 36" style={{ opacity: hasData ? 1 : 0.3 }}>
-                        {ring(18, 18, 14.5, pF, "#e05252")}
-                        {ring(18, 18, 11, pC, "#d4af37")}
-                        {ring(18, 18, 7.5, pP, "#4a8fc9")}
-                      </svg>
-                      {hasData && calOk !== null && <div style={{ position: "absolute", top: 0, right: -1, width: 6, height: 6, borderRadius: "50%", background: calOk ? "#5a9e6f" : "#e05252" }} />}
-                      {isRestStamp(dd) && <div style={{ position: "absolute", top: -2, left: -2, fontSize: 8, lineHeight: 1 }}>😴</div>}
-                      {hev && <div style={{ position: "absolute", bottom: -1, left: -1, fontSize: 9, lineHeight: 1 }}>{typeMeta(hev.type).ico}</div>}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div style={{ display: "flex", justifyContent: "center", gap: 10, marginTop: 8, paddingTop: 8, borderTop: "0.5px solid rgba(255,255,255,0.06)" }}>
-              <span style={{ fontSize: 8, color: "#e05252", display: "flex", alignItems: "center", gap: 2 }}><span style={{ width: 5, height: 5, borderRadius: "50%", background: "#e05252", display: "inline-block" }} />지방</span>
-              <span style={{ fontSize: 8, color: "#d4af37", display: "flex", alignItems: "center", gap: 2 }}><span style={{ width: 5, height: 5, borderRadius: "50%", background: "#d4af37", display: "inline-block" }} />탄수</span>
-              <span style={{ fontSize: 8, color: "#4a8fc9", display: "flex", alignItems: "center", gap: 2 }}><span style={{ width: 5, height: 5, borderRadius: "50%", background: "#4a8fc9", display: "inline-block" }} />단백질</span>
-              <span style={{ fontSize: 8, color: "#707070" }}>|</span>
-              <span style={{ fontSize: 8, color: "#5a9e6f", display: "flex", alignItems: "center", gap: 2 }}><span style={{ width: 5, height: 5, borderRadius: "50%", background: "#5a9e6f", display: "inline-block" }} />{mode === "maintain" ? "유지" : "적자"}</span>
-              <span style={{ fontSize: 8, color: "#e05252", display: "flex", alignItems: "center", gap: 2 }}><span style={{ width: 5, height: 5, borderRadius: "50%", background: "#e05252", display: "inline-block" }} />초과</span>
-            </div>
-          </div>
-          </div>
-        );
-      })()}
+      {/* 월간 달력 — 적정=채운 원, 초과=빨간 테, 탄·단·지=점 3개. 판정은 예전 링 달력과 같은 calDay(그 날의 모드 → 목표 → isCalOk) */}
+      <CalendarSheet open={showCalendar} onClose={closeCalendar} calMonth={calMonth} setCalMonth={setCalMonth}
+        date={date} todayStr={today()} maintain={mode === "maintain"}
+        getDay={(ds) => calDay({ ds, dd: allDays[ds], todayStr: today(), targetsByMode, dayTargetK, healthEvents })}
+        onPick={(ds) => { setDate(ds); setShowCalendar(false); }}
+        onToday={() => { setDate(today()); setShowCalendar(false); }} />
 
       {/* 하단 여백: 세로=떠 있는 탭 메뉴(아래 16 + 높이 54 + 여유) / 가로=레일이라 불필요(40) */}
       <div style={{ padding: landscape ? "14px 24px 40px" : "16px 20px 112px" }}>
