@@ -83,10 +83,12 @@ describe("App 렌더 스모크", () => {
 
     // 헤더 날짜 버튼 → 달력 펼침: 달력 렌더 경로(B1 칩 포함)가 크래시 없이 동작하고
     // 요일 헤더가 일요일 시작인지 확인 (첫 칸이 '일', 마지막이 '토')
-    const dateBtn = [...div.querySelectorAll("button")].find(b => b.textContent.includes("▼"));
+    // 2026-12 C안: 날짜 알약(▼) → 큰 날짜 제목 버튼(누르면 아래에서 달력 창)
+    const dateBtn = div.querySelector('button[aria-haspopup="dialog"]');
     expect(dateBtn, "헤더 날짜 버튼").toBeTruthy();
     await act(async () => { dateBtn.click(); });
-    const dowCells = [...div.querySelectorAll("div")].filter(el =>
+    expect(document.querySelector('[role="dialog"][aria-label="날짜 고르기"]'), "달력 창").toBeTruthy();
+    const dowCells = [...document.querySelectorAll("div")].filter(el =>
       el.children.length === 7 && [...el.children].every(c => ["일","월","화","수","목","금","토"].includes(c.textContent)));
     expect(dowCells.length, "요일 헤더 행").toBeGreaterThan(0);
     const labels = [...dowCells[0].children].map(c => c.textContent);
