@@ -9,7 +9,7 @@
 //   - 7일 평균·지난주 대비: bodyTrend.js(rollingAverage·changeSince·changeLabel) — 체성분 화면과 같은 규칙
 //   - 체지방량: bodyMetrics.fatMassOf — 단일 출처(감사 R-33)
 //   - 측정 시각·저녁 판정: bodyDraft.sampleTimeLabel·isEveningSample — KST 고정 오프셋
-// 새로 만든 것: 같은 날 여러 측정 중 아침(가장 이른) 하나 고르기, 4주 최소제곱 기울기, 측정 공백 목록.
+// 새로 만든 것: 같은 날 2건이면 이른 것 하나 고르기(실데이터에선 드묾), 4주 최소제곱 기울기, 측정 공백 목록.
 import { rollingAverage, changeSince, dayNum } from "./bodyTrend.js";
 import { fatMassOf } from "./bodyMetrics.js";
 import { isEveningSample } from "./bodyDraft.js";
@@ -18,8 +18,10 @@ const round1 = (v) => Math.round(v * 10) / 10;
 const round2 = (v) => Math.round(v * 100) / 100;
 const valid = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
 
-// 같은 날 여러 번 잰 기록 → 그날 하나만 남긴다. **가장 이른 측정(아침)을 우선**한다.
-// 아침 공복 값이 날마다 가장 비교 가능한 값이기 때문이다(저녁 비공복은 체중이 높게 나온다).
+// 같은 날 기록이 2건 이상이면 그날 하나만 남긴다 — 가장 이른 측정을 고른다.
+// ⚠ 앱 저장소(bodylog)는 원래 하루 1건이다(같은 날 다시 재면 마지막 측정으로 덮어씀 — bodyDraft.js).
+//   그래서 실제 데이터에서는 거의 고를 것이 없고, 백업 병합 등으로 같은 날 2건이 생길 때만 작동한다.
+//   요약 문구도 "아침 값"이라고 하지 않는다(감사 #122 F1). 저장 규칙은 바꾸지 않는다.
 // 정렬 키: sampleTs가 있으면 그 시각, 없으면 맨 뒤(+∞). 모두 시각이 없으면 목록에서 먼저 나온 것.
 // 반환: { daily: 날짜 오름차순 [{...record, fatMass}], dupDays: 2회 이상 잰 날 수 }
 export function pickMorningDaily(log) {
@@ -65,10 +67,16 @@ export function slopePerWeek(daily, key, days = 28) {
 }
 
 // 측정 공백: 연속한 두 측정 사이에 측정 없는 날이 minDays일 이상인 구간.
+// startDate를 주면 기간 시작 ~ 첫 측정 앞도 공백으로 센다(감사 #122 F4 — 앞 50일 무측정이 "없음"으로 보이던 것).
+// (마지막 측정 뒤 ~ 기간 끝은 요약이 daysSinceLast로 따로 알린다)
 // "측정 공백 = 통제 공백"(시즌 1 교훈) — 요약에서 먼저 보이게 한다.
 // 반환: [{ from, to, days }] (from·to = 측정이 없던 첫날·마지막날)
-export function measurementGaps(daily, minDays = 7) {
+export function measurementGaps(daily, minDays = 7, startDate = null) {
   const out = [];
+  if (startDate && (daily || []).length) {
+    const lead = dayNum(daily[0].date) - dayNum(startDate);
+    if (lead >= minDays) out.push({ from: startDate, to: shiftDate(daily[0].date, -1), days: lead });
+  }
   for (let i = 1; i < (daily || []).length; i++) {
     const missing = dayNum(daily[i].date) - dayNum(daily[i - 1].date) - 1;
     if (missing >= minDays) {
@@ -80,7 +88,8 @@ export function measurementGaps(daily, minDays = 7) {
 const shiftDate = (ds, n) => new Date(Date.parse(`${ds}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 // 요약 전체. log: 기간 안 체성분 기록(정렬 무관) · endDate: 문서 기간의 마지막 날 · recentDays: 표 기간
-export function bodySummary(log, endDate, recentDays = 28) {
+// · startDate: 문서 기간의 첫날(주면 기간 앞쪽 무측정도 공백으로 센다)
+export function bodySummary(log, endDate, recentDays = 28, startDate = null) {
   const { daily, dupDays } = pickMorningDaily(log);
   if (!daily.length) return null;
   const n = daily.length - 1;
@@ -111,7 +120,7 @@ export function bodySummary(log, endDate, recentDays = 28) {
     recent,          // 최근 recentDays일 측정(아침 우선) + 그날 기준 7일 평균
     eveningRecent: recent.filter((r) => r.evening).length,
     daysSinceLast: dayNum(endDate) - lastNum,
-    gaps: measurementGaps(daily),
+    gaps: measurementGaps(daily, 7, startDate),
     dupDays,
     daily,           // 주간 요약이 체중·체지방량 7일 평균을 찾을 때 쓴다
     avgs,

@@ -63,6 +63,12 @@ describe("measurementGaps — 7일 이상 측정 없는 구간", () => {
     expect(measurementGaps([{ date: "2026-11-01" }, { date: "2026-11-08" }])).toEqual([]);
     expect(measurementGaps([{ date: "2026-11-01" }, { date: "2026-11-09" }])).toEqual([{ from: "2026-11-02", to: "2026-11-08", days: 7 }]);
   });
+  it("기간 첫날을 주면 첫 측정 앞 무측정도 공백 (감사 #122 F4)", () => {
+    const d = [{ date: "2026-11-20" }, { date: "2026-11-21" }];
+    expect(measurementGaps(d, 7, "2026-10-01")).toEqual([{ from: "2026-10-01", to: "2026-11-19", days: 50 }]);
+    expect(measurementGaps(d, 7, "2026-11-14")).toEqual([]); // 6일은 공백 아님
+    expect(measurementGaps(d)).toEqual([]);                  // 첫날을 안 주면 예전 그대로
+  });
 });
 
 describe("bodySummary — 공유 글 맨 앞 요약 숫자", () => {
