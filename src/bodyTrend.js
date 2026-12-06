@@ -25,6 +25,14 @@ export function rollingAverage(log, key, days = 7) {
   });
 }
 
+// 마지막 측정일의 7일 평균에 들어간 측정 개수(화면 글자 "7일 평균 · N회"용, 감사 #116 F3).
+// rollingAverage 와 같은 창·같은 거르기. 값이 없으면 0.
+export function lastWindowCount(log, key, days = 7) {
+  if (!Array.isArray(log) || !log.length) return 0;
+  const last = dayNum(log[log.length - 1].date);
+  return log.filter((b) => { const d = dayNum(b.date); return d <= last && d > last - days && valid(b[key]); }).length;
+}
+
 // 지난주 대비 변화: 최신 7일 평균 − (최신 측정일보다 7일 이상 앞선 마지막 측정일의 7일 평균).
 // 비교할 날이 없거나 평균이 없으면 null.
 export function weeklyChange(log, avgs, days = 7) {

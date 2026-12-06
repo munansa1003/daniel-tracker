@@ -59,6 +59,16 @@ describe("calDay — 판정은 예전 링 달력과 같다", () => {
     expect(cellLabel(getDay("2026-12-03"))).toBe("3일 적정 휴식일");
     expect(cellLabel(getDay("2026-12-04"))).toBe("4일 오늘");
   });
+  it("감사 #120 F2·U1: 먹은 기록이 없는 날(운동·휴식 도장만)은 '적정'·'초과'라고 읽지 않고 빈 칸", () => {
+    const base = { ds: "2026-12-07", day: 7, isToday: false, pP: 0, pC: 0, pF: 0, rest: false, hev: null };
+    expect(cellLabel({ ...base, has: false, calOk: true })).toBe("7일");
+    expect(cellLabel({ ...base, has: false, calOk: false, rest: true })).toBe("7일 휴식일");
+    expect(cellLabel({ ...base, has: true, calOk: true })).toBe("7일 적정");
+    // 실제 계산 경로: 운동만 적은 날(먹은 kcal 0)
+    const exOnly = calDay({ ds: "2026-12-07", dd: { exercises: [{ n: "run", kcal: 300, duration: 30 }] }, todayStr: "2026-12-10", targetsByMode: T, dayTargetK, healthEvents: [] });
+    expect(exOnly.has).toBe(false);
+    expect(cellLabel(exOnly)).toBe("7일");
+  });
   it("날짜 도우미", () => {
     expect(monthCells("2026-12")).toMatchObject({ offset: 2 }); // 12월 1일 = 화요일
     expect(monthCells("2026-02").list.length).toBe(28);
@@ -125,6 +135,17 @@ describe("CalendarSheet — 달력 창", () => {
     expect(circle("2026-12-04").style.outline).toMatch(/solid/); // 금색 테로 오늘만 표시
     expect(circle("2026-12-02").style.background).toBe("");   // 초과한 날은 테만
     expect(circle("2026-12-05").style.background).toBe("");   // 기록 없는 날
+  });
+
+  it("감사 #120 F2·U1: 빈 날은 판정 값이 있어도 칸 상태가 empty — 채운 원·빨간 테 없음", async () => {
+    const fake = (ds) => ({ ...getDay(ds), ...(ds === "2026-12-08" ? { has: false, calOk: false } : ds === "2026-12-09" ? { has: false, calOk: true } : null) });
+    await render(sheet({ getDay: fake }).el);
+    for (const ds of ["2026-12-08", "2026-12-09"]) {
+      const cell = document.querySelector(`[data-day="${ds}"]`);
+      expect(cell.dataset.state, ds).toBe("empty");
+      expect(cell.querySelector("span").style.background, ds).toBe("");
+      expect(cell.querySelector("span").style.boxShadow, ds).toBe("");
+    }
   });
 
   it("유지 모드면 범례가 적정(유지)", async () => {
@@ -209,6 +230,13 @@ describe("AppHeader — 머리줄", () => {
     expect(t.style.minHeight).toBe("44px");
     await act(async () => { t.click(); });
     expect(p.onToggleCal).toHaveBeenCalled();
+  });
+
+  it("감사 #120 F4: 날짜 제목은 줄바꿈하지 않는다(가로 568 폭에서 '금요 / 일'로 꺾이던 것) · 가로에선 상태 줄이 먼저 줄어든다", async () => {
+    const { div } = await render(head({ landscape: true }).el);
+    const t = div.querySelector('button[aria-haspopup="dialog"]');
+    expect(t.querySelector("span").style.whiteSpace).toBe("nowrap");
+    expect(t.style.flexShrink).toBe("0");
   });
 
   it("가로모드에서도 같은 내용", async () => {

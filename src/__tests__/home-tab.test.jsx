@@ -42,7 +42,10 @@ describe("HomeTab — 기존 기능 자리", () => {
   it("제목은 선택한 날짜, 그 아래 모드와 목표 체지방", async () => {
     const div = await show(base());
     expect(homeTitle("2026-12-03")).toBe("12월 3일 목요일");
+    // 날짜는 맨 위 머리줄이 보여 준다 — 홈의 제목은 화면 낭독용으로만 남는다(눈에 안 보임, 감사 #120 알려진 점: 날짜 두 번)
     expect(div.querySelector("h2").textContent).toBe("12월 3일 목요일");
+    expect(div.querySelector("h2").style.position).toBe("absolute");
+    expect(div.querySelector("h2").style.width).toBe("1px");
     expect(div.textContent).toContain("목표 체지방 15%");
     expect(div.textContent).not.toContain("오늘의 요약");
   });
@@ -248,6 +251,17 @@ describe("buildTimeline · 부품 계산", () => {
     expect(g.map((x) => x.name)).toEqual(["아침", "점심", "저녁"]);
     expect(g[0]).toMatchObject({ mealCount: 1, p: 12, c: 2, f: 10, k: 150 });
     expect(g[2]).toMatchObject({ exCount: 1, exMin: 35, exKcal: 140 });
+  });
+  it("감사 #113 F3: 범위 밖 hour(24)가 섞여도 '새벽' 묶음은 하나, 묶음 key 가 겹치지 않는다", () => {
+    const ms = [
+      { n: "a", k: 100, p: 1, c: 1, f: 1, serving: 1, hour: 2 },
+      { n: "b", k: 100, p: 1, c: 1, f: 1, serving: 1, hour: 12 },
+      { n: "c", k: 100, p: 1, c: 1, f: 1, serving: 1, hour: 24 },
+    ];
+    const g = buildTimeline(ms, []);
+    expect(g.map((x) => x.key)).toEqual(["dawn", "lunch"]);
+    expect(g[0].mealCount).toBe(2);
+    expect(new Set(g.map((x) => x.key)).size).toBe(g.length);
   });
   it("ringFraction은 0~1로 자른다", () => {
     expect(ringFraction(50, 100)).toBe(0.5);

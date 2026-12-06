@@ -41,4 +41,19 @@ describe("체성분 칩 문구 (감사 #116)", () => {
     const h = render([{ date: "2026-11-20", weight: 75, muscle: 34, fatPct: 14 }, { date: "2026-12-03", weight: 74.8, muscle: 34, fatPct: 14 }], "2026-12-01");
     expect(h).toContain("오늘 측정");
   });
+
+  it("F3: 큰 숫자 위 글자에 평균한 개수 — 7일 안 3회면 '7일 평균 · 3회'", () => {
+    const h = render([
+      { date: "2026-11-29", weight: 75, muscle: 34, fatPct: 14 },
+      { date: "2026-12-01", weight: 74.6, muscle: 34, fatPct: 14 },
+      { date: "2026-12-03", weight: 74.2, muscle: 34, fatPct: 14 },
+    ], "2026-12-03");
+    expect(h).toContain("7일 평균 · 3회");
+  });
+
+  it("F3: 마지막 7일 안에 측정이 1건뿐이면 '7일 평균'이라 쓰지 않고 '최근 측정'", () => {
+    const h = render([{ date: "2026-11-20", weight: 75, muscle: 34, fatPct: 14 }, { date: "2026-12-03", weight: 74.8, muscle: 34, fatPct: 14 }], "2026-12-03");
+    expect(h).toContain("최근 측정");
+    expect(h).not.toMatch(/7일 평균 · \d+회/);
+  });
 });

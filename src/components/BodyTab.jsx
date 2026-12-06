@@ -9,7 +9,7 @@ import { useOrientation } from "../hooks/useOrientation.js";
 import { LongPressActionBar } from "./LongPressActionBar.jsx";
 import { ProgressPhotos } from "./ProgressPhotos.jsx";
 import { BodyTrendChart } from "./BodyTrendChart.jsx";
-import { rollingAverage, changeSince, changeLabel } from "../bodyTrend.js";
+import { rollingAverage, changeSince, changeLabel, lastWindowCount } from "../bodyTrend.js";
 import { UI, NUM } from "../theme.jsx";
 import { Icon } from "./ui/Icon.jsx";
 import { Tile } from "./ui/Tile.jsx";
@@ -205,6 +205,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   // ── 7일 평균선(화면 표시용, bodyTrend.js) — 저장 값·bodyMetrics와 무관 ──
   const avgs = useMemo(() => rollingAverage(bodyLog, cc.key), [bodyLog, cc.key]);
   const lastAvg = avgs.length ? avgs[avgs.length - 1] : null;
+  const avgCount = useMemo(() => lastWindowCount(bodyLog, cc.key), [bodyLog, cc.key]);
   const wkSince = changeSince(bodyLog, avgs);
   const wkChange = wkSince ? wkSince.diff : null;
   const wkLabel = wkSince ? changeLabel(wkSince.gap) : "지난주";
@@ -340,7 +341,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
         })}
       </div>
       <div style={{ textAlign: "center", margin: "24px 0 8px" }}>
-        <div style={{ fontSize: UI.fs.sm, color: UI.muted }}>{lastAvg != null ? "7일 평균" : "최근 측정"}</div>
+        <div style={{ fontSize: UI.fs.sm, color: UI.muted }}>{/* 몇 번을 평균했는지 함께 — 1건이면 평균이 아니라 그 측정값(감사 #116 F3) */}{lastAvg != null && avgCount >= 2 ? `7일 평균 · ${avgCount}회` : "최근 측정"}</div>
         <div style={{ fontSize: UI.fs.mega, fontWeight: 400, letterSpacing: "-0.04em", lineHeight: 1.05, ...NUM }}>
           {heroValue}<span style={{ fontSize: 18, color: UI.muted, letterSpacing: 0 }}> {cc.unit}</span>
         </div>
