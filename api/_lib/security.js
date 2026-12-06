@@ -11,6 +11,10 @@ import { timingSafeEqual } from "node:crypto";
 //   - 대신 VERCEL_PROJECT_PRODUCTION_URL(Vercel이 넣어 주는 "이 프로젝트의 운영 도메인")을
 //     안전망으로 더한다 — PRODUCTION_ORIGIN 설정이 어긋나도 운영 주소의 API가 끊기지 않게.
 //   - 미리보기(preview)·로컬·테스트(VERCEL_ENV 없음)는 예전과 똑같다.
+//   - 알아 둘 것: 운영 배포를 배포 고유 주소(Vercel 대시보드의 "Visit" 링크)로 열면 AI·푸시·공유
+//     만들기가 403이다. 운영 주소(PRODUCTION_ORIGIN)로 열면 무관하다. (독립 감사 #124 F6)
+//   - Vercel의 "시스템 환경변수 노출" 설정이 꺼져 VERCEL_ENV가 없으면 이 좁히기는 조용히 적용되지
+//     않고 예전과 같다(해는 없음). 확인: 운영 주소에 Origin: http://localhost:5173 으로 요청 → 403
 //   ⚠️ 이 코드만으로 옛 미리보기 주소가 닫히지는 않는다(그 주소는 옛 코드로 돈다).
 //      그 부분은 Vercel 콘솔의 미리보기 보호·비밀값 범위 설정(사람 일)으로 닫는다.
 function getAllowedOrigins() {

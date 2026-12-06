@@ -9,6 +9,11 @@
 //   엣지(윈도우)                 → *.notify.windows.com (Microsoft)
 //   사파리·아이폰 홈 화면 앱      → web.push.apple.com (Apple)
 //
+// 검사 방식: 호스트 이름이 아래 4개 도메인 "자신이거나 그 하위 도메인"이면 통과(점 경계 접미사).
+// 그래서 위 주소보다 넓다 — 예: storage.googleapis.com 같은 다른 구글 주소도 통과한다
+// (모두 회사가 운영하는 서버라 느린 서버로 크론을 묶는 공격에는 쓰기 어렵다).
+// 반대로 크롬 시험용 푸시 주소(예: jmt17.google.com)는 google.com 이라 막힌다. (독립 감사 #124 F4)
+//
 // 주의: 이 검사는 "새로 올라오는" 구독에만 걸린다. 이미 저장된 구독은 건드리지 않는다.
 
 export const PUSH_HOST_SUFFIXES = [

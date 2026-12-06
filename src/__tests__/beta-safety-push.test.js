@@ -196,4 +196,44 @@ describe("cron-reminders — 시간 제한 · 한 명 오류 격리", () => {
     const firstSlow = order.indexOf("uid-slow");
     expect(order.slice(0, firstSlow)).toEqual(expect.arrayContaining(["uid-b", "uid-c"]));
   });
+
+  // 독립 감사 #124 F1 — web-push의 timeout은 "조용한 시간" 제한이라, 조금씩 답을 흘리는 서버는
+  // 끊지 못한다. 그래서 1건 전체에 마감(withDeadline)을 건다. 여기서는 "끝내 답하지 않는" 발송으로 흉내 낸다.
+  it("답을 끝내 안 주는 푸시 서비스도 10초 마감에 포기하고, 그 사람의 남은 알림은 건너뛴다 (F1)", async () => {
+    vi.useFakeTimers();
+    try {
+      kvData["push:uids"] = ["uid-slow", "uid-b"];
+      person("uid-slow"); person("uid-b");
+      const tries = [];
+      sendNotification.mockImplementation((s) => {
+        const who = s.endpoint.split("/").pop();
+        tries.push(who);
+        if (who === "uid-slow") return new Promise(() => {}); // 영원히 안 끝남(조금씩 흘리는 서버와 같은 효과)
+        return Promise.resolve({});
+      });
+      let res = null;
+      const p = run().then(r => { res = r; });
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(res).toBeNull();                 // 9초에는 아직 기다리는 중
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(res).not.toBeNull();             // 10초 마감 뒤 크론이 끝났다(마감이 없으면 여기서 실패)
+      await p;
+      expect(res.statusCode).toBe(200);
+      expect(tries.filter(w => w === "uid-slow")).toHaveLength(1); // 남은 알림은 보내지 않음
+      expect(sentTo()).toContain("uid-b");    // 다른 사람은 받는다
+      expect(res.body.sent).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("withDeadline", () => {
+  it("마감 안에 끝나면 값 그대로, 넘으면 PUSH_DEADLINE", async () => {
+    const { withDeadline } = await import("../../api/cron-reminders.js");
+    await expect(withDeadline(Promise.resolve("ok"), 50)).resolves.toBe("ok");
+    await expect(withDeadline(new Promise(() => {}), 10)).rejects.toMatchObject({ code: "PUSH_DEADLINE" });
+    const boom = Object.assign(new Error("gone"), { statusCode: 410 });
+    await expect(withDeadline(Promise.reject(boom), 50)).rejects.toBe(boom); // 원래 오류는 그대로 전달
+  });
 });

@@ -22,6 +22,16 @@ import { pendingReminders, reminderPush, weeklyReportPush, importSilencePush, da
 const SEND_TIMEOUT_MS = 10_000;
 const CONCURRENCY = 5;
 
+// 약속(promise)에 전체 마감 시간을 건다. 마감이 먼저 오면 code "PUSH_DEADLINE" 오류로 끝난다.
+// (web-push 3.6.7은 요청을 중간에 끊는 수단이 없어, 기다리기만 그만둔다 — 함수가 끝나면 연결도 정리된다)
+export function withDeadline(promise, ms) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("push deadline"), { code: "PUSH_DEADLINE" })), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 // 수신 로그(List)의 최신 항목에서 `at`만 꺼낸다. 로그가 없으면 null(= 그 경로를 쓴 적 없음).
 async function lastImportAt(key) {
   try {
@@ -115,11 +125,21 @@ export default async function handler(req, res) {
 
     for (const payload of payloads) {
       try {
-        // timeout: 푸시 서비스가 답을 안 주면 10초에 끊는다(보안 감사 P0-4).
+        // 10초 제한(보안 감사 P0-4, 독립 감사 #124 F1). 두 겹이다:
+        //  ① timeout 옵션 = web-push가 소켓에 거는 "10초 동안 아무 소식 없음" 제한
+        //  ② withDeadline = 1건 전체에 거는 마감. 조금씩 답을 흘려 ①을 피하는 서버도 10초에 포기한다.
         // 예전에는 시간 제한이 없어 주소 하나가 함수 전체 시간(60초)을 다 써 버릴 수 있었다.
-        await webpush.sendNotification(subscription, JSON.stringify(payload), { timeout: SEND_TIMEOUT_MS });
+        await withDeadline(
+          webpush.sendNotification(subscription, JSON.stringify(payload), { timeout: SEND_TIMEOUT_MS }),
+          SEND_TIMEOUT_MS,
+        );
         sent++;
       } catch (err) {
+        if (err && err.code === "PUSH_DEADLINE") {
+          // 이 사람의 푸시 서비스가 느리다 — 남은 알림도 같은 주소라 건너뛰고 다음 사람으로
+          console.error("[cron-reminders] send deadline", uid);
+          break;
+        }
         if (err.statusCode === 404 || err.statusCode === 410) {
           await kv("DEL", `push:sub:${uid}`);
           await kv("SREM", "push:uids", uid);
@@ -135,6 +155,9 @@ export default async function handler(req, res) {
   try {
     const uids = (await kv("SMEMBERS", "push:uids")) || [];
     // 동시에 여러 명(CONCURRENCY)씩 처리 — 한 명이 느려도 다른 사람 순서를 막지 않는다(P0-4).
+    // 한 사람 오류는 건너뛰고 응답은 200 + failed 수로 남긴다(예전에는 전체가 500).
+    // 그래서 Vercel 크론 화면에는 실패로 안 보인다 — 푸시가 안 오면 응답의 failed·로그의
+    // "uid skipped"를 볼 것. (독립 감사 #124 F5, 1인 운영에서 알아 둘 점)
     let next = 0;
     async function worker() {
       while (next < uids.length) {
