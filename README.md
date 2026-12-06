@@ -81,7 +81,7 @@ daniel-tracker/
 | `PRODUCTION_ORIGIN` | 서버리스 | ✅ | API origin 화이트리스트(콤마로 여러 개). 미설정 시 프로덕션 도메인의 API 호출이 403 |
 | `KV_REST_API_URL` / `KV_REST_API_TOKEN` | 서버리스 | 선택 | IP별 rate limit. 미설정 시 rate limit이 **fail-open(통과)** — AI 비용 남용 위험 |
 | `UPSTASH_REDIS_REST_URL` / `_TOKEN` | 서버리스 | 선택 | 위 KV 대신 사용 가능한 대체 키 |
-| `VERCEL_URL`, `NODE_ENV` | 서버리스 | 자동 | Vercel이 자동 주입(설정 불필요) |
+| `VERCEL_URL`, `VERCEL_ENV`, `VERCEL_PROJECT_PRODUCTION_URL`, `NODE_ENV` | 서버리스 | 자동 | Vercel이 자동 주입(설정 불필요). 운영(`VERCEL_ENV=production`)에서는 `PRODUCTION_ORIGIN` + `VERCEL_PROJECT_PRODUCTION_URL`만 허용하고 localhost·배포 고유 주소(`VERCEL_URL`)는 허용하지 않는다(보안 감사 P0-11). 미리보기·로컬은 예전과 같다 |
 
 > Firebase 클라이언트 config(`src/firebase.js`)는 코드에 하드코딩돼 있습니다. apiKey 등은 공개돼도 무방한 클라이언트 키이며, **실제 보호는 App Check가 담당**하므로 프로덕션에서 `VITE_RECAPTCHA_SITE_KEY`가 핵심입니다.
 

@@ -2,19 +2,34 @@
 // 모든 API 핸들러는 이 모듈의 checkOrigin / rateLimit / safeEqual을 import해서 사용
 import { timingSafeEqual } from "node:crypto";
 
-// 허용 origin 목록 — 로컬 dev + 프로덕션 도메인(들) (env에서 주입)
+// 허용 origin 목록 — 프로덕션 도메인(들) (env에서 주입) + 운영이 아닐 때만 로컬 dev·자기 배포 주소
 // PRODUCTION_ORIGIN은 콤마(,)로 구분된 여러 origin 지원 (예: 커스텀 도메인 + Vercel 기본 도메인)
+//
+// 운영(VERCEL_ENV=production)에서 좁힌 것 — 보안 감사 2026-09 P0-11:
+//   - 예전에는 운영에서도 localhost 두 개와 VERCEL_URL(배포마다 생기는 고유 주소
+//     `<프로젝트>-<해시>.vercel.app`)을 무조건 허용했다. 운영 앱은 이 주소들을 쓰지 않는다.
+//   - 대신 VERCEL_PROJECT_PRODUCTION_URL(Vercel이 넣어 주는 "이 프로젝트의 운영 도메인")을
+//     안전망으로 더한다 — PRODUCTION_ORIGIN 설정이 어긋나도 운영 주소의 API가 끊기지 않게.
+//   - 미리보기(preview)·로컬·테스트(VERCEL_ENV 없음)는 예전과 똑같다.
+//   ⚠️ 이 코드만으로 옛 미리보기 주소가 닫히지는 않는다(그 주소는 옛 코드로 돈다).
+//      그 부분은 Vercel 콘솔의 미리보기 보호·비밀값 범위 설정(사람 일)으로 닫는다.
 function getAllowedOrigins() {
-  const list = [
+  const env = process.env;
+  const isProd = env.VERCEL_ENV === "production";
+  const list = isProd ? [] : [
     "http://localhost:5173",  // vite dev
     "http://localhost:4173",  // vite preview
   ];
-  const prod = process.env.PRODUCTION_ORIGIN;
+  const prod = env.PRODUCTION_ORIGIN;
   if (prod) {
     prod.split(",").map(s => s.trim()).filter(Boolean).forEach(o => list.push(o));
   }
-  // Vercel preview 배포 (브랜치별 자동 도메인) — VERCEL_URL은 자동 주입됨
-  if (process.env.VERCEL_URL) list.push(`https://${process.env.VERCEL_URL}`);
+  if (isProd) {
+    if (env.VERCEL_PROJECT_PRODUCTION_URL) list.push(`https://${env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  } else if (env.VERCEL_URL) {
+    // Vercel preview 배포 (브랜치별 자동 도메인) — VERCEL_URL은 자동 주입됨
+    list.push(`https://${env.VERCEL_URL}`);
+  }
   return list;
 }
 
