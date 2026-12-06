@@ -8,9 +8,9 @@ import { createRoot } from "react-dom/client";
 
 // Firebase Auth 대체 — 로그인된 사용자를 즉시 발화시켜 MainApp까지 진입 (firebase/auth 미로딩)
 vi.mock("../auth.js", () => ({
-  OWNER_EMAIL: "munansa@gmail.com",
-  isOwnerEmail: (e) => e === "munansa@gmail.com",
-  watchAuth: (cb) => { cb({ uid: "auth-uid-1", email: "munansa@gmail.com", displayName: "Daniel" }); return () => {}; },
+  OWNER_EMAIL: "owner@example.com",
+  isOwnerEmail: (e) => e === "owner@example.com",
+  watchAuth: (cb) => { cb({ uid: "auth-uid-1", email: "owner@example.com", displayName: "Tester" }); return () => {}; },
   signInWithGoogle: async () => {},
   signOutUser: async () => {},
   getIdToken: async () => null,
@@ -22,7 +22,7 @@ vi.mock("../auth.js", () => ({
 vi.mock("../hooks/useOrientation.js", () => ({ useOrientation: () => false }));
 
 vi.mock("../store.js", () => {
-  const profile = { name: "Daniel", height: 175, age: 42, targetFat: 15, color: "#4a8fc9", createdAt: "2025-01-01T00:00:00.000Z" };
+  const profile = { name: "Tester", height: 175, age: 42, targetFat: 15, color: "#4a8fc9", createdAt: "2025-01-01T00:00:00.000Z" };
   return {
     default: {
       getLocalAll: () => ({}),
@@ -38,7 +38,7 @@ vi.mock("../store.js", () => {
     getCurrentUserId: () => "auth-uid-1",
     setUserId: () => {},
     logout: () => {},
-    getMembership: async () => ({ email: "munansa@gmail.com", joinedAt: "2026-07-01T00:00:00.000Z" }),
+    getMembership: async () => ({ email: "owner@example.com", joinedAt: "2026-07-01T00:00:00.000Z" }),
     joinWithInvite: async () => ({ ok: true }),
     getMigratedMark: () => null,
     getSharedFoods: async () => [],
