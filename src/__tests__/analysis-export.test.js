@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { buildAnalysisPackage, resolvePeriod, packageMeta, sharePrivacyNotice, PERIODS, exCategory } from "../analysisExport.js";
+import { buildAnalysisPackage, resolvePeriod, packageMeta, sharePrivacyNotice, PERIODS, exCategory, END_MARKER } from "../analysisExport.js";
+import { buildShareState, SHARE_TODAY } from "./fixtures/synthShare422.js";
 
 const TODAY = "2026-07-18";
 const targetsByMode = {
@@ -205,7 +206,7 @@ describe("내결함성 — 오염 데이터에도 절대 빈 문서를 반환하
   it("정상 데이터엔 실패 마커가 없고 생성정보 footer가 붙음", () => {
     const pkg = buildAnalysisPackage(state(), { start: "2026-07-14", end: TODAY }, TODAY);
     expect(pkg).not.toContain("[생성 실패");
-    expect(pkg).toContain("(생성정보: 내보내기 v2.1");
+    expect(pkg).toContain("(생성정보: 내보내기 v2.2");
     expect(pkg).toContain("코치 요약본");
   });
 
@@ -277,4 +278,107 @@ describe("packageMeta — condNotes(자유 서술 건수) 집계", () => {
     expect(m.conds).toBe(0);
     expect(m.condNotes).toBe(0);
   });
+});
+
+/* v2.2 — 공유 글을 AI 웹 리더가 읽기 좋게 (2026-12).
+   Claude 웹 리더는 앞 ~36,000자에서 자른다(2026-11-29 실측: 전체 ~274KB, 체성분 기록이 맨 끝이라 못 읽음).
+   그래서 ① 체성분 요약을 맨 앞에 ② 일별 줄은 최근 4주만, 그 전은 주간 요약 ③ 맨 앞 구성 안내 + 맨 끝 표시. */
+describe("v2.2 순서 — 체성분 요약 맨 앞, 끝 표시 맨 끝", () => {
+  const pkg = buildAnalysisPackage(state(), { start: "2026-07-09", end: TODAY }, TODAY);
+  it("둘째 줄 = 구성 안내(끝 표시 문구 포함), 마지막 줄 = 끝 표시", () => {
+    const lines = pkg.split("\n");
+    expect(lines[1]).toContain("이 글의 구성: ① 체성분 요약");
+    expect(lines[1]).toContain(END_MARKER);
+    expect(lines[lines.length - 1]).toBe(END_MARKER);
+  });
+  it("체성분 요약 → 프로필 → 컨디션 → 일별 → … → 체성분 전체 기록 순서", () => {
+    const at = (h) => pkg.indexOf(h);
+    expect(at("## ① 체성분 요약")).toBeGreaterThan(0);
+    expect(at("## ① 체성분 요약")).toBeLessThan(at("## 내 프로필·규칙"));
+    expect(at("## 내 프로필·규칙")).toBeLessThan(at("## 컨디션 이력"));
+    expect(at("## 컨디션 이력")).toBeLessThan(at("## 일별 요약"));
+    expect(at("## 일별 요약")).toBeLessThan(at("## 설정 변경 이력"));
+    expect(at("## 설정 변경 이력")).toBeLessThan(at("## 체성분 기록"));
+  });
+  it("요약 숫자 — 최근 측정·7일 평균·변화 (07-10 78.0 / 07-17 77.5)", () => {
+    expect(pkg).toContain("- 최근 측정: 2026-07-17 · 체중 77.5kg · 골격근 39.2kg · 체지방 21.5% = 16.7kg");
+    expect(pkg).toContain("- 7일 평균(07-17 기준, 측정 1건): 체중 77.5kg · 골격근 39.2kg · 체지방률 21.5% · 체지방량 16.7kg");
+    expect(pkg).toContain("- 7일 평균 변화(7일 전 측정과 비교): 체중 -0.5 · 골격근 +0.1 · 체지방량 -0.5 (kg)");
+    expect(pkg).toContain("주간 기울기: 최근 4주 측정이 부족");
+    expect(pkg).toContain("07-17  --:--    77.5   39.2    21.5     16.7  |        77.5    39.2     16.7"); // 최근 4주 표
+  });
+  it("기간 내 측정이 없으면 요약에 그 사실을 적는다", () => {
+    const s = state();
+    s.bodyLog = [];
+    expect(buildAnalysisPackage(s, { start: "2026-07-14", end: TODAY }, TODAY)).toContain("(기간 내 측정 없음 — 측정 공백은 통제 공백이다");
+  });
+});
+
+describe("v2.2 같은 날 여러 번 측정 — 요약은 아침 우선, 전체 기록은 모두", () => {
+  it("저녁 재측정이 있어도 요약 최근 측정은 아침 값, 맨 뒤 체성분 기록엔 둘 다", () => {
+    const s = state();
+    const kst = (hhmm) => Date.parse(`2026-07-17T${hhmm}:00+09:00`);
+    s.bodyLog = [
+      { date: "2026-07-17", weight: 77.5, muscle: 39.2, fatPct: 21.5, sampleTs: kst("06:30"), auto: true },
+      { date: "2026-07-17", weight: 78.4, muscle: 39.2, fatPct: 21.5, sampleTs: kst("21:05"), auto: true },
+    ];
+    const pkg = buildAnalysisPackage(s, { start: "2026-07-14", end: TODAY }, TODAY);
+    expect(pkg).toContain("- 최근 측정: 2026-07-17 06:30 · 체중 77.5kg");
+    expect(pkg).toContain("같은 날 2회 이상 잰 날 1일 → 요약은 아침 값");
+    expect(pkg).toContain("## 체성분 기록 (2건)");
+    expect(pkg).toContain("07-17 21:05 78.4kg");
+  });
+});
+
+describe("v2.2 최근 4주만 일별 — 그 전은 주간 요약", () => {
+  // 07-18 기준 최근 4주 = 06-21 ~ 07-18. 06-10·06-12(수요일·금요일)는 그 이전.
+  const s = state();
+  s.allDays["2026-06-10"] = { mode: "cut", meals: [{ n: "유월초", k: 1500, p: 150, c: 100, f: 40, serving: 1 }], exercises: [{ n: "조깅", kcal: 200, duration: 20 }] };
+  s.allDays["2026-06-12"] = { mode: "cut", meals: [{ n: "과식", k: 2100, p: 120, c: 200, f: 80, serving: 1 }], exercises: [] };
+  const range = { start: "2026-06-08", end: TODAY };
+  const summary = buildAnalysisPackage(s, range, TODAY);
+  const detail = buildAnalysisPackage(s, range, TODAY, { detail: true });
+
+  it("최근 4주 헤더·안내, 오래된 날짜는 일별 줄이 없다", () => {
+    expect(summary).toContain("## 일별 요약 — 최근 4주 06-21~07-18 (기록 4일 / 28일");
+    expect(summary).toContain("(그 이전 2일은 아래 '이전 기간 주간 요약'에 주 단위로 줄였다)");
+    expect(summary).not.toMatch(/^06-10 /m);
+    expect(summary).not.toMatch(/^06-12 /m);
+    expect(summary).toMatch(/^07-16\s+2500.*✗\(\+930\)/m); // 최근 날짜는 그대로
+  });
+  it("주간 요약 한 줄 — 평균·적정·최대초과·운동일 (06-08 주)", () => {
+    expect(summary).toContain("## 이전 기간 주간 요약 (2026-06-10 ~ 2026-06-20, 주 = 월요일 시작)");
+    // 평균 kcal (1500+2100)/2 = 1800 · 목표 1570(보정 −55는 06-01부터 상쇄) · 06-10: 1500 ≤ 1570+100 ✓
+    // · 06-12: 2100−1570 = +530 ✗ · 운동 1일 · 그 주 측정 없음(—)
+    expect(summary).toMatch(/^26-06-08 {4}2 {5}1800 {4}135 {4}150 {5}60 {4}1\/2 {5}\+530 {6}1 {8}— {11}—$/m);
+  });
+  it("상세본도 끼니 상세는 최근 4주만", () => {
+    expect(detail).not.toContain("유월초 1500"); // 끼니 상세 줄(이름 + kcal)이 없다 — 음식 TOP에는 이름만 남음
+    expect(detail).not.toContain("과식 2100");
+    expect(detail).toContain("식단: 00시 치킨 2500");
+  });
+  it("기간이 4주 이하면 주간 요약 섹션이 없다", () => {
+    const short = buildAnalysisPackage(state(), { start: "2026-07-14", end: TODAY }, TODAY);
+    expect(short).not.toContain("이전 기간 주간 요약");
+    expect(short).not.toContain("(그 이전");
+  });
+});
+
+describe("v2.2 크기 — 422일 합성 데이터에서 핵심이 앞 36,000자 안", () => {
+  // 웹 리더가 앞 ~36,000자에서 자른다. 핵심 = 체성분 요약 + 최근 4주 일별(상세본이면 끼니까지).
+  // 핵심의 끝 = '이전 기간 주간 요약' 제목 직전. HTML 머리말 여유 1,000자를 뺀 35,000자로 검사한다.
+  const st = buildShareState();
+  const range = resolvePeriod("all", SHARE_TODAY, st.allDays);
+  for (const detail of [false, true]) {
+    it(`${detail ? "상세본" : "요약본"}: 체성분 요약·최근 4주가 35,000자 안, 끝 표시는 맨 끝`, () => {
+      const pkg = buildAnalysisPackage(st, range, SHARE_TODAY, { detail });
+      const coreEnd = pkg.indexOf("## 이전 기간 주간 요약");
+      expect(pkg.indexOf("## ① 체성분 요약")).toBeLessThan(1000);
+      expect(pkg.indexOf("### 최근 4주 인바디")).toBeGreaterThan(0);
+      expect(coreEnd).toBeGreaterThan(0);
+      expect(coreEnd).toBeLessThan(35000);
+      expect(pkg).not.toContain("[생성 실패");
+      expect(pkg.endsWith(END_MARKER)).toBe(true);
+    });
+  }
 });

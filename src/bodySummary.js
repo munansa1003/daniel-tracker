@@ -1,0 +1,126 @@
+// 공유 글(AI 분석용) 맨 앞 "체성분 요약" 계산 — 표시용 순수 함수.
+// 저장 값·bodyMetrics.js·골든셋과 무관하다. 문서에 실을 숫자만 만든다(테스트 대상).
+//
+// 왜 필요한가(2026-11-29 실측): 공유 글 전체가 ~274KB인데 Claude 웹 리더는 앞 ~36,000자에서
+// 자른다. 체성분 기록이 맨 끝에 있어 AI가 체성분을 아예 못 읽었다. 그래서 핵심 숫자를 맨 앞에
+// 짧게 모은다.
+//
+// 재사용(새로 만들지 않음):
+//   - 7일 평균·지난주 대비: bodyTrend.js(rollingAverage·changeSince·changeLabel) — 체성분 화면과 같은 규칙
+//   - 체지방량: bodyMetrics.fatMassOf — 단일 출처(감사 R-33)
+//   - 측정 시각·저녁 판정: bodyDraft.sampleTimeLabel·isEveningSample — KST 고정 오프셋
+// 새로 만든 것: 같은 날 여러 측정 중 아침(가장 이른) 하나 고르기, 4주 최소제곱 기울기, 측정 공백 목록.
+import { rollingAverage, changeSince, dayNum } from "./bodyTrend.js";
+import { fatMassOf } from "./bodyMetrics.js";
+import { isEveningSample } from "./bodyDraft.js";
+
+const round1 = (v) => Math.round(v * 10) / 10;
+const round2 = (v) => Math.round(v * 100) / 100;
+const valid = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+// 같은 날 여러 번 잰 기록 → 그날 하나만 남긴다. **가장 이른 측정(아침)을 우선**한다.
+// 아침 공복 값이 날마다 가장 비교 가능한 값이기 때문이다(저녁 비공복은 체중이 높게 나온다).
+// 정렬 키: sampleTs가 있으면 그 시각, 없으면 맨 뒤(+∞). 모두 시각이 없으면 목록에서 먼저 나온 것.
+// 반환: { daily: 날짜 오름차순 [{...record, fatMass}], dupDays: 2회 이상 잰 날 수 }
+export function pickMorningDaily(log) {
+  const byDate = new Map();
+  let order = 0;
+  for (const b of Array.isArray(log) ? log : []) {
+    if (!b || typeof b.date !== "string" || !valid(b.weight)) continue;
+    const key = Number.isFinite(b.sampleTs) ? b.sampleTs : Infinity;
+    const cur = { b, key, order: order++ };
+    if (!byDate.has(b.date)) byDate.set(b.date, []);
+    byDate.get(b.date).push(cur);
+  }
+  let dupDays = 0;
+  const daily = [];
+  for (const date of [...byDate.keys()].sort()) {
+    const list = byDate.get(date);
+    if (list.length > 1) dupDays++;
+    list.sort((x, y) => (x.key === y.key ? x.order - y.order : x.key < y.key ? -1 : 1));
+    const b = list[0].b;
+    daily.push({ ...b, fatMass: fatMassOf(b.weight, b.fatPct) });
+  }
+  return { daily, dupDays };
+}
+
+// 최근 days일(마지막 측정일 포함) 안 측정값의 최소제곱 기울기 → kg/주(소수 둘째 자리).
+// 하루 값의 출렁임보다 흐름을 보려는 값. 점이 4개 미만이거나 기간이 14일 미만이면 null(믿기 어려움).
+export function slopePerWeek(daily, key, days = 28) {
+  if (!Array.isArray(daily) || !daily.length) return null;
+  const last = dayNum(daily[daily.length - 1].date);
+  const pts = daily
+    .filter((b) => dayNum(b.date) > last - days && valid(b[key]))
+    .map((b) => [dayNum(b.date), b[key]]);
+  if (pts.length < 4) return null;
+  if (pts[pts.length - 1][0] - pts[0][0] < 14) return null;
+  const n = pts.length;
+  const mx = pts.reduce((s, p) => s + p[0], 0) / n;
+  const my = pts.reduce((s, p) => s + p[1], 0) / n;
+  let sxy = 0, sxx = 0;
+  for (const [x, y] of pts) { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; }
+  if (sxx === 0) return null;
+  const v = round2((sxy / sxx) * 7);
+  return Object.is(v, -0) ? 0 : v;
+}
+
+// 측정 공백: 연속한 두 측정 사이에 측정 없는 날이 minDays일 이상인 구간.
+// "측정 공백 = 통제 공백"(시즌 1 교훈) — 요약에서 먼저 보이게 한다.
+// 반환: [{ from, to, days }] (from·to = 측정이 없던 첫날·마지막날)
+export function measurementGaps(daily, minDays = 7) {
+  const out = [];
+  for (let i = 1; i < (daily || []).length; i++) {
+    const missing = dayNum(daily[i].date) - dayNum(daily[i - 1].date) - 1;
+    if (missing >= minDays) {
+      out.push({ from: shiftDate(daily[i - 1].date, 1), to: shiftDate(daily[i].date, -1), days: missing });
+    }
+  }
+  return out;
+}
+const shiftDate = (ds, n) => new Date(Date.parse(`${ds}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+// 요약 전체. log: 기간 안 체성분 기록(정렬 무관) · endDate: 문서 기간의 마지막 날 · recentDays: 표 기간
+export function bodySummary(log, endDate, recentDays = 28) {
+  const { daily, dupDays } = pickMorningDaily(log);
+  if (!daily.length) return null;
+  const n = daily.length - 1;
+  const latest = daily[n];
+  const keys = ["weight", "muscle", "fatPct", "fatMass"];
+  const avgs = {}, avg7 = {}, change = {}, slope = {};
+  for (const k of keys) {
+    avgs[k] = rollingAverage(daily, k);
+    avg7[k] = avgs[k][n];
+    change[k] = changeSince(daily, avgs[k]);
+    slope[k] = slopePerWeek(daily, k, recentDays);
+  }
+  const lastNum = dayNum(latest.date);
+  const avgCount = daily.filter((b) => dayNum(b.date) > lastNum - 7).length;
+  const slopeCount = daily.filter((b) => dayNum(b.date) > lastNum - recentDays).length;
+  const fromNum = dayNum(endDate) - (recentDays - 1);
+  const recent = [];
+  daily.forEach((b, i) => {
+    if (dayNum(b.date) >= fromNum) {
+      recent.push({ ...b, avgWeight: avgs.weight[i], avgFatMass: avgs.fatMass[i], avgMuscle: avgs.muscle[i], evening: isEveningSample(b.sampleTs) });
+    }
+  });
+  return {
+    latest,
+    avg7, avgCount,
+    change,          // 키별 { diff, gap } | null — bodyTrend.changeSince 그대로
+    slope, slopeCount,
+    recent,          // 최근 recentDays일 측정(아침 우선) + 그날 기준 7일 평균
+    eveningRecent: recent.filter((r) => r.evening).length,
+    daysSinceLast: dayNum(endDate) - lastNum,
+    gaps: measurementGaps(daily),
+    dupDays,
+    daily,           // 주간 요약이 체중·체지방량 7일 평균을 찾을 때 쓴다
+    avgs,
+  };
+}
+
+export const fmtSigned = (v, digits = 1) => {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  const r = digits === 2 ? round2(v) : round1(v);
+  if (r === 0) return (0).toFixed(digits);
+  return (r > 0 ? "+" : "") + r.toFixed(digits);
+};
