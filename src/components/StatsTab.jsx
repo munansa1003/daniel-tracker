@@ -651,7 +651,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     {/* 주차 고르기 — 화살표 + 최근 8주 점 */}
     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
       <IconButton icon="left" label="이전 주" disabled={weekOffset <= -7} onClick={() => setWeekOffset(Math.max(-7, weekOffset - 1))} />
-      <div style={{ flex: 1, textAlign: "center" }}>
+      <div style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
         <div style={{ fontSize: UI.fs.base, fontWeight: 600, ...NUM }}>{weekName(weekOffset)} <span style={{ color: UI.muted, fontWeight: 400, fontSize: UI.fs.sm }}>{weeklyReport.weekLabel}</span></div>
         <div style={{ display: "flex", gap: 4, justifyContent: "center", marginTop: 6 }}>
           {weekHistory.map((w) => {
@@ -660,8 +660,8 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
             return (
               <button key={w.offset} type="button" onClick={() => setWeekOffset(w.offset)} aria-pressed={sel}
                 aria-label={`${w.dateRange} · ${w.isInProgress ? "진행 중" : w.grade.letter}`} title={`${w.dateRange} · ${w.isInProgress ? "진행 중" : w.grade.letter}`}
-                style={{ width: 28, height: 28, padding: 0, border: "none", background: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <span style={{ width: 18, height: 18, borderRadius: 9, boxSizing: "border-box", background: bg,
+                style={{ flex: "0 1 28px", minWidth: 0, height: 28, padding: 0, border: "none", background: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <span style={{ width: 18, height: 18, flexShrink: 0, borderRadius: 9, boxSizing: "border-box", background: bg,
                   border: sel ? `2px solid ${UI.text}` : !w.hasData || w.isInProgress ? `1.5px dashed ${UI.fill}` : "none" }} />
               </button>
             );
@@ -1062,7 +1062,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
   // ⚠️ 트리 구조는 두 방향에서 동일 — 회전 시 자식 리마운트(상태 초기화)를 막기 위해
   //    방향별 트리 스왑 대신 컨테이너 스타일만 분기한다 (BodyTab과 동일 원칙).
   return (
-    <div style={landscape ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, alignItems: "start" } : undefined}>
+    <div style={landscape ? { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 24, alignItems: "start" } : undefined}>
       <div>{heroStamp}{summaryBanner}</div>
       <div>{subTabsSection}</div>
     </div>

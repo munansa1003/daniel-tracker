@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { rollingAverage, weeklyChange, changeSince, changeLabel, dayNum } from "../bodyTrend.js";
+import { rollingAverage, weeklyChange, changeSince, changeLabel, dayNum, lastWindowCount } from "../bodyTrend.js";
 
 const log = [
   { date: "2026-11-01", weight: 74.0, muscle: 34.0, fatPct: 14.5 },
@@ -77,5 +77,17 @@ describe("changeSince · changeLabel (감사 #116 F1 — 측정 공백 뒤 비�
   });
   it("비교할 날이 없으면 null", () => {
     expect(changeSince(log.slice(0, 3), rollingAverage(log.slice(0, 3), "weight"))).toBeNull();
+  });
+});
+
+describe("lastWindowCount (7일 평균에 든 측정 수, 감사 #116 F3)", () => {
+  it("마지막 측정일 포함 앞 7일 안 유효 값 개수 — rollingAverage 와 같은 창", () => {
+    expect(lastWindowCount(log.slice(0, 4), "weight")).toBe(3); // 11/02~11/08: 11/03·07·08
+    expect(lastWindowCount(log.slice(0, 4), "muscle")).toBe(2); // 11/03 골격근 0 은 뺀다
+    expect(lastWindowCount(log, "weight")).toBe(1);             // 11/15 하나
+  });
+  it("빈 기록은 0", () => {
+    expect(lastWindowCount([], "weight")).toBe(0);
+    expect(lastWindowCount(null, "weight")).toBe(0);
   });
 });

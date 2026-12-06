@@ -1314,7 +1314,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           const insights = (
             <div className="bp-rise" style={rise(2)}>
               <NextMealTip totals={totals} meals={meals} nowHour={nowHour()} tP={HOME_TARGETS.p} tC={adjustedC} tK={effectiveTargetK} />
-              {intakeK > 0 && <SectionHeader right="열량 비율 / 목표" style={{ paddingTop: 20 }}>오늘 구성</SectionHeader>}
+              {/* 머리말은 아래 막대와 같은 조건(탄단지 열량 합 > 0)일 때만 — kcal 만 있는 음식만 적은 날 머리말만 뜨던 것(감사 #114 F4) */}
+              {totals.p * 4 + totals.c * 4 + totals.f * 9 > 0 && <SectionHeader right="열량 비율 / 목표" style={{ paddingTop: 20 }}>오늘 구성</SectionHeader>}
               <MacroRatioBar totals={totals} targets={HOME_TARGETS} />
               {meals.length > 0 && <SectionHeader right="kcal · 단백질" style={{ paddingTop: 20 }}>시간대</SectionHeader>}
               <IntakeRhythm meals={meals} />
@@ -2044,7 +2045,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
       {/* 되돌리기 스낵바 (컨셉 4) — 모달 위에도 보이도록 높은 z-index */}
       {copyUndo && (
-        <div style={{ position: "fixed", left: landscape ? "calc(50% + 34px)" : "50%", transform: "translateX(-50%)", bottom: landscape ? 24 : 96, zIndex: 10000, width: "calc(100% - 32px)", maxWidth: 448, background: "#1e2a20", border: "1px solid rgba(212,175,55,0.35)", borderRadius: 12, padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", boxShadow: "0 8px 32px rgba(0,0,0,0.6)" }}>
+        <div style={{ position: "fixed", left: landscape ? "calc(50% + 34px)" : "50%", transform: "translateX(-50%)", bottom: landscape ? 24 : "calc(96px + env(safe-area-inset-bottom))", zIndex: 10000, width: "calc(100% - 32px)", maxWidth: 448, background: "#1e2a20", border: "1px solid rgba(212,175,55,0.35)", borderRadius: 12, padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", boxShadow: "0 8px 32px rgba(0,0,0,0.6)" }}>
           <span style={{ fontSize: 13, color: "#d4af37" }}>✓ {copyUndo.text}</span>
           <span onClick={undoCopy} style={{ fontSize: 13, color: "#efe9de", fontWeight: 600, textDecoration: "underline", cursor: "pointer" }}>되돌리기</span>
         </div>

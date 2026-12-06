@@ -64,18 +64,20 @@ const Moon = ({ size = 11, color = UI.sub }) => (
 const dot = (bg, extra) => <span style={{ width: 8, height: 8, borderRadius: 4, background: bg, display: "inline-block", ...extra }} />;
 
 export function cellLabel(info) {
-  return `${info.day}일${info.isToday ? " 오늘" : ""}${info.calOk === true ? " 적정" : ""}${info.calOk === false ? " 초과" : ""}${info.rest ? " 휴식일" : ""}${info.hev ? " " + typeMeta(info.hev.type).name : ""}`;
+  return `${info.day}일${info.isToday ? " 오늘" : ""}${info.has && info.calOk === true ? " 적정" : ""}${info.has && info.calOk === false ? " 초과" : ""}${info.rest ? " 휴식일" : ""}${info.hev ? " " + typeMeta(info.hev.type).name : ""}`;
 }
 
 function DayCell({ info, selected, onPick }) {
-  const over = info.calOk === false;
+  // 판정(적정·초과)은 먹은 기록이 있는 날만 — 운동·휴식 도장만 있는 날은 빈 날(감사 #120 F2·U1)
+  const over = info.has && info.calOk === false;
+  const ok = info.has && info.calOk === true;
   const circle = selected ? { background: UI.text, color: UI.bg, ...(over ? { boxShadow: `inset 0 0 0 2px ${UI.warn}` } : null) }
     : over ? { boxShadow: `inset 0 0 0 1.5px ${UI.warn}`, color: UI.text }
     // 채운 원은 "적정" 판정이 난 날만. 오늘은 아직 덜 먹은 날이라 판정하지 않으므로(calOk = null) 금색 테만 — 예전 달력과 같다.
-    : info.calOk === true ? { background: UI.fill, color: UI.text } : { color: info.has ? UI.text : UI.muted };
+    : ok ? { background: UI.fill, color: UI.text } : { color: info.has ? UI.text : UI.muted };
   const lit = macroDots(info);
   return (
-    <button type="button" aria-label={cellLabel(info)} aria-pressed={selected} data-day={info.ds} data-state={over ? "over" : info.calOk ? "ok" : info.has ? "has" : "empty"}
+    <button type="button" aria-label={cellLabel(info)} aria-pressed={selected} data-day={info.ds} data-state={over ? "over" : ok ? "ok" : info.has ? "has" : "empty"}
       onClick={() => onPick(info.ds)}
       style={{ ...btnReset, minHeight: 56, borderRadius: 16, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 5 }}>
       <span style={{ position: "relative", width: 38, height: 38, borderRadius: 19, display: "flex", alignItems: "center", justifyContent: "center", fontSize: UI.fs.md, fontWeight: info.isToday || selected ? 700 : 500, ...NUM, ...circle,
@@ -155,9 +157,9 @@ export function AppHeader({ appName, mode, targetFat, userName, date, todayStr, 
   );
   const title = (
     <button type="button" aria-expanded={calOpen} aria-haspopup="dialog" onClick={onToggleCal}
-      style={{ ...btnReset, minHeight: UI.hit, maxWidth: "100%", display: "flex", alignItems: "center", gap: 6, textAlign: "left",
+      style={{ ...btnReset, minHeight: UI.hit, maxWidth: "100%", flexShrink: landscape ? 0 : 1, display: "flex", alignItems: "center", gap: 6, textAlign: "left",
         fontSize: landscape ? UI.fs.lg : UI.fs.xl, fontWeight: 600, letterSpacing: "-0.3px", color: UI.text, ...NUM }}>
-      <span style={{ minWidth: 0 }}>{date === todayStr ? "오늘 · " : ""}{longDate(date)}</span>
+      <span style={{ minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{date === todayStr ? "오늘 · " : ""}{longDate(date)}</span>
       <span style={{ color: UI.sub, display: "flex", flexShrink: 0 }}><Icon name={calOpen ? "up" : "down"} size={landscape ? 18 : 20} /></span>
     </button>
   );

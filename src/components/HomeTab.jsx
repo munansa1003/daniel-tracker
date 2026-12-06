@@ -2,7 +2,7 @@
 // 보여 주는 방식만 담당한다. 상태·저장·계산은 App.jsx에 그대로 있고 props로 받는다.
 // 판정은 netCalStatus(NetCalCard와 공용), 연속 일수는 workoutStreak(운동 탭 도장과 공용).
 import { UI, NUM, rise } from "../theme.jsx";
-import { periodOf } from "../utils.js";
+import { periodOf, TIME_PERIODS } from "../utils.js";
 import { typeMeta } from "../healthEvents.js";
 import { netCalStatus } from "../netCal.js";
 import { workoutStreak } from "../workoutStreak.js";
@@ -16,6 +16,11 @@ import { Dial } from "./ui/Dial.jsx";
 
 const fmt = (n) => Math.round(n).toLocaleString();
 const DOW = ["일", "월", "화", "수", "목", "금", "토"];
+// 시간대 순번 — 범위 밖 hour(예: 24)도 periodOf 가 넣는 시간대 자리로 정렬해 같은 묶음이 두 번 생기지 않게(감사 #113 F3)
+const slotIdx = (h) => TIME_PERIODS.findIndex((p) => p.key === periodOf(h).key);
+// 눈에는 안 보이고 화면 낭독기만 읽는 글
+const srOnly = { position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 };
+
 export const homeTitle = (ds) => {
   const d = new Date(ds + "T12:00:00");
   return `${d.getMonth() + 1}월 ${d.getDate()}일 ${DOW[d.getDay()]}요일`;
@@ -76,7 +81,7 @@ export function buildTimeline(meals, exercises) {
   const events = [
     ...(meals || []).map((m, i) => ({ kind: "meal", h: m.hour || 0, item: m, order: i })),
     ...(exercises || []).map((e, i) => ({ kind: "ex", h: e.hour || 0, item: e, order: 1000 + i })),
-  ].sort((a, b) => a.h - b.h || a.order - b.order);
+  ].sort((a, b) => slotIdx(a.h) - slotIdx(b.h) || a.h - b.h || a.order - b.order);
   const groups = [];
   for (const ev of events) {
     const p = periodOf(ev.h);
@@ -188,8 +193,9 @@ export function HomeTab(props) {
   const summary = (
     <div>
       <div className="bp-rise" style={{ padding: "0 4px", ...rise(0) }}>
-        <h2 style={{ margin: 0, fontSize: UI.fs.xl, fontWeight: 600, color: UI.text, letterSpacing: "-0.01em" }}>{homeTitle(date)}</h2>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8, fontSize: UI.fs.md, color: UI.sub }}>
+        {/* 날짜 제목은 맨 위 머리줄(AppHeader)에만 — 홈에서 같은 날짜가 두 번 겹쳐 보이던 것(감사 #120 알려진 점). 화면 낭독용 제목만 남김 */}
+        <h2 style={srOnly}>{homeTitle(date)}</h2>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: UI.fs.md, color: UI.sub }}>
           {modeBadge}
           <span style={NUM}>목표 체지방 {targetFat}%</span>
           {healthBadge}
