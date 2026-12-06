@@ -173,7 +173,7 @@ export function ClaudeExport({ state, todayStr, onResync, shareLink, onShareLink
             })}
           </div>
           <div style={{ fontSize: 9.5, color: "#857f73", marginTop: 6, lineHeight: 1.5 }}>
-            {detail ? "상세본 = 요약본 + 날짜별 끼니·운동 세션 전체 (구간 심층 분석용, 용량 큼)" : "요약본 = 집계·판정 중심 (권장 — 문서가 짧아 분석 품질이 좋아요)"}
+            {detail ? "상세본 = 요약본 + 최근 4주 날짜별 끼니·운동 세션 (그 이전은 주간 요약 · 구간 심층 분석용)" : "요약본 = 집계·판정 중심 (권장 — 문서가 짧아 분석 품질이 좋아요)"}
           </div>
 
           {syncing && (

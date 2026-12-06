@@ -7,8 +7,10 @@
 // 실사용에서 "특정 날짜 이후 포함 시 빈 결과" 신고가 있었음 — 침묵 실패 금지 원칙.
 import { aggregateDay, isCalOk, adjustForDate, exFeedback, effectiveDayMode, isRestStamp, REST_K } from "./utils.js";
 import { dateInEvent, typeMeta } from "./healthEvents.js";
-import { sampleTimeLabel } from "./bodyDraft.js";
+import { sampleTimeLabel, isEveningSample } from "./bodyDraft.js";
 import { fatMassOf } from "./bodyMetrics.js";
+import { bodySummary, pickMorningDaily, fmtSigned } from "./bodySummary.js";
+import { rollingAverage } from "./bodyTrend.js";
 
 /* 유입 출처 표기 (2026-08 감사 R-04).
    체성분 레코드는 실제로 출처를 들고 있는데(auto·sampleTs·source) 이 문서에는 하나도
@@ -20,7 +22,11 @@ import { fatMassOf } from "./bodyMetrics.js";
 const bodyProvenance = (b) => (b && b.auto ? " [자동확정]" : b && b.source === "import" ? " [자동수신]" : "");
 const hasAutoBody = (list) => (list || []).some((b) => b && (b.auto || b.source === "import"));
 
-export const EXPORT_VERSION = "v2.1";
+export const EXPORT_VERSION = "v2.2";
+// v2.2 (2026-12): 체성분 요약을 맨 앞에 · 일별 줄은 최근 4주만(그 전은 주간 요약) · 맨 앞 구성 안내 + 맨 끝 표시.
+// 이유: 웹 리더(Claude WebFetch)가 앞 ~36,000자에서 잘라, 맨 끝 체성분 기록을 못 읽었다(2026-11-29 실측).
+export const RECENT_DAYS = 28;
+export const END_MARKER = "— 여기가 끝 (Body Plan 공유 글 끝) —";
 const MS_DAY = 86400000;
 const toDate = (ds) => new Date(ds + "T12:00:00");
 const fmt = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -119,13 +125,88 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
     const weighs = bodyLog.filter((b) => b && typeof b.date === "string" && b.date >= start && b.date <= end && b.weight > 0);
     const events = (healthEvents || []).filter((ev) => ev && typeof ev.start === "string" && ev.start <= end && (ev.end || end) >= start);
 
+    // 최근 4주 경계 — 일별(상세) 줄은 이 날부터만, 그 전은 주간 요약으로 줄인다.
+    const recentStart = shiftDays(end, -(RECENT_DAYS - 1)) > start ? shiftDays(end, -(RECENT_DAYS - 1)) : start;
+    const olderDays = recorded.filter((d) => d < recentStart);
+
     L.push(`# Body Plan 분석 요청 (${start} ~ ${end}, ${periodLabel})`);
+    // 구성 안내 — 글이 길면 웹 리더가 중간에서 자른다(Claude 웹 ~36,000자). 맨 끝 표시가
+    // 안 보이면 잘린 것이라고 AI가 스스로 알 수 있게, 그리고 중요한 것부터 읽게 맨 앞에 순서를 적는다.
+    // 실제로 실리는 절만 나열한다(감사 #122 F8 — 없는 컨디션·주간 요약을 안내하던 문제).
+    const parts = ["체성분 요약", "프로필·규칙"];
+    if (events.length) parts.push("컨디션");
+    parts.push(olderDays.length ? "최근 4주 일별" : "일별");
+    if (olderDays.length) parts.push("그 이전 주간 요약");
+    parts.push("설정 이력·월별·운동·음식 집계", "체성분 전체 기록");
+    L.push(`이 글의 구성: ${parts.join(" → ")} → 맨 끝 "${END_MARKER}". 이 끝 줄이 안 보이면 글이 잘린 것이니 잘렸다고 먼저 말해줘.`);
     L.push("");
     L.push("너는 나의 영양·운동 코치다. 아래 실측 데이터를 근거로 분석해줘.");
-    L.push("1) 체중 추세 해석과 변곡점  2) 칼로리·단백질 준수율과 결과의 연결");
+    L.push("1) 체성분(체지방량·골격근)과 체중 추세, 변곡점  2) 칼로리·단백질 준수율과 결과의 연결");
     L.push("3) 정체/급변 구간 원인 가설  4) 다음 2주 실행 조언 2~3개(구체적으로)");
     L.push("수치는 아래 데이터만 근거로 하고, 추측은 추측이라고 표시해줘.");
     L.push("");
+
+    // 체성분 요약 — 맨 앞. 체중 하루 값보다 체성분 7일 평균과 주간 기울기가 진짜 지표다.
+    // 앱 저장소(bodylog)는 하루 1건이다 — 같은 날 다시 재면 마지막 측정이 그날 값이 된다
+    // (bodyDraft.js 잠금·갱신 규칙). 그래서 "아침 값 고르기"는 실제 데이터에서는 거의 일어나지
+    // 않는다(백업 병합 등으로 같은 날 2건이 생길 때만). 문구도 그 사실대로 적는다(감사 #122 F1).
+    // 오후 측정은 고르지 않고 "(오후)"로 드러낸다.
+    // 맨 뒤 "체성분 기록"은 지금처럼 모든 측정을 그대로 싣는다(원자료 보존).
+    safe("체성분 요약", () => {
+      L.push("## 체성분 요약 (먼저 읽을 것)");
+      const sm = bodySummary(weighs, end, RECENT_DAYS, start);
+      if (!sm) {
+        L.push("(기간 내 측정 없음 — 측정 공백은 통제 공백이다. 추세 판단 불가)");
+        L.push("");
+        return;
+      }
+      // 소수 첫째 자리로 고정해 표기(74 → 74.0) — 열 맞춤과 "정수로 잰 값" 오해 방지
+      const f1 = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v.toFixed(1) : "—");
+      const kg = (v) => (f1(v) === "—" ? "—" : `${f1(v)}kg`);
+      const pct = (v) => (f1(v) === "—" ? "—" : `${f1(v)}%`);
+      const b = sm.latest;
+      const t = sampleTimeLabel(b.sampleTs);
+      L.push("(기준: 하루 1건 — 앱은 같은 날 다시 재면 마지막 측정을 그날 값으로 저장한다(아침에 재고 저녁에 또 재면 저녁 값). 오후에 잰 값에는 \"(오후)\" 표시 · 7일 평균 = 그날 포함 앞 7일 측정값 평균 · 기울기 = 마지막 측정 앞 4주 측정의 직선 추세)");
+      const last = [`체중 ${kg(b.weight)}`];
+      if (b.muscle > 0) last.push(`골격근 ${kg(b.muscle)}`);
+      if (b.fatPct > 0) last.push(`체지방 ${pct(b.fatPct)} = ${kg(b.fatMass)}`);
+      const lastEvening = isEveningSample(b.sampleTs) ? " (오후 측정 — 비공복이라 높게 나올 수 있음)" : "";
+      L.push(`- 최근 측정: ${b.date}${t ? ` ${t}` : ""} · ${last.join(" · ")}${lastEvening}${sm.daysSinceLast > 0 ? ` (기간 끝 ${end}보다 ${sm.daysSinceLast}일 전)` : ""}`);
+      L.push(`- 7일 평균(${b.date.slice(5)} 기준, 측정 ${sm.avgCount}건): 체중 ${kg(sm.avg7.weight)} · 골격근 ${kg(sm.avg7.muscle)} · 체지방률 ${pct(sm.avg7.fatPct)} · 체지방량 ${kg(sm.avg7.fatMass)}`);
+      const ch = sm.change.weight || sm.change.fatMass || sm.change.muscle;
+      if (ch) {
+        const d = (c) => (c ? fmtSigned(c.diff) : "—");
+        L.push(`- 7일 평균 변화(${ch.gap}일 전 측정과 비교${ch.gap > 13 ? " — 측정 공백 있음" : ""}): 체중 ${d(sm.change.weight)} · 골격근 ${d(sm.change.muscle)} · 체지방량 ${d(sm.change.fatMass)} (kg)`);
+      } else {
+        L.push("- 7일 평균 변화: 비교할 7일 이전 측정 없음");
+      }
+      const s = sm.slope;
+      if (s.weight !== null || s.fatMass !== null || s.muscle !== null) {
+        L.push(`- 주간 기울기(마지막 측정 앞 4주, 측정 ${sm.slopeCount}건, kg/주): 체중 ${fmtSigned(s.weight, 2)} · 골격근 ${fmtSigned(s.muscle, 2)} · 체지방량 ${fmtSigned(s.fatMass, 2)}`);
+      } else {
+        L.push("- 주간 기울기: 마지막 측정 앞 4주 측정이 부족(4건·14일 미만)해 계산하지 않음");
+      }
+      const gapLines = sm.gaps.slice(-5).map((g) => `${g.from.slice(2)}~${g.to.slice(2)} (${g.days}일)`);
+      const more = sm.gaps.length > 5 ? ` 외 ${sm.gaps.length - 5}건` : "";
+      L.push(`- 측정 공백(7일 이상 측정 없음): ${gapLines.length ? gapLines.join(" · ") + more : "없음"}${sm.daysSinceLast >= 7 ? ` · ⚠ 마지막 측정 뒤 ${sm.daysSinceLast}일째 측정 없음` : ""}`);
+      if (sm.dupDays > 0 || sm.eveningRecent > 0) {
+        const notes = [];
+        if (sm.dupDays > 0) notes.push(`기록에 같은 날 2건 이상인 날 ${sm.dupDays}일(백업 병합 등) → 요약은 그중 이른 측정`);
+        if (sm.eveningRecent > 0) notes.push(`최근 4주 표에 오후 측정 ${sm.eveningRecent}건(비공복이라 높게 나올 수 있음, 줄 끝에 "(오후)")`);
+        L.push(`- 측정 시각: ${notes.join(" · ")}`);
+      }
+      if (sm.recent.length) {
+        L.push("");
+        L.push(`### 최근 4주 인바디 (${recentStart.slice(5)}~${end.slice(5)}, 하루 1건 = 저장된 그날 값 · 오른쪽은 그날 기준 7일 평균)`);
+        L.push("날짜   시각    체중  골격근  체지방%  체지방량 | 7일평균 체중  골격근  체지방량");
+        const num = (v, w) => f1(v).padStart(w);
+        for (const r of sm.recent) {
+          const tm = sampleTimeLabel(r.sampleTs);
+          L.push(`${r.date.slice(5)}  ${(tm || "--:--").padEnd(5)}   ${num(r.weight, 5)}  ${num(r.muscle, 5)}  ${num(r.fatPct, 6)}  ${num(r.fatMass, 7)}  | ${num(r.avgWeight, 11)}  ${num(r.avgMuscle, 6)}  ${num(r.avgFatMass, 7)}${bodyProvenance(r)}${r.evening ? " (오후)" : ""}`);
+        }
+      }
+      L.push("");
+    });
 
     // 프로필·규칙
     safe("내 프로필·규칙", () => {
@@ -150,6 +231,141 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
         L.push("   저녁 측정이 섞이면 추세 기울기가 흔들려 유지칼로리 역산이 실제보다 낮게 나온다)");
       }
       L.push("- 아래 판정(✓/✗)은 그 날의 모드·보정 기준 적정 여부");
+      L.push("");
+    });
+
+    // 컨디션
+    safe("컨디션 이력", () => {
+      if (!events.length) return;
+      L.push("## 컨디션 이력 (분석 시 감안할 것)");
+      for (const ev of [...events].sort((a, b) => a.start.localeCompare(b.start))) {
+        const tm = typeMeta(ev.type);
+        L.push(`- ${ev.start} ~ ${ev.end || "진행중"} ${ev.label || tm.name}(${tm.name})${ev.exclude ? " — 적응형 계산 제외 처리됨(이 기간 체중 급변은 비정상치)" : ""}${ev.note ? ` · ${ev.note}` : ""}`);
+      }
+      L.push("");
+    });
+
+    // 일별 판정 — 유효목표 병기 + 초과폭 + ≈ 플래그. 일별 줄(최근 4주)과 주간 요약(그 이전)이 같은 판정을 쓴다.
+    // isCalOk와 동일 산식: round(섭취) ≤ 목표 + round(운동×반영률) — 표시값도 그 기준값 그대로
+    const judgeDay = (ds) => {
+      const day = allDays[ds];
+      const a = aggregateDay(day);
+      const dM = effectiveDayMode(day, a.ex, day.mode || "cut"); // 휴식일 도장(+운동 ≤300) → 고정 1,675
+      const effTarget = dayTargetK(dM, ds) + Math.round(a.ex * exFeedback(dM));
+      const judged = ds !== todayStr && a.k > 0;
+      const ok = judged && isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM);
+      return { day, a, dM, effTarget, judged, ok };
+    };
+
+    // ④ 일별 요약 — 최근 4주만. 날짜 단위로 격리(오염된 하루가 뒤를 못 막게).
+    // ≈ 비교는 기간 전체 기록일 순서로 계산한다(최근 4주 첫날도 그 전 기록일과 비교 — 옛 출력과 같은 줄).
+    safe("일별 요약", () => {
+      const recentCount = recorded.length - olderDays.length;
+      const recentTotal = Math.round((toDate(end) - toDate(recentStart)) / MS_DAY) + 1;
+      L.push(`## 일별 요약 — 최근 4주 ${recentStart.slice(5)}~${end.slice(5)} (기록 ${recentCount}일 / ${recentTotal}일 — 날짜 kcal P C F 운동 유효목표 판정)`);
+      L.push("(유효목표 = 그날 목표kcal + 운동반영분 → ✓/✗의 기준값 · ✗(+N) = 초과폭 · ≈ = 직전 기록일과 총량 동일, 일괄 입력 가능성)");
+      if (olderDays.length) L.push(`(그 이전 ${olderDays.length}일은 아래 '이전 기간 주간 요약'에 주 단위로 줄였다${detail ? " — 상세본이어도 끼니·운동 상세는 최근 4주만 싣는다" : ""})`);
+      let prevSig = null;
+      for (const ds of recorded) {
+        try {
+          const { day, a, effTarget, ok } = judgeDay(ds);
+          let mark;
+          if (ds === todayStr) mark = "(오늘, 진행중)";
+          else if (a.k <= 0) mark = "(식단 기록 없음)";
+          else if (ok) mark = "✓";
+          else mark = `✗(+${Math.round(a.k) - effTarget})`;
+          const sig = a.k > 0 ? `${Math.round(a.k)}|${Math.round(a.p)}|${Math.round(a.c)}|${Math.round(a.f)}` : null;
+          const repeat = sig !== null && sig === prevSig;
+          prevSig = sig;
+          if (ds < recentStart) continue;
+          const inEvent = events.find((ev) => dateInEvent(ds, ev));
+          L.push(`${ds.slice(5)}  ${String(Math.round(a.k)).padStart(5)}  ${String(Math.round(a.p)).padStart(3)}  ${String(Math.round(a.c)).padStart(3)}  ${String(Math.round(a.f)).padStart(3)}  ${String(a.ex ? "-" + Math.round(a.ex) : "0").padStart(5)}  ${String(effTarget).padStart(5)}  ${mark}${isRestStamp(day) ? " 😴" : ""}${repeat ? " ≈" : ""}${inEvent ? ` [${inEvent.label || typeMeta(inEvent.type).name}]` : ""}`);
+          if (detail) {
+            // 정밀 상세본 — 무엇을 먹고 어떤 운동을 했는지(시간·수량·kcal). 구간 심층 분석용.
+            const meals = [...(day.meals || [])].sort((x, y) => (x.hour || 0) - (y.hour || 0));
+            if (meals.length) L.push(`      식단: ${meals.map((m) => `${String(m.hour || 0).padStart(2, "0")}시 ${m.n}${m.serving !== 1 ? `×${m.serving}` : ""} ${Math.round((m.k || 0) * (m.serving || 1))}`).join(" · ")}`);
+            // ⌚ = 워치 자동 수신분. 손입력과 구분되지 않으면 "이 사람이 직접 적은 운동"과
+            // "기계가 넣어준 운동"을 분석자가 같은 무게로 읽는다(감사 R-04).
+            const exs = [...(day.exercises || [])].sort((x, y) => (x.hour || 0) - (y.hour || 0));
+            if (exs.length) L.push(`      운동: ${exs.map((e) => `${String(e.hour || 0).padStart(2, "0")}시 ${e.source === "watch" ? "⌚" : ""}${e.n} ${e.duration || 0}분 ${Math.round(e.kcal || 0)}`).join(" · ")}`);
+          }
+        } catch (e) {
+          if (ds >= recentStart) L.push(`${ds.slice(5)}  [생성 실패: 이 날짜 데이터 — ${errMsg(e)}]`);
+          prevSig = null;
+        }
+      }
+    });
+
+    // ⑤ 이전 기간 주간 요약 — 최근 4주보다 앞선 날은 하루씩 대신 주(월요일 시작) 단위 한 줄로.
+    // 글 길이를 줄여 핵심(요약+최근 4주)이 웹 리더가 읽는 앞부분에 들어오게 하려는 것.
+    // 끼니·운동 상세는 싣지 않는다(상세본이어도). 판정은 일별 줄과 같은 judgeDay.
+    safe("이전 기간 주간 요약", () => {
+      if (!olderDays.length) return;
+      const mondayOf = (ds) => { const dow = toDate(ds).getDay(); return shiftDays(ds, dow === 0 ? -6 : 1 - dow); };
+      const weeks = new Map();
+      for (const ds of olderDays) {
+        const wk = mondayOf(ds);
+        if (!weeks.has(wk)) weeks.set(wk, []);
+        weeks.get(wk).push(ds);
+      }
+      // 체성분 7일 평균(하루 1건) — 그 주 마지막 측정일 기준
+      const { daily } = pickMorningDaily(weighs);
+      const avgW = rollingAverage(daily, "weight");
+      const avgF = rollingAverage(daily, "fatMass");
+      L.push("");
+      L.push(`## 이전 기간 주간 요약 (${olderDays[0]} ~ ${shiftDays(recentStart, -1)}, 주 = 월요일 시작)`);
+      L.push("(평균은 식단 기록이 있는 날 기준 · 적정 = ✓일/판정일 · 최대초과 = 그 주 가장 큰 ✗ 초과폭 · 체성분 = 그 주 마지막 측정일의 7일 평균)");
+      L.push("주(월)   기록  평균kcal  평균P  평균C  평균F  적정   최대초과  운동일  체중7일  체지방량7일  비고");
+      for (const [wk, dates] of [...weeks.entries()].sort()) {
+        try {
+          let k = 0, p = 0, c = 0, f = 0, n = 0, ok = 0, judged = 0, exDays = 0, rest = 0, maxOver = 0;
+          const tags = new Set();
+          for (const ds of dates) {
+            const r = judgeDay(ds);
+            if (r.a.k > 0) { k += r.a.k; p += r.a.p; c += r.a.c; f += r.a.f; n++; }
+            if (r.judged) {
+              judged++;
+              if (r.ok) ok++;
+              else maxOver = Math.max(maxOver, Math.round(r.a.k) - r.effTarget);
+            }
+            if ((r.day.exercises || []).length) exDays++;
+            if (isRestStamp(r.day)) rest++;
+            const ev = events.find((e) => dateInEvent(ds, e));
+            if (ev) tags.add(ev.label || typeMeta(ev.type).name);
+          }
+          const wkEnd = shiftDays(wk, 6);
+          let bi = -1;
+          for (let i = daily.length - 1; i >= 0; i--) { if (daily[i].date >= wk && daily[i].date <= wkEnd) { bi = i; break; } }
+          const avg = (v) => String(n ? Math.round(v / n) : 0);
+          const notes = [];
+          // 기간 시작·최근 4주 경계에 걸려 7일이 다 안 되는 주(감사 #122 F10)
+          const wkFrom = wk < start ? start : wk;
+          const wkTo = wkEnd >= recentStart ? shiftDays(recentStart, -1) : wkEnd;
+          const span = Math.round((toDate(wkTo) - toDate(wkFrom)) / MS_DAY) + 1;
+          if (span < 7) notes.push(`부분 주(${span}일)`);
+          if (rest) notes.push(`😴${rest}`);
+          if (tags.size) notes.push(`[${[...tags].join(", ")}]`);
+          L.push(`${wk.slice(2)}  ${String(dates.length).padStart(3)}  ${avg(k).padStart(7)}  ${avg(p).padStart(5)}  ${avg(c).padStart(5)}  ${avg(f).padStart(5)}  ${(ok + "/" + judged).padStart(5)}  ${(maxOver > 0 ? "+" + maxOver : "—").padStart(7)}  ${String(exDays).padStart(5)}  ${(bi >= 0 && avgW[bi] > 0 ? avgW[bi].toFixed(1) : "—").padStart(7)}  ${(bi >= 0 && avgF[bi] > 0 ? avgF[bi].toFixed(1) : "—").padStart(10)}  ${notes.join(" ")}`.trimEnd());
+        } catch (e) {
+          L.push(`${wk.slice(2)}  [생성 실패: 이 주 데이터 — ${errMsg(e)}]`);
+        }
+      }
+      L.push("");
+    });
+
+    // 기록 공백(3일 이상 연속 무기록) — "공백 = 체중 증가" 패턴 감지용. 오늘은 진행중이라 제외.
+    safe("기록 공백", () => {
+      const gaps = [];
+      const recSet = new Set(recorded);
+      const gapEnd = end === todayStr ? shiftDays(todayStr, -1) : end;
+      let gapStart = null;
+      for (let ds = start; ds <= gapEnd; ds = shiftDays(ds, 1)) {
+        if (!recSet.has(ds)) { if (!gapStart) gapStart = ds; }
+        else if (gapStart) { gaps.push([gapStart, shiftDays(ds, -1)]); gapStart = null; }
+      }
+      if (gapStart) gaps.push([gapStart, gapEnd]);
+      const bigGaps = gaps.map(([s, e]) => [s, e, Math.round((toDate(e) - toDate(s)) / MS_DAY) + 1]).filter(([, , n]) => n >= 3);
+      if (bigGaps.length) L.push(`기록 공백: ${bigGaps.map(([s, e, n]) => `${s.slice(5)}~${e.slice(5)} (${n}일)`).join(" · ")}`);
       L.push("");
     });
 
@@ -181,17 +397,6 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       }
     });
 
-    // 컨디션
-    safe("컨디션 이력", () => {
-      if (!events.length) return;
-      L.push("## 컨디션 이력 (분석 시 감안할 것)");
-      for (const ev of [...events].sort((a, b) => a.start.localeCompare(b.start))) {
-        const tm = typeMeta(ev.type);
-        L.push(`- ${ev.start} ~ ${ev.end || "진행중"} ${ev.label || tm.name}(${tm.name})${ev.exclude ? " — 적응형 계산 제외 처리됨(이 기간 체중 급변은 비정상치)" : ""}${ev.note ? ` · ${ev.note}` : ""}`);
-      }
-      L.push("");
-    });
-
     // 월별 집계
     safe("월별 집계", () => {
       const byMonth = new Map();
@@ -202,6 +407,7 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       }
       if (byMonth.size <= 1) return;
       L.push("## 월별 집계");
+      L.push("(평균 = 그달 기록일(식단·운동 중 하나라도 적은 날) 전체로 나눈 값)");
       L.push("월        평균kcal  평균P  평균C  평균F  적정일  운동회수  체중변화");
       for (const [m, dsList] of [...byMonth.entries()].sort()) {
         let k = 0, p = 0, c = 0, f = 0, ok = 0, judged = 0, exCnt = 0;
@@ -257,60 +463,6 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
         L.push("(근력 = 워치 자동 수신 세션 한 덩어리 — 부위 정보가 없어 상체/하체/코어로 나뉘지 않는다.");
         L.push(" 상체·하체·코어 비중은 부위명이 적힌 기록만 반영되므로, 근력 비중이 크면 부위 구성비는 참고용이다)");
       }
-      L.push("");
-    });
-
-    // 일별 요약 — 유효목표 병기 + 초과폭 + ≈ 플래그. 날짜 단위로 격리(오염된 하루가 뒤를 못 막게).
-    safe("일별 요약", () => {
-      L.push(`## 일별 요약 (기록 ${recorded.length}일 / 기간 ${totalDays}일 — 날짜 kcal P C F 운동 유효목표 판정)`);
-      L.push("(유효목표 = 그날 목표kcal + 운동반영분 → ✓/✗의 기준값 · ✗(+N) = 초과폭 · ≈ = 직전 기록일과 총량 동일, 일괄 입력 가능성)");
-      let prevSig = null;
-      for (const ds of recorded) {
-        try {
-          const day = allDays[ds];
-          const a = aggregateDay(day);
-          const dM = effectiveDayMode(day, a.ex, day.mode || "cut"); // 휴식일 도장(+운동 ≤300) → 고정 1,675
-          // isCalOk와 동일 산식: round(섭취) ≤ 목표 + round(운동×반영률) — 표시값도 그 기준값 그대로
-          const effTarget = dayTargetK(dM, ds) + Math.round(a.ex * exFeedback(dM));
-          let mark;
-          if (ds === todayStr) mark = "(오늘, 진행중)";
-          else if (a.k <= 0) mark = "(식단 기록 없음)";
-          else if (isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM)) mark = "✓";
-          else mark = `✗(+${Math.round(a.k) - effTarget})`;
-          const sig = a.k > 0 ? `${Math.round(a.k)}|${Math.round(a.p)}|${Math.round(a.c)}|${Math.round(a.f)}` : null;
-          const repeat = sig !== null && sig === prevSig;
-          prevSig = sig;
-          const inEvent = events.find((ev) => dateInEvent(ds, ev));
-          L.push(`${ds.slice(5)}  ${String(Math.round(a.k)).padStart(5)}  ${String(Math.round(a.p)).padStart(3)}  ${String(Math.round(a.c)).padStart(3)}  ${String(Math.round(a.f)).padStart(3)}  ${String(a.ex ? "-" + Math.round(a.ex) : "0").padStart(5)}  ${String(effTarget).padStart(5)}  ${mark}${isRestStamp(day) ? " 😴" : ""}${repeat ? " ≈" : ""}${inEvent ? ` [${inEvent.label || typeMeta(inEvent.type).name}]` : ""}`);
-          if (detail) {
-            // 정밀 상세본 — 무엇을 먹고 어떤 운동을 했는지(시간·수량·kcal). 구간 심층 분석용.
-            const meals = [...(day.meals || [])].sort((x, y) => (x.hour || 0) - (y.hour || 0));
-            if (meals.length) L.push(`      식단: ${meals.map((m) => `${String(m.hour || 0).padStart(2, "0")}시 ${m.n}${m.serving !== 1 ? `×${m.serving}` : ""} ${Math.round((m.k || 0) * (m.serving || 1))}`).join(" · ")}`);
-            // ⌚ = 워치 자동 수신분. 손입력과 구분되지 않으면 "이 사람이 직접 적은 운동"과
-            // "기계가 넣어준 운동"을 분석자가 같은 무게로 읽는다(감사 R-04).
-            const exs = [...(day.exercises || [])].sort((x, y) => (x.hour || 0) - (y.hour || 0));
-            if (exs.length) L.push(`      운동: ${exs.map((e) => `${String(e.hour || 0).padStart(2, "0")}시 ${e.source === "watch" ? "⌚" : ""}${e.n} ${e.duration || 0}분 ${Math.round(e.kcal || 0)}`).join(" · ")}`);
-          }
-        } catch (e) {
-          L.push(`${ds.slice(5)}  [생성 실패: 이 날짜 데이터 — ${errMsg(e)}]`);
-          prevSig = null;
-        }
-      }
-    });
-
-    // 기록 공백(3일 이상 연속 무기록) — "공백 = 체중 증가" 패턴 감지용. 오늘은 진행중이라 제외.
-    safe("기록 공백", () => {
-      const gaps = [];
-      const recSet = new Set(recorded);
-      const gapEnd = end === todayStr ? shiftDays(todayStr, -1) : end;
-      let gapStart = null;
-      for (let ds = start; ds <= gapEnd; ds = shiftDays(ds, 1)) {
-        if (!recSet.has(ds)) { if (!gapStart) gapStart = ds; }
-        else if (gapStart) { gaps.push([gapStart, shiftDays(ds, -1)]); gapStart = null; }
-      }
-      if (gapStart) gaps.push([gapStart, gapEnd]);
-      const bigGaps = gaps.map(([s, e]) => [s, e, Math.round((toDate(e) - toDate(s)) / MS_DAY) + 1]).filter(([, , n]) => n >= 3);
-      if (bigGaps.length) L.push(`기록 공백: ${bigGaps.map(([s, e, n]) => `${s.slice(5)}~${e.slice(5)} (${n}일)`).join(" · ")}`);
       L.push("");
     });
 
@@ -383,5 +535,7 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
   L.push("");
   L.push("---");
   L.push(`(생성정보: 내보내기 ${EXPORT_VERSION} · 기준일 ${todayStr} · 기록 ${recordedCount}일 · ${detail ? "정밀 상세본" : "코치 요약본"})`);
+  // 맨 끝 표시 — 이 줄이 보이면 글 전체를 읽은 것. 안 보이면 리더가 중간에서 자른 것이다.
+  L.push(END_MARKER);
   return L.join("\n");
 }
