@@ -18,6 +18,20 @@ import { kv, kvConfigured } from "./_lib/kv.js";
 import { rateLimit, safeEqual } from "./_lib/security.js";
 import { pendingReminders, reminderPush, weeklyReportPush, importSilencePush, daysBetween, REMINDER_DEFAULTS } from "../src/reminders.js";
 
+// 푸시 1건 시간 제한과 동시 처리 인원 — 보안 감사 2026-09 P0-4·P1-12.
+const SEND_TIMEOUT_MS = 10_000;
+const CONCURRENCY = 5;
+
+// 약속(promise)에 전체 마감 시간을 건다. 마감이 먼저 오면 code "PUSH_DEADLINE" 오류로 끝난다.
+// (web-push 3.6.7은 요청을 중간에 끊는 수단이 없어, 기다리기만 그만둔다 — 함수가 끝나면 연결도 정리된다)
+export function withDeadline(promise, ms) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("push deadline"), { code: "PUSH_DEADLINE" })), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 // 수신 로그(List)의 최신 항목에서 `at`만 꺼낸다. 로그가 없으면 null(= 그 경로를 쓴 적 없음).
 async function lastImportAt(key) {
   try {
@@ -63,69 +77,97 @@ export default async function handler(req, res) {
   webpush.setVapidDetails(subj, pub, priv);
 
   const today = todayKST();
-  let checked = 0, sent = 0, cleaned = 0;
+  let checked = 0, sent = 0, cleaned = 0, failed = 0;
 
-  try {
-    const uids = (await kv("SMEMBERS", "push:uids")) || [];
-    for (const uid of uids) {
-      checked++;
-      const [subRaw, stRaw] = await Promise.all([
-        kv("GET", `push:sub:${uid}`),
-        kv("GET", `push:state:${uid}`),
+  // uid 한 명 처리. 여기서 난 오류는 그 사람만 건너뛰고 나머지는 계속 간다(보안 감사 P1-12).
+  // 예전에는 try 하나가 루프 전체를 감싸서 한 명의 깨진 JSON·KV 일시 오류가 그날 전원의 발송을 취소했다.
+  async function processUid(uid) {
+    checked++;
+    const [subRaw, stRaw] = await Promise.all([
+      kv("GET", `push:sub:${uid}`),
+      kv("GET", `push:state:${uid}`),
+    ]);
+    if (!subRaw) { await kv("SREM", "push:uids", uid); return; }
+
+    const subscription = JSON.parse(subRaw);
+    const st = stRaw ? JSON.parse(stRaw) : {};
+    const accountMature = st.accountCreatedAt ? daysBetween(st.accountCreatedAt, today) >= 15 : false;
+    const backupDaysAgo = st.lastBackup ? daysBetween(st.lastBackup, today) : 999;
+
+    const pending = pendingReminders({
+      reminders: st.reminders,
+      recordedToday: st.lastRecordDate === today,
+      lastWeighDate: st.lastWeighDate || null,
+      todayStr: today,
+      accountMature,
+      backupDaysAgo,
+    });
+    // 상태 리마인더 1건 + (월요일이면) 주간 성적표 — 태그가 달라 둘 다 표시 가능
+    const payloads = [];
+    const daily = reminderPush(pending);
+    if (daily) payloads.push(daily);
+    const rmd = { ...REMINDER_DEFAULTS, ...(st.reminders || {}) };
+    if (rmd.report) {
+      const weekly = weeklyReportPush(st.weekReport || null, today);
+      if (weekly) payloads.push(weekly);
+    }
+    // 자동 수신 침묵 — 앱이 올린 스냅샷이 아니라 **KV 수신 로그를 직접** 본다.
+    // 그래야 앱을 며칠 안 열어도 "단축어가 죽었다"를 감지할 수 있다(감사 R-06).
+    if (rmd.sync) {
+      const [exAt, bdAt] = await Promise.all([
+        lastImportAt(`import:log:${uid}`),
+        lastImportAt(`import:body-log:${uid}`),
       ]);
-      if (!subRaw) { await kv("SREM", "push:uids", uid); continue; }
+      const silence = importSilencePush({ lastExerciseAt: exAt, lastBodyAt: bdAt, todayStr: today });
+      if (silence) payloads.push(silence);
+    }
+    if (!payloads.length) return;
 
-      const subscription = JSON.parse(subRaw);
-      const st = stRaw ? JSON.parse(stRaw) : {};
-      const accountMature = st.accountCreatedAt ? daysBetween(st.accountCreatedAt, today) >= 15 : false;
-      const backupDaysAgo = st.lastBackup ? daysBetween(st.lastBackup, today) : 999;
-
-      const pending = pendingReminders({
-        reminders: st.reminders,
-        recordedToday: st.lastRecordDate === today,
-        lastWeighDate: st.lastWeighDate || null,
-        todayStr: today,
-        accountMature,
-        backupDaysAgo,
-      });
-      // 상태 리마인더 1건 + (월요일이면) 주간 성적표 — 태그가 달라 둘 다 표시 가능
-      const payloads = [];
-      const daily = reminderPush(pending);
-      if (daily) payloads.push(daily);
-      const rmd = { ...REMINDER_DEFAULTS, ...(st.reminders || {}) };
-      if (rmd.report) {
-        const weekly = weeklyReportPush(st.weekReport || null, today);
-        if (weekly) payloads.push(weekly);
-      }
-      // 자동 수신 침묵 — 앱이 올린 스냅샷이 아니라 **KV 수신 로그를 직접** 본다.
-      // 그래야 앱을 며칠 안 열어도 "단축어가 죽었다"를 감지할 수 있다(감사 R-06).
-      if (rmd.sync) {
-        const [exAt, bdAt] = await Promise.all([
-          lastImportAt(`import:log:${uid}`),
-          lastImportAt(`import:body-log:${uid}`),
-        ]);
-        const silence = importSilencePush({ lastExerciseAt: exAt, lastBodyAt: bdAt, todayStr: today });
-        if (silence) payloads.push(silence);
-      }
-      if (!payloads.length) continue;
-
-      for (const payload of payloads) {
-        try {
-          await webpush.sendNotification(subscription, JSON.stringify(payload));
-          sent++;
-        } catch (err) {
-          if (err.statusCode === 404 || err.statusCode === 410) {
-            await kv("DEL", `push:sub:${uid}`);
-            await kv("SREM", "push:uids", uid);
-            cleaned++;
-            break; // 구독이 죽었으면 나머지도 보낼 수 없음
-          } else {
-            console.error("[cron-reminders] send fail", uid, err.statusCode);
-          }
+    for (const payload of payloads) {
+      try {
+        // 10초 제한(보안 감사 P0-4, 독립 감사 #124 F1). 두 겹이다:
+        //  ① timeout 옵션 = web-push가 소켓에 거는 "10초 동안 아무 소식 없음" 제한
+        //  ② withDeadline = 1건 전체에 거는 마감. 조금씩 답을 흘려 ①을 피하는 서버도 10초에 포기한다.
+        // 예전에는 시간 제한이 없어 주소 하나가 함수 전체 시간(60초)을 다 써 버릴 수 있었다.
+        await withDeadline(
+          webpush.sendNotification(subscription, JSON.stringify(payload), { timeout: SEND_TIMEOUT_MS }),
+          SEND_TIMEOUT_MS,
+        );
+        sent++;
+      } catch (err) {
+        if (err && err.code === "PUSH_DEADLINE") {
+          // 이 사람의 푸시 서비스가 느리다 — 남은 알림도 같은 주소라 건너뛰고 다음 사람으로
+          console.error("[cron-reminders] send deadline", uid);
+          break;
+        }
+        if (err.statusCode === 404 || err.statusCode === 410) {
+          await kv("DEL", `push:sub:${uid}`);
+          await kv("SREM", "push:uids", uid);
+          cleaned++;
+          break; // 구독이 죽었으면 나머지도 보낼 수 없음
+        } else {
+          console.error("[cron-reminders] send fail", uid, err.statusCode);
         }
       }
     }
-    return res.status(200).json({ ok: true, today, checked, sent, cleaned });
+  }
+
+  try {
+    const uids = (await kv("SMEMBERS", "push:uids")) || [];
+    // 동시에 여러 명(CONCURRENCY)씩 처리 — 한 명이 느려도 다른 사람 순서를 막지 않는다(P0-4).
+    // 한 사람 오류는 건너뛰고 응답은 200 + failed 수로 남긴다(예전에는 전체가 500).
+    // 그래서 Vercel 크론 화면에는 실패로 안 보인다 — 푸시가 안 오면 응답의 failed·로그의
+    // "uid skipped"를 볼 것. (독립 감사 #124 F5, 1인 운영에서 알아 둘 점)
+    let next = 0;
+    async function worker() {
+      while (next < uids.length) {
+        const uid = uids[next++];
+        try { await processUid(uid); }
+        catch (e) { failed++; console.error("[cron-reminders] uid skipped", uid, e && e.message); }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, uids.length) }, worker));
+    return res.status(200).json({ ok: true, today, checked, sent, cleaned, failed });
   } catch (e) {
     console.error("[cron-reminders]", e);
     return res.status(500).json({ error: "cron failed" });

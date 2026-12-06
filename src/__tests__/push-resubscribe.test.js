@@ -12,7 +12,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 vi.mock("../store.js", () => ({ getCurrentUserId: () => "uid-1" }));
 vi.mock("../auth.js", () => ({ getIdToken: async () => "tok" }));
 
-const SUB = { endpoint: "https://push.example/new", keys: { p256dh: "p", auth: "a" } };
+// 주소는 실제 푸시 서비스 모양이어야 한다 — push-sync 가 알려진 푸시 서비스(https)만 받는다(보안 감사 P0-4).
+const SUB = { endpoint: "https://web.push.apple.com/new", keys: { p256dh: "p", auth: "a" } };
 
 function stubBrowser(currentSub) {
   const fetchMock = vi.fn(async () => ({ ok: true }));

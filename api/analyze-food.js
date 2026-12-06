@@ -5,13 +5,14 @@
 
 import { checkOrigin, rateLimit } from "./_lib/security.js";
 import { requireAiAuth } from "./_lib/ai-auth.js";
+import { checkQuery, checkImage, logSnippet } from "./_lib/ai-input.js";
 
 export default async function handler(req, res) {
   if (!checkOrigin(req, res)) return;
   if (req.method === "OPTIONS") return res.status(200).end();
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
 
-  const { query, image, mediaType } = req.body;
+  const { query, image, mediaType } = req.body || {};
   const isPhoto = !!image;
 
   // 사진 분석은 토큰/비용 더 큼 → 더 빡빡한 제한
@@ -21,8 +22,20 @@ export default async function handler(req, res) {
   // 로그인 확인 — AI_ALLOWED_UIDS가 없으면 그냥 통과(기존 동작)
   if (!(await requireAiAuth(req, res))) return;
 
-  if (!isPhoto && (!query || !query.trim())) {
-    return res.status(400).json({ error: "query or image is required" });
+  // 입력 검사(보안 감사 P0-2) — 길이·형식 상한. 앱이 보내는 정상 값은 그대로 통과한다.
+  let foodName = "";
+  let photoType = "image/jpeg";
+  if (isPhoto) {
+    const img = checkImage(image, mediaType);
+    if (!img.ok) return res.status(400).json({ error: img.error });
+    photoType = img.mediaType;
+  } else {
+    const q = checkQuery(query);
+    if (!q.ok) {
+      const error = q.error === "query is required" ? "query or image is required" : q.error;
+      return res.status(400).json({ error });
+    }
+    foodName = q.value;
   }
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
@@ -37,7 +50,7 @@ export default async function handler(req, res) {
       userContent = [
         {
           type: "image",
-          source: { type: "base64", media_type: mediaType || "image/jpeg", data: image }
+          source: { type: "base64", media_type: photoType, data: image }
         },
         {
           type: "text",
@@ -57,7 +70,7 @@ JSON 배열 형식 (반드시 [ ]로 감싸기):
     } else {
       userContent = `음식의 영양성분을 분석해주세요. 반드시 아래 JSON 형식만 반환하고, 다른 텍스트는 절대 포함하지 마세요.
 
-음식: "${query.trim()}"
+음식: "${foodName}"
 
 규칙:
 - 사용자가 입력한 단위 그대로 기준으로 계산 (예: "1개", "100g", "1그릇")
@@ -104,7 +117,8 @@ JSON 형식:
           if (!single.k || Math.abs(single.k - calcK) > calcK * 0.3) single.k = calcK;
           return res.status(200).json({ success: true, foods: [single], mode: "photo" });
         }
-        return res.status(500).json({ error: "AI 응답 파싱 실패", raw: text });
+        console.error("analyze-food parse fail (photo):", logSnippet(text));
+        return res.status(500).json({ error: "AI 응답 파싱 실패" });
       }
 
       const foods = JSON.parse(arrMatch[0]);
@@ -120,13 +134,15 @@ JSON 형식:
       // 텍스트 분석: 기존 로직
       const jsonMatch = text.match(/\{[^}]+\}/);
       if (!jsonMatch) {
-        return res.status(500).json({ error: "AI 응답 파싱 실패", raw: text });
+        console.error("analyze-food parse fail (text):", logSnippet(text));
+        return res.status(500).json({ error: "AI 응답 파싱 실패" });
       }
 
       const food = JSON.parse(jsonMatch[0]);
 
       if (!food.n || typeof food.p !== "number" || typeof food.c !== "number" || typeof food.f !== "number") {
-        return res.status(500).json({ error: "잘못된 영양성분 데이터", raw: text });
+        console.error("analyze-food bad data:", logSnippet(text));
+        return res.status(500).json({ error: "잘못된 영양성분 데이터" });
       }
 
       const calcK = food.p * 4 + food.c * 4 + food.f * 9;
@@ -138,6 +154,7 @@ JSON 형식:
     }
   } catch (e) {
     console.error("analyze-food error:", e);
-    return res.status(500).json({ error: "서버 오류", message: e.message });
+    // e.message·AI 원문은 응답에 싣지 않는다(보안 감사 P1-17) — 위 로그로만 남긴다
+    return res.status(500).json({ error: "서버 오류" });
   }
 }

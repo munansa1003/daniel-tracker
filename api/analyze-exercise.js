@@ -4,6 +4,7 @@
 
 import { checkOrigin, rateLimit } from "./_lib/security.js";
 import { requireAiAuth } from "./_lib/ai-auth.js";
+import { checkQuery, logSnippet } from "./_lib/ai-input.js";
 
 export default async function handler(req, res) {
   if (!checkOrigin(req, res)) return;
@@ -15,10 +16,10 @@ export default async function handler(req, res) {
   // 로그인 확인 — AI_ALLOWED_UIDS가 없으면 그냥 통과(기존 동작)
   if (!(await requireAiAuth(req, res))) return;
 
-  const { query } = req.body;
-  if (!query || !query.trim()) {
-    return res.status(400).json({ error: "query is required" });
-  }
+  // 입력 검사(보안 감사 P0-2) — 문자열·길이 상한. 앱이 보내는 정상 값은 그대로 통과한다.
+  const q = checkQuery((req.body || {}).query);
+  if (!q.ok) return res.status(400).json({ error: q.error });
+  const exName = q.value;
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -41,7 +42,7 @@ export default async function handler(req, res) {
             role: "user",
             content: `운동의 MET(대사당량) 계수를 분석해주세요. 반드시 아래 JSON 형식만 반환하고, 다른 텍스트는 절대 포함하지 마세요.
 
-운동: "${query.trim()}"
+운동: "${exName}"
 
 규칙:
 - 강도별로 2~3개 결과를 배열로 반환
@@ -74,11 +75,13 @@ JSON 형식 (배열):
       // 단일 객체인 경우 배열로 감싸기
       const objMatch = text.match(/\{[^}]+\}/);
       if (!objMatch) {
-        return res.status(500).json({ error: "AI 응답 파싱 실패", raw: text });
+        console.error("analyze-exercise parse fail:", logSnippet(text));
+        return res.status(500).json({ error: "AI 응답 파싱 실패" });
       }
       const single = JSON.parse(objMatch[0]);
       if (!single.n || typeof single.m !== "number") {
-        return res.status(500).json({ error: "잘못된 운동 데이터", raw: text });
+        console.error("analyze-exercise bad data:", logSnippet(text));
+        return res.status(500).json({ error: "잘못된 운동 데이터" });
       }
       return res.status(200).json({ success: true, exercises: [single] });
     }
@@ -94,7 +97,8 @@ JSON 형식 (배열):
     });
 
     if (valid.length === 0) {
-      return res.status(500).json({ error: "유효한 운동 데이터 없음", raw: text });
+      console.error("analyze-exercise no valid rows:", logSnippet(text));
+      return res.status(500).json({ error: "유효한 운동 데이터 없음" });
     }
 
     // MET 값 소수점 1자리 정리
@@ -103,6 +107,7 @@ JSON 형식 (배열):
     return res.status(200).json({ success: true, exercises: valid });
   } catch (e) {
     console.error("analyze-exercise error:", e);
-    return res.status(500).json({ error: "서버 오류", message: e.message });
+    // e.message·AI 원문은 응답에 싣지 않는다(보안 감사 P1-17) — 위 로그로만 남긴다
+    return res.status(500).json({ error: "서버 오류" });
   }
 }

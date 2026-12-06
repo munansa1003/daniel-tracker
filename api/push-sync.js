@@ -11,6 +11,10 @@
 import { checkOrigin, rateLimit } from "./_lib/security.js";
 import { kv, kvConfigured } from "./_lib/kv.js";
 import { mergePushState } from "./_lib/push-state.js";
+import { checkSubscription } from "./_lib/push-subscription.js";
+
+// state·reminders 크기 상한(보안 감사 P0-4 말미). 앱이 보내는 값은 1KB 안팎 — 넉넉히 16KB.
+const MAX_STATE_JSON = 16 * 1024;
 
 // Firebase ID 토큰 검증 — uid 사칭(타인 구독 덮어쓰기·주간 성적표 가로채기) 차단.
 // Admin SDK 없이 Google identitytoolkit(accounts:lookup)으로 서명·만료를 검증한다.
@@ -53,6 +57,22 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: "auth required" });
   }
 
+  // 구독 주소 검사(보안 감사 P0-4) — 실제 브라우저 푸시 서비스(https)만. 틀리면 아무것도 쓰지 않는다.
+  const hasSub = !!(subscription && subscription.endpoint);
+  if (hasSub) {
+    const chk = checkSubscription(subscription);
+    if (!chk.ok) {
+      console.warn("[push-sync] subscription rejected:", chk.reason);
+      return res.status(400).json({ error: "bad subscription" });
+    }
+  }
+  let stateSize = 0;
+  try { stateSize = JSON.stringify({ state: state ?? null, reminders: reminders ?? null }).length; }
+  catch { stateSize = Infinity; }
+  if (stateSize > MAX_STATE_JSON) {
+    return res.status(400).json({ error: "state too large" });
+  }
+
   try {
     // 구독 해제
     if (enabled === false) {
@@ -62,7 +82,7 @@ export default async function handler(req, res) {
     }
 
     // 구독정보(있으면) 저장 + uid 등록
-    if (subscription && subscription.endpoint) {
+    if (hasSub) {
       await kv("SET", `push:sub:${uid}`, JSON.stringify(subscription));
       await kv("SADD", "push:uids", uid);
     }
