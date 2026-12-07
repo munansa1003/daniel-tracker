@@ -47,6 +47,13 @@ function todayKST() {
   return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
+// VAPID subject(푸시 서비스가 "누가 보냈나" 연락처로 보는 값) 기본값.
+// 환경변수 VAPID_SUBJECT가 있으면 그 값을 쓴다. 없을 때만 이 값 — 예전엔 실제 메일 주소였는데
+// 저장소가 공개라 운영 앱 https 주소로 바꿨다. 형식은 RFC 8292 §2.1(mailto: 또는 https: URI)이고
+// Apple은 subject가 URL·mailto:가 아니면 BadJwtToken으로 거절한다(Apple 문서). web-push도 같은 검사를 한다.
+// localhost는 Apple이 거절하므로 쓰지 않는다. 시험: src/__tests__/vapid-subject.test.js
+export const DEFAULT_VAPID_SUBJECT = "https://daniel-tracker.vercel.app";
+
 export default async function handler(req, res) {
   // 이 엔드포인트는 구독자 전원에게 푸시를 쏜다 — 인터넷에 그대로 노출된 URL이다.
   // 옛 조건은 `if (secret && ...)`라 **CRON_SECRET이 없으면 검문 자체를 건너뛰었다**:
@@ -71,7 +78,7 @@ export default async function handler(req, res) {
 
   const pub = process.env.VITE_VAPID_PUBLIC_KEY;
   const priv = process.env.VAPID_PRIVATE_KEY;
-  const subj = process.env.VAPID_SUBJECT || "mailto:munansa@gmail.com";
+  const subj = process.env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT;
   if (!pub || !priv) return res.status(500).json({ error: "VAPID not configured" });
   if (!kvConfigured()) return res.status(500).json({ error: "KV not configured" });
   webpush.setVapidDetails(subj, pub, priv);

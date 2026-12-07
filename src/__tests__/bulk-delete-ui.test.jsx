@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 const stored = new Map();
 vi.mock("../firebase.js", () => ({ db: {}, auth: {} }));
 vi.mock("../auth.js", () => ({
-  watchAuth: (cb) => { cb({ uid: "uid-1", email: "munansa@gmail.com", displayName: "Daniel" }); return () => {}; },
+  watchAuth: (cb) => { cb({ uid: "uid-1", email: "owner@example.com", displayName: "Daniel" }); return () => {}; },
   signInWithGoogle: async () => {}, signOutUser: async () => {},
   isOwnerEmail: () => true, getIdToken: async () => "tok",
 }));

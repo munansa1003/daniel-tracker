@@ -19,7 +19,7 @@
 | 앱 이름 | Daniel Body Plan / Daniel Tracker | **Body Plan** |
 | verify-master API | 프로필 삭제용 마스터키 | 제거 (Auth가 대체) |
 
-운영자(owner) = `munansa@gmail.com` — 두 곳에 하드코딩되어 있으며 반드시 같아야 함:
+운영자(owner) = `<운영자 메일>`(실제 값은 두 파일에 있음) — 두 곳에 하드코딩되어 있으며 반드시 같아야 함:
 `src/auth.js`의 `OWNER_EMAIL`(빌드 시 `VITE_OWNER_EMAIL`로 교체 가능), `firestore.rules`의 `isOwner()`.
 
 ---
@@ -56,7 +56,7 @@ service cloud.firestore {
     function isSelf(uid) { return request.auth != null && request.auth.uid == uid; }
     function isOwner() {
       return request.auth != null
-        && request.auth.token.email == 'munansa@gmail.com'
+        && request.auth.token.email == '<운영자 메일>'
         && request.auth.token.email_verified == true;
     }
 
@@ -124,7 +124,7 @@ service cloud.firestore {
 
 ## 4. Daniel 계정 전환 (1회)
 
-8. 새 앱에서 **Google로 로그인** (`munansa@gmail.com`) — 운영자는 초대 코드 없이 자동 가입
+8. 새 앱에서 **Google로 로그인** (운영자 메일 계정) — 운영자는 초대 코드 없이 자동 가입
 9. 온보딩에서 프로필 입력 — **키 175 / 나이 42 / 목표 체지방 15** (calcTargets 입력값.
    구 구조에선 키·나이가 `_shared/profiles`에만 있어 마이그레이션이 복원 못 함 —
    여기서 잘못 넣으면 목표 K가 달라지고 반올림 경계의 과거 판정까지 흔들림)
@@ -147,7 +147,7 @@ service cloud.firestore {
 
 ## 5. Vercel 환경변수
 
-13. `VAPID_SUBJECT` = `mailto:<서비스 주소>` 로 교체 (현재 코드 폴백은 개인 이메일)
+13. `VAPID_SUBJECT` = `mailto:<서비스 주소>` 로 교체 (없으면 코드 기본값 `https://daniel-tracker.vercel.app`을 쓴다)
 14. `ADMIN_MASTER_KEY` 삭제 (verify-master API 제거됨)
 15. (선택) `FIREBASE_WEB_API_KEY` — push-sync의 ID 토큰 검증용. 미설정 시 코드의 공개 웹 키 사용
 16. (선택) `VITE_OWNER_EMAIL` — 운영자 이메일을 빌드에서 바꿀 때. **firestore.rules도 함께 수정**

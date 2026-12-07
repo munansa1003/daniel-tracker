@@ -24,8 +24,9 @@ vi.mock("../../api/_lib/kv.js", () => ({
   },
 }));
 const sendNotification = vi.fn();
+const setVapidDetails = vi.fn();
 vi.mock("web-push", () => ({
-  default: { setVapidDetails: vi.fn(), sendNotification: (...a) => sendNotification(...a) },
+  default: { setVapidDetails: (...a) => setVapidDetails(...a), sendNotification: (...a) => sendNotification(...a) },
 }));
 vi.mock("../../api/_lib/security.js", async (orig) => ({
   ...(await orig()),
@@ -48,6 +49,7 @@ beforeEach(() => {
   vi.resetModules();
   kvData = {}; kvCalls = []; kvThrowFor = null;
   sendNotification.mockReset().mockResolvedValue({});
+  setVapidDetails.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -256,5 +258,30 @@ describe("withDeadline", () => {
     await expect(withDeadline(new Promise(() => {}), 10)).rejects.toMatchObject({ code: "PUSH_DEADLINE" });
     const boom = Object.assign(new Error("gone"), { statusCode: 410 });
     await expect(withDeadline(Promise.reject(boom), 50)).rejects.toBe(boom); // 원래 오류는 그대로 전달
+  });
+});
+
+// 공개 저장소에서 실제 메일 주소를 뺀 변경 — 환경변수가 있으면 예전처럼 그 값, 없을 때만 새 기본값
+describe("cron-reminders — VAPID subject", () => {
+  const run = async () => {
+    vi.stubEnv("CRON_SECRET", "s");
+    vi.stubEnv("VITE_VAPID_PUBLIC_KEY", "pub");
+    vi.stubEnv("VAPID_PRIVATE_KEY", "priv");
+    const { default: handler } = await import("../../api/cron-reminders.js");
+    const res = makeRes();
+    await handler({ method: "GET", headers: { authorization: "Bearer s" } }, res);
+    return res;
+  };
+  it("VAPID_SUBJECT 환경변수가 있으면 그 값을 쓴다 (운영 무변경)", async () => {
+    vi.stubEnv("VAPID_SUBJECT", "mailto:ops@example.com");
+    const res = await run();
+    expect(res.statusCode).toBe(200);
+    expect(setVapidDetails).toHaveBeenCalledWith("mailto:ops@example.com", "pub", "priv");
+  });
+  it("환경변수가 없으면 운영 앱 https 주소를 쓴다", async () => {
+    vi.stubEnv("VAPID_SUBJECT", "");
+    const res = await run();
+    expect(res.statusCode).toBe(200);
+    expect(setVapidDetails).toHaveBeenCalledWith("https://daniel-tracker.vercel.app", "pub", "priv");
   });
 });

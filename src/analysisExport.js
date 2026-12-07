@@ -7,7 +7,7 @@
 // 실사용에서 "특정 날짜 이후 포함 시 빈 결과" 신고가 있었음 — 침묵 실패 금지 원칙.
 import { aggregateDay, isCalOk, adjustForDate, exFeedback, effectiveDayMode, isRestStamp, REST_K } from "./utils.js";
 import { dateInEvent, typeMeta } from "./healthEvents.js";
-import { sampleTimeLabel, isEveningSample } from "./bodyDraft.js";
+import { sampleTimeLabel, isEveningSample, earliestRuleApplies, EARLIEST_RULE_FROM } from "./bodyDraft.js";
 import { fatMassOf } from "./bodyMetrics.js";
 import { bodySummary, pickMorningDaily, fmtSigned, countNote } from "./bodySummary.js";
 import { rollingAverage } from "./bodyTrend.js";
@@ -21,6 +21,15 @@ import { rollingAverage } from "./bodyTrend.js";
      둘 다 없음           → 손입력 (표기 없음 — 과거 데이터 출력이 그대로 유지된다) */
 const bodyProvenance = (b) => (b && b.auto ? " [자동확정]" : b && b.source === "import" ? " [자동수신]" : "");
 const hasAutoBody = (list) => (list || []).some((b) => b && (b.auto || b.source === "import"));
+// "그날 가장 이른 측정" 규칙(bodyDraft.EARLIEST_RULE_FROM~)이 적용되는 날의 기록이 이 글 기간에 있는가.
+// 있을 때만 새 규칙 문구를 싣는다 — 그 전 기간만 다루는 글은 예전 문구 그대로(바이트 동일).
+const hasEarliestRuleBody = (list) => (list || []).some((b) => b && earliestRuleApplies(b.date));
+// "2026-12-08" → "2026-12-07" (새 규칙 시작 전날 — 예전 규칙 구간의 끝)
+const dayBefore = (ds) => {
+  const d = new Date(ds + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
 
 export const EXPORT_VERSION = "v2.2";
 // v2.2 (2026-12): 체성분 요약을 맨 앞에 · 일별 줄은 최근 4주만(그 전은 주간 요약) · 맨 앞 구성 안내 + 맨 끝 표시.
@@ -148,7 +157,8 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
 
     // 체성분 요약 — 맨 앞. 체중 하루 값보다 체성분 7일 평균과 주간 기울기가 진짜 지표다.
     // 앱 저장소(bodylog)는 하루 1건이다 — 같은 날 다시 재면 마지막 측정이 그날 값이 된다
-    // (bodyDraft.js 잠금·갱신 규칙). 그래서 "아침 값 고르기"는 실제 데이터에서는 거의 일어나지
+    // (bodyDraft.js 잠금·갱신 규칙. 2026-12-08~ 날짜는 반대로 가장 이른 측정이 그날 값 —
+    //  그 날의 기록이 기간에 있으면 문구도 그렇게 바뀐다). 그래서 "아침 값 고르기"는 실제 데이터에서는 거의 일어나지
     // 않는다(백업 병합 등으로 같은 날 2건이 생길 때만). 문구도 그 사실대로 적는다(감사 #122 F1).
     // 오후 측정은 고르지 않고 "(오후)"로 드러낸다.
     // 맨 뒤 "체성분 기록"은 지금처럼 모든 측정을 그대로 싣는다(원자료 보존).
@@ -166,7 +176,11 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       const pct = (v) => (f1(v) === "—" ? "—" : `${f1(v)}%`);
       const b = sm.latest;
       const t = sampleTimeLabel(b.sampleTs);
-      L.push("(기준: 하루 1건 — 앱은 같은 날 다시 재면 마지막 측정을 그날 값으로 저장한다(아침에 재고 저녁에 또 재면 저녁 값). 오후에 잰 값에는 \"(오후)\" 표시 · 7일 평균 = 그날 포함 앞 7일 측정값 평균 · 기울기 = 마지막 측정 앞 4주 측정의 직선 추세)");
+      if (hasEarliestRuleBody(weighs)) {
+        L.push(`(기준: 하루 1건 — 앱은 ${EARLIEST_RULE_FROM}부터 같은 날 여러 번 재면 가장 이른 측정을 그날 값으로 저장한다(아침에 재고 저녁에 또 재도 아침 값, 오후에만 잰 날은 그 값). 그 전 날은 마지막 측정이 그날 값(아침에 재고 저녁에 또 재면 저녁 값). 오후에 잰 값에는 \"(오후)\" 표시 · 7일 평균 = 그날 포함 앞 7일 측정값 평균 · 기울기 = 마지막 측정 앞 4주 측정의 직선 추세)`);
+      } else {
+        L.push("(기준: 하루 1건 — 앱은 같은 날 다시 재면 마지막 측정을 그날 값으로 저장한다(아침에 재고 저녁에 또 재면 저녁 값). 오후에 잰 값에는 \"(오후)\" 표시 · 7일 평균 = 그날 포함 앞 7일 측정값 평균 · 기울기 = 마지막 측정 앞 4주 측정의 직선 추세)");
+      }
       const last = [`체중 ${kg(b.weight)}`];
       if (b.muscle > 0) last.push(`골격근 ${kg(b.muscle)}`);
       if (b.fatPct > 0) last.push(`체지방 ${pct(b.fatPct)} = ${kg(b.fatMass)}`);
@@ -228,7 +242,13 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       // 측정 규칙 — 시즌 1(아침 공복 1회 고정)과 시즌 2(하루 종일 최신 채택)는 다른 규칙이다.
       // 이 줄이 없으면 두 시즌의 체중 추세를 같은 기준으로 읽어 분석이 조용히 틀린다(감사 R-04·F③).
       // 자동 수신 레코드가 실제로 있는 기간에만 붙인다 — 손입력만 있던 과거 출력은 그대로.
-      if (hasAutoBody(weighs)) {
+      // 2026-12-08~ 시즌 3(그날 가장 이른 측정)이 기간에 있으면 구간을 나눠 적는다. 과거 구간 설명은 그대로.
+      if (hasAutoBody(weighs) && hasEarliestRuleBody(weighs)) {
+        L.push(`- 체성분 측정 규칙(${EARLIEST_RULE_FROM}~): 인바디 자동 수신 · **같은 날 여러 번 재면 가장 이른 측정(보통 아침)이 그 날 값** — 저녁에 다시 재도 안 바뀐다. 오후에만 잰 날은 그 값`);
+        L.push(`  (2026-08-08~${dayBefore(EARLIEST_RULE_FROM)}에는 같은 날 여러 번 재면 마지막 측정이 그 날 값이었고, 그 전에는 오전 측정만 채택했다.`);
+        L.push("   손으로 입력·고친 값은 자동 수신이 덮지 않는다. 아래 체성분 기록의 시각을 보고 아침 공복/저녁 비공복을 구분할 것 —");
+        L.push("   저녁 측정이 섞이면 추세 기울기가 흔들려 유지칼로리 역산이 실제보다 낮게 나온다)");
+      } else if (hasAutoBody(weighs)) {
         L.push("- 체성분 측정 규칙(2026-08-08~): 인바디 자동 수신 · **같은 날 여러 번 재면 마지막 측정이 그 날 값**");
         L.push("  (그 전에는 오전 측정만 채택했다. 아래 체성분 기록의 시각을 보고 아침 공복/저녁 비공복을 구분할 것 —");
         L.push("   저녁 측정이 섞이면 추세 기울기가 흔들려 유지칼로리 역산이 실제보다 낮게 나온다)");

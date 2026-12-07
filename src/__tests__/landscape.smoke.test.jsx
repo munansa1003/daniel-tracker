@@ -7,9 +7,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 
 vi.mock("../auth.js", () => ({
-  OWNER_EMAIL: "munansa@gmail.com",
-  isOwnerEmail: (e) => e === "munansa@gmail.com",
-  watchAuth: (cb) => { cb({ uid: "auth-uid-1", email: "munansa@gmail.com", displayName: "Daniel" }); return () => {}; },
+  OWNER_EMAIL: "owner@example.com",
+  isOwnerEmail: (e) => e === "owner@example.com",
+  watchAuth: (cb) => { cb({ uid: "auth-uid-1", email: "owner@example.com", displayName: "Daniel" }); return () => {}; },
   signInWithGoogle: async () => {},
   signOutUser: async () => {},
   getIdToken: async () => null,
@@ -38,7 +38,7 @@ vi.mock("../store.js", () => {
     getCurrentUserId: () => "auth-uid-1",
     setUserId: () => {},
     logout: () => {},
-    getMembership: async () => ({ email: "munansa@gmail.com", joinedAt: "2026-07-01T00:00:00.000Z" }),
+    getMembership: async () => ({ email: "owner@example.com", joinedAt: "2026-07-01T00:00:00.000Z" }),
     joinWithInvite: async () => ({ ok: true }),
     getMigratedMark: () => null,
     getSharedFoods: async () => [],

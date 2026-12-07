@@ -15,8 +15,8 @@ const holder = vi.hoisted(() => ({
 }));
 
 vi.mock("../auth.js", () => ({
-  OWNER_EMAIL: "munansa@gmail.com",
-  isOwnerEmail: (e) => e === "munansa@gmail.com",
+  OWNER_EMAIL: "owner@example.com",
+  isOwnerEmail: (e) => e === "owner@example.com",
   watchAuth: (cb) => { cb(holder.user); return () => {}; },
   signInWithGoogle: async () => {},
   signOutUser: async () => {},
@@ -128,7 +128,7 @@ describe("인증 상태 기계 (경로 B)", () => {
   });
 
   it("운영자 이메일 + 비멤버 → 코드 없이 자동 가입 후 온보딩", async () => {
-    holder.user = { uid: "u-owner", email: "munansa@gmail.com", displayName: "Daniel" };
+    holder.user = { uid: "u-owner", email: "owner@example.com", displayName: "Daniel" };
     const { div, root } = await render();
     expect(holder.joinCalls.length).toBe(1);
     expect(holder.joinCalls[0].code).toBe(null); // 운영자는 초대 코드 없이

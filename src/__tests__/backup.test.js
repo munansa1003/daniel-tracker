@@ -102,11 +102,11 @@ describe("buildBackup — 프로필 포함", () => {
   // 앱의 user 객체는 profile + 계정 식별자(uid·email·isOwner)다. 백업 파일은 클라우드·메일로
   // 옮겨지므로 계산에 쓰이지 않는 식별자가 실리면 안 된다 — 호출측 실수도 모듈이 막는다.
   it("user 객체를 그대로 넘겨도 계정 식별자(uid·email)는 백업에 담기지 않는다", () => {
-    const asUser = { name: "다니엘", height: 178, age: 42, targetFat: 15, uid: "AbCdEf123456", email: "munansa@gmail.com", isOwner: true };
+    const asUser = { name: "다니엘", height: 178, age: 42, targetFat: 15, uid: "AbCdEf123456", email: "owner@example.com", isOwner: true };
     const b = buildBackup({ ...state, profile: asUser }, "2026-07-07T12:00:00Z");
     expect(b.data.profile).toEqual({ name: "다니엘", height: 178, age: 42, targetFat: 15 });
     const json = JSON.stringify(b);
-    expect(json).not.toContain("munansa@gmail.com");
+    expect(json).not.toContain("owner@example.com");
     expect(json).not.toContain("AbCdEf123456");
     expect(json).not.toContain("isOwner");
     expect(validateBackup(b).ok).toBe(true);
