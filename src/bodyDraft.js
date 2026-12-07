@@ -62,6 +62,8 @@ export function isEveningSample(sampleTs) {
 // 2026-08-08~ 규칙은 "같은 날 몇 번을 재든 마지막 측정이 이긴다"였다. 그래서 아침에 재고
 // 저녁에 또 재면 비공복 저녁 값이 그날 값이 되어 추세에 섞였다. 시작일부터는 반대로:
 //   · 같은 날 여러 번 → 가장 이른 측정(보통 아침)이 그날 값. 더 늦은 측정은 덮어쓰지 않는다
+//     단 체중·체지방이 다 있는 온전한 측정이 반쪽 측정(체중만 등)보다 먼저다(감사 #126 F1)
+//   · 시각 경계는 없다 — 자정 직후(00:30)에 잰 값도 그날 "가장 이른 측정"이다(감사 F11)
 //   · 더 이른 측정이 나중에 도착 → 더 이른 쪽으로 바꾼다
 //   · 오후 측정만 있는 날 → 그 값 그대로(날을 비우지 않는다)
 //   · 사람이 손으로 입력·수정한 값(auto 없음) → 지금처럼 잠금(자동이 못 덮는다)
@@ -72,11 +74,23 @@ export const EARLIEST_RULE_FROM = "2026-12-08";
 // 같은 측정을 두 경로가 따로 나른다: 애플 건강(HAE)은 분 단위로 잘라 초가 00, 인바디 클라우드는
 // 초까지 있다(08:20:00 vs 08:20:33). 1분 안의 차이는 "같은 측정"으로 보고 합친다 — 그러지 않으면
 // HAE 쪽이 몇십 초 "더 이르다"고 판정되어 클라우드가 나른 골격근·점수가 버려진다.
+// 가장자리(감사 F7): 앱은 두 시각 차이가 1분 미만이면 같은 측정, 서버는 묶음 첫 샘플에서 1분 미만.
+// 진짜 두 번 잰 것이 59초 차이면 같은 측정으로 합쳐질 수 있다(드묾).
 export const SAME_MEASUREMENT_MS = 60000;
 export const earliestRuleApplies = (date) => typeof date === "string" && date >= EARLIEST_RULE_FROM;
 const isSameMeasurement = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < SAME_MEASUREMENT_MS;
-// ts가 ref보다 "다른 측정으로서" 더 이른가(1분 이상 앞섬)
-const isClearlyEarlier = (ts, ref) => Number.isFinite(ts) && Number.isFinite(ref) && ts <= ref - SAME_MEASUREMENT_MS;
+// 온전한 측정 = 체중·체지방이 다 있음(감사 #126 F1). 반쪽 측정(체중만 등)보다 우선한다.
+const isCompleteMeasurement = (x) => !!x && x.weight > 0 && x.fatPct > 0;
+const earlyTs = (x) => (x && Number.isFinite(x.sampleTs) ? x.sampleTs : Infinity);
+// 서로 다른 두 측정 중 incoming이 cur를 대신해 그날 값이 되어야 하는가.
+//   ① 온전한 측정이 반쪽 측정을 이긴다(시각과 무관 — 06:20 체중만 → 06:23 온전한 측정이면 06:23)
+//   ② 둘 다 온전하거나 둘 다 반쪽이면 더 이른 쪽. 시각 없는 쪽은 "가장 늦음"으로 친다.
+// 같은 날·같은 측정(1분 안) 판정은 호출하는 쪽이 먼저 한다. 기기 간 합치기(store.js)도 이 함수를 쓴다.
+export function prefersMeasurement(incoming, cur) {
+  const ci = isCompleteMeasurement(incoming), cc = isCompleteMeasurement(cur);
+  if (ci !== cc) return ci;
+  return earlyTs(incoming) < earlyTs(cur);
+}
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // muscle·score는 인바디 클라우드 직수신 전용 필드 — HAE(애플 건강) 경로에는 존재하지 않는다.
@@ -95,11 +109,15 @@ function retentionCutoff(todayStr) {
 // 그날 확정 레코드에 막혀 이 측정(sampleTs)이 착지 불가인가.
 //   레코드 없음 → 착지 가능 / 수동·편집(auto 없음)·구자동(sampleTs 없음) → 잠금 /
 //   자동 확정분: 시작일 이전 날짜는 도착이 더 최신이면 갱신 허용(예전 규칙),
-//   시작일부터는 도착이 "다른 측정으로서 더 이를" 때만 갱신 허용(같은 측정·더 늦은 측정은 잠금).
-function lockedAgainst(rec, sampleTs, date) {
+//   시작일부터는 도착이 "다른 측정"이고 prefersMeasurement로 이길 때만 갱신 허용
+//   (같은 측정·더 늦은 측정·온전한 기록 앞의 반쪽 측정은 잠금). incoming은 도착한 항목·초안.
+function lockedAgainst(rec, sampleTs, date, incoming) {
   if (!rec) return false;
   if (!rec.auto || !Number.isFinite(rec.sampleTs)) return true;
-  if (earliestRuleApplies(date || rec.date)) return !isClearlyEarlier(sampleTs, rec.sampleTs);
+  if (earliestRuleApplies(date || rec.date)) {
+    if (!Number.isFinite(sampleTs) || isSameMeasurement(sampleTs, rec.sampleTs)) return true;
+    return !prefersMeasurement({ ...(incoming || {}), sampleTs }, rec);
+  }
   return !(Number.isFinite(sampleTs) && sampleTs > rec.sampleTs);
 }
 
@@ -121,7 +139,7 @@ export function mergeBodyDrafts(drafts, bodyLog, entries, { todayStr = "", disca
   // 갱신 흐름(autoConfirmDrafts)이 소비하므로 남긴다(단 도착이 더 최신일 때만 초안이 존재).
   for (const date of Object.keys(next)) {
     const ts = next[date] && next[date].sampleTs;
-    if ((cutoff && date < cutoff) || lockedAgainst(confirmed.get(date), ts, date)) { delete next[date]; changed = true; }
+    if ((cutoff && date < cutoff) || lockedAgainst(confirmed.get(date), ts, date, next[date])) { delete next[date]; changed = true; }
   }
 
   for (const entry of entries || []) {
@@ -137,7 +155,7 @@ export function mergeBodyDrafts(drafts, bodyLog, entries, { todayStr = "", disca
     if (discarded.has(`${entry.date}|${entry.sampleTs}`)) { ackKeys.push(entry.key); continue; }
 
     // 잠금(세분화): 사용자 확정분은 폐기, 자동 확정분은 더 최신일 때만 착지. 기한 밖은 정리.
-    if ((cutoff && entry.date < cutoff) || lockedAgainst(confirmed.get(entry.date), entry.sampleTs, entry.date)) { ackKeys.push(entry.key); continue; }
+    if ((cutoff && entry.date < cutoff) || lockedAgainst(confirmed.get(entry.date), entry.sampleTs, entry.date, entry)) { ackKeys.push(entry.key); continue; }
 
     const cur = next[entry.date];
     if (earliestRuleApplies(entry.date)) {
@@ -152,9 +170,9 @@ export function mergeBodyDrafts(drafts, bodyLog, entries, { todayStr = "", disca
         if (entry.receivedAt) merged.receivedAt = entry.receivedAt;
         next[entry.date] = merged;
         changed = true;
-      } else if (!cur || entry.sampleTs < curTs) {
-        // 첫 측정이거나 더 이른 측정 → 그 측정으로 바꾼다. 더 늦은 측정의 필드는 섞지 않는다
-        // (아침 체중에 저녁 골격근이 붙어 자동 확정되는 것을 막는다 — DECISIONS.md).
+      } else if (!cur || prefersMeasurement(entry, cur)) {
+        // 첫 측정이거나 이기는 측정(온전한 측정 우선, 같으면 더 이른 쪽) → 그 측정으로 바꾼다.
+        // 다른 측정의 필드는 섞지 않는다(아침 체중에 저녁 골격근이 붙어 자동 확정되는 것을 막는다 — DECISIONS.md).
         const fresh = {};
         for (const f of FIELDS) if (Number.isFinite(entry[f]) && entry[f] > 0) fresh[f] = entry[f];
         fresh.sampleTs = entry.sampleTs;
@@ -162,7 +180,7 @@ export function mergeBodyDrafts(drafts, bodyLog, entries, { todayStr = "", disca
         next[entry.date] = fresh;
         changed = true;
       }
-      // 더 늦은 측정은 착지 없이 소비 — ack만(덮어쓰지 않는다)
+      // 지는 측정(더 늦은 측정, 온전한 초안 앞의 반쪽 측정)은 착지 없이 소비 — ack만(덮어쓰지 않는다)
       ackKeys.push(entry.key);
       continue;
     }
@@ -239,7 +257,7 @@ export function autoConfirmDrafts(drafts, bodyLog) {
     const existing = byDate.get(date);
     // 그날 레코드가 있으면 — 자동 확정분이고 이 초안이 더 최신일 때만 갱신(교체). 사용자
     // 확정·편집분(auto 없음)이나 구자동(sampleTs 없음)은 잠금이라 그대로 둔다.
-    if (existing && lockedAgainst(existing, draft.sampleTs, date)) continue;
+    if (existing && lockedAgainst(existing, draft.sampleTs, date, draft)) continue;
     const rec = draftToRecord(date, draft, draft.muscle, draft.score);
     if (!rec) continue;
     const autoRec = { ...rec, auto: true };

@@ -72,10 +72,37 @@ describe("① 서버 검문소 — 한 페이로드에 아침·저녁이 같이 
 
   it("아침 측정에 없던 항목을 저녁 측정에서 끌어오지 않는다(섞지 않음)", () => {
     const p = planBodyImport(payload([
-      { date: DAY, at: "05:00:00", v: { weight_body_mass: 73.4 } },
+      { date: DAY, at: "05:00:00", v: { weight_body_mass: 73.4, body_fat_percentage: 18.5 } },
       { date: DAY, at: "19:00:00", v: PM_V },
     ]), OPTS);
-    expect(p.entries[0]).toEqual({ key: `${DAY}|${AM}|cloud`, date: DAY, sampleTs: AM, weight: 73.4 });
+    expect(p.entries[0]).toEqual({ key: `${DAY}|${AM}|cloud`, date: DAY, sampleTs: AM, weight: 73.4, fatPct: 18.5 });
+  });
+
+  // 감사 #126 F1 — 06:20 체중만(반쪽) → 06:23 온전한 측정이면 06:23이 그날 값
+  it("F1: 가장 이른 측정이 반쪽(체중만)이면 뒤의 온전한 측정을 고른다", () => {
+    const p = planBodyImport(payload([
+      { date: DAY, at: "06:20:10", v: { weight_body_mass: 73.9 } },
+      { date: DAY, at: "06:23:40", v: { weight_body_mass: 73.8, body_fat_percentage: 18.2, skeletal_muscle_mass: 35.1 } },
+    ]), OPTS);
+    expect(p.entries[0]).toEqual({ key: `${DAY}|${ts(DAY, "06:23:40")}|cloud`, date: DAY, sampleTs: ts(DAY, "06:23:40"), weight: 73.8, fatPct: 18.2, muscle: 35.1 });
+  });
+
+  it("F1: 온전한 측정이 하루에 없으면 가장 이른 반쪽 측정(날을 비우지 않음)", () => {
+    const p = planBodyImport(payload([
+      { date: DAY, at: "06:20:10", v: { weight_body_mass: 73.9 } },
+      { date: DAY, at: "19:00:00", v: { weight_body_mass: 74.6 } },
+    ]), OPTS);
+    expect(p.entries[0]).toMatchObject({ sampleTs: ts(DAY, "06:20:10"), weight: 73.9 });
+    expect(p.entries[0].fatPct).toBeUndefined();
+  });
+
+  it("F1: 온전한 측정이 둘이면 더 이른 쪽", () => {
+    const p = planBodyImport(payload([
+      { date: DAY, at: "06:20:10", v: { weight_body_mass: 73.9 } },
+      { date: DAY, at: "06:23:40", v: { weight_body_mass: 73.8, body_fat_percentage: 18.2 } },
+      { date: DAY, at: "19:00:00", v: { weight_body_mass: 74.6, body_fat_percentage: 19.4 } },
+    ]), OPTS);
+    expect(p.entries[0]).toMatchObject({ sampleTs: ts(DAY, "06:23:40"), weight: 73.8 });
   });
 
   it("시작일 이전 날짜는 예전 규칙(마지막 측정) 그대로", () => {
@@ -100,6 +127,38 @@ describe("② 앱 병합 — 초안·자동 확정", () => {
     const drafts = { [DAY]: { ...CLOUD_PM, sampleTs: PM } };
     const r = mergeBodyDrafts(drafts, [], [E(AM, { weight: 73.4, fatPct: 18.5, lbm: 59.8 }, "hae")], { todayStr: DAY });
     expect(r.drafts[DAY]).toEqual({ weight: 73.4, fatPct: 18.5, lbm: 59.8, sampleTs: AM });
+  });
+
+  it("F1: 반쪽 초안(06:20 체중만)이 먼저 있었는데 06:23 온전한 측정이 오면 → 온전한 쪽으로", () => {
+    const t1 = ts(DAY, "06:20:10"), t2 = ts(DAY, "06:23:40");
+    const drafts = { [DAY]: { weight: 73.9, sampleTs: t1 } };
+    const r = mergeBodyDrafts(drafts, [], [E(t2, { weight: 73.8, fatPct: 18.2, lbm: 61.9, muscle: 35.1 })], { todayStr: DAY });
+    expect(r.drafts[DAY]).toEqual({ weight: 73.8, fatPct: 18.2, lbm: 61.9, muscle: 35.1, sampleTs: t2 });
+  });
+
+  it("F1: 온전한 초안이 있으면 더 이른 반쪽 측정은 덮지 않는다", () => {
+    const t1 = ts(DAY, "06:20:10"), t2 = ts(DAY, "06:23:40");
+    const drafts = { [DAY]: { weight: 73.8, fatPct: 18.2, sampleTs: t2 } };
+    const r = mergeBodyDrafts(drafts, [], [E(t1, { weight: 73.9 })], { todayStr: DAY });
+    expect(r.drafts[DAY]).toEqual(drafts[DAY]);
+  });
+
+  it("F1: 반쪽 자동 확정분(체지방 없음) 뒤에 온전한 측정이 오면 바뀐다, 온전한 자동 확정분 앞의 반쪽은 잠금", () => {
+    const t1 = ts(DAY, "06:20:10"), t2 = ts(DAY, "06:23:40");
+    const half = [{ date: DAY, weight: 73.9, muscle: 35.0, fatPct: 0, score: 0, auto: true, sampleTs: t1, source: "import" }];
+    const full = { weight: 73.8, fatPct: 18.2, lbm: 61.9, muscle: 35.1, score: 82 };
+    const m = mergeBodyDrafts({}, half, [E(t2, full)], { todayStr: DAY });
+    expect(autoConfirmDrafts(m.drafts, half).bodyLog[0]).toMatchObject({ weight: 73.8, fatPct: 18.2, sampleTs: t2 });
+    const fullRec = [{ date: DAY, ...full, auto: true, sampleTs: t2, source: "import" }];
+    expect(mergeBodyDrafts({}, fullRec, [E(t1, { weight: 73.9, muscle: 35.0 })], { todayStr: DAY }).drafts[DAY]).toBeUndefined();
+  });
+
+  it("60초 경계: 59초 차이는 같은 측정(합침), 60초 차이는 다른 측정(이른 쪽 유지)", () => {
+    const a = ts(DAY, "05:00:00");
+    const same = mergeBodyDrafts({ [DAY]: { weight: 73.4, fatPct: 18.5, sampleTs: a } }, [], [E(a + 59000, { muscle: 34.1 })], { todayStr: DAY });
+    expect(same.drafts[DAY]).toMatchObject({ muscle: 34.1, sampleTs: a });
+    const diff = mergeBodyDrafts({ [DAY]: { weight: 73.4, fatPct: 18.5, sampleTs: a } }, [], [E(a + 60000, { weight: 74, fatPct: 19, muscle: 34.1 })], { todayStr: DAY });
+    expect(diff.drafts[DAY]).toEqual({ weight: 73.4, fatPct: 18.5, sampleTs: a });
   });
 
   it("한 번의 pull에 아침·저녁이 함께 와도 아침이 남는다", () => {
@@ -171,6 +230,12 @@ describe("③ 기기 간 재전송 합치기(mergeForFlush)", () => {
     expect(m[DAY].weight).toBe(73.4);
     const m2 = mergeForFlush("body-drafts", { [DAY]: { weight: 73.4, sampleTs: AM } }, { [DAY]: { weight: 74.6, sampleTs: PM } });
     expect(m2[DAY].weight).toBe(73.4);
+  });
+
+  it("F1: 기기 간 합치기도 온전한 측정이 반쪽 측정을 이긴다", () => {
+    const half = { date: DAY, weight: 73.9, muscle: 35, fatPct: 0, score: 0, auto: true, sampleTs: AM, source: "import" };
+    expect(mergeForFlush("bodylog", [half], [auto(DAY, 74.6, PM)])[0].weight).toBe(74.6);
+    expect(mergeForFlush("bodylog", [auto(DAY, 74.6, PM)], [half])[0].weight).toBe(74.6);
   });
 
   it("시작일 이전 날짜는 예전처럼 더 최신이 이긴다", () => {

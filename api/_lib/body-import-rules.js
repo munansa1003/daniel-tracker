@@ -43,7 +43,7 @@ export const MORNING_END_HOUR = 24;
 
 // ── "그날 가장 이른 측정" 규칙 (2026-12-07 사용자 결정) ──
 // 시작일부터는 B2·B3를 뒤집는다: 같은 날 여러 측정이 한 페이로드에 오면 **가장 이른 측정**만
-// 초안 후보로 낸다(인바디 클라우드는 최근 5건을 한꺼번에 나르므로 아침·저녁이 같이 온다).
+// 초안 후보로 낸다(단 체중·체지방이 다 있는 온전한 측정이 반쪽 측정보다 먼저 — 감사 #126 F1)(인바디 클라우드는 최근 5건을 한꺼번에 나르므로 아침·저녁이 같이 온다).
 // 시작일 이전 날짜는 예전 규칙(필드별 최신) 그대로 — 과거 기록의 처리 결과를 바꾸지 않는다.
 // 1분 안의 샘플은 같은 측정으로 본다(HAE는 초를 00으로 자른다). 시각 경계는 두지 않는다.
 // ⚠ 앱 병합 계층(src/bodyDraft.js)에 같은 두 값이 있다 — 둘은 같아야 한다(시험으로 고정).
@@ -94,6 +94,19 @@ function toKg(qty, units) {
   return null;
 }
 
+// 샘플 [{kind, v, ts}] → 측정 묶음 [{ ts: 묶음 첫 시각, fields: { kind: {v, ts} } }] (시각 오름차순).
+// 묶음 첫 샘플에서 SAME_MEASUREMENT_MS 안의 샘플은 같은 측정. 한 묶음 안 같은 항목은 가장 이른 값.
+function pickMeasurementGroups(samples) {
+  const sorted = [...samples].sort((a, b) => a.ts - b.ts);
+  const groups = [];
+  for (const smp of sorted) {
+    let g = groups[groups.length - 1];
+    if (!g || smp.ts - g.ts >= SAME_MEASUREMENT_MS) { g = { ts: smp.ts, fields: {} }; groups.push(g); }
+    if (!g.fields[smp.kind]) g.fields[smp.kind] = { v: smp.v, ts: smp.ts };
+  }
+  return groups;
+}
+
 /* 페이로드 → 판정 계획.
    반환: {
      entries: [{ key:"YYYY-MM-DD|sampleTs", date, sampleTs, weight?, fatPct?, lbm? }],  // 날짜별 1건
@@ -101,7 +114,8 @@ function toKg(qty, units) {
                 rejected, excluded, sourceFiltered, firstRejectReason, fatPctForm }
    }
    entries의 각 필드는 그 날짜의 "아침 창 내 최신 샘플" 값(B2·B3), sampleTs는 필드 최신치의 최대값.
-   단 EARLIEST_RULE_FROM 이후 날짜는 "그날 가장 이른 측정"의 값, sampleTs는 그 측정 시각.
+   단 EARLIEST_RULE_FROM 이후 날짜는 "체중·체지방이 다 있는 가장 이른 측정"(없으면 가장 이른
+   측정)의 값, sampleTs는 그 측정 시각.
    같은 페이로드가 다시 오면 같은 entries가 나온다(결정적) — seen 멱등의 전제. */
 export function planBodyImport(body, { cutoverDate, tzOffsetMin, source = "" }) {
   const matchedNames = [];
@@ -171,7 +185,7 @@ export function planBodyImport(body, { cutoverDate, tzOffsetMin, source = "" }) 
       // B2·B3: 날짜×필드별 최신 타임스탬프 채택 (시작일부터는 필드별 가장 이른 값 —
       // 아래 entries에서 "가장 이른 측정"에 속하지 않는 필드는 버린다)
       const f = fields[date] || (fields[date] = {});
-      if (date >= EARLIEST_RULE_FROM) { if (!f[kind] || ts < f[kind].ts) f[kind] = { v: value, ts }; }
+      if (date >= EARLIEST_RULE_FROM) (f._samples || (f._samples = [])).push({ kind, v: value, ts });
       else if (!f[kind] || ts >= f[kind].ts) f[kind] = { v: value, ts };
     }
   }
@@ -181,10 +195,15 @@ export function planBodyImport(body, { cutoverDate, tzOffsetMin, source = "" }) 
     let f = fields[date];
     let sampleTs;
     if (date >= EARLIEST_RULE_FROM) {
-      // 그날 가장 이른 측정(1분 묶음)만 남긴다. 그 측정에 없던 필드를 더 늦은 측정에서 끌어오지
-      // 않는다 — 아침 체중에 저녁 값이 섞이지 않게. 오후 측정만 있는 날은 그 측정이 남는다.
-      sampleTs = Math.min(...Object.values(f).map((x) => x.ts));
-      f = Object.fromEntries(Object.entries(f).filter(([, x]) => x.ts - sampleTs < SAME_MEASUREMENT_MS));
+      // 그날 샘플을 측정 단위(첫 샘플부터 1분 묶음)로 나누고, **체중·체지방이 다 있는 온전한
+      // 측정 중 가장 이른 것**을 고른다. 온전한 측정이 없으면 가장 이른 반쪽 측정(날을 비우지
+      // 않음). 고른 측정에 없던 필드를 다른 측정에서 끌어오지 않는다 — 아침 체중에 저녁 값이
+      // 섞이지 않게. (감사 #126 F1: 06:20 체중만 → 06:23 온전한 측정이면 06:23이 그날 값.
+      //  반쪽 측정만 먼저 보냈다가 다음 묶음에 온전한 측정이 오면 새 키로 접수된다.)
+      const groups = pickMeasurementGroups(f._samples);
+      const chosen = groups.find((g) => g.fields.weight && g.fields.fatPct) || groups[0];
+      sampleTs = chosen.ts;
+      f = chosen.fields;
     } else {
       sampleTs = Math.max(...Object.values(f).map((x) => x.ts));
     }
