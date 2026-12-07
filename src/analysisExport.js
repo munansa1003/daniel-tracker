@@ -9,7 +9,7 @@ import { aggregateDay, isCalOk, adjustForDate, exFeedback, effectiveDayMode, isR
 import { dateInEvent, typeMeta } from "./healthEvents.js";
 import { sampleTimeLabel, isEveningSample, earliestRuleApplies, EARLIEST_RULE_FROM } from "./bodyDraft.js";
 import { fatMassOf } from "./bodyMetrics.js";
-import { bodySummary, pickMorningDaily, fmtSigned } from "./bodySummary.js";
+import { bodySummary, pickMorningDaily, fmtSigned, countNote } from "./bodySummary.js";
 import { rollingAverage } from "./bodyTrend.js";
 
 /* 유입 출처 표기 (2026-08 감사 R-04).
@@ -186,7 +186,7 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       if (b.fatPct > 0) last.push(`체지방 ${pct(b.fatPct)} = ${kg(b.fatMass)}`);
       const lastEvening = isEveningSample(b.sampleTs) ? " (오후 측정 — 비공복이라 높게 나올 수 있음)" : "";
       L.push(`- 최근 측정: ${b.date}${t ? ` ${t}` : ""} · ${last.join(" · ")}${lastEvening}${sm.daysSinceLast > 0 ? ` (기간 끝 ${end}보다 ${sm.daysSinceLast}일 전)` : ""}`);
-      L.push(`- 7일 평균(${b.date.slice(5)} 기준, 측정 ${sm.avgCount}건): 체중 ${kg(sm.avg7.weight)} · 골격근 ${kg(sm.avg7.muscle)} · 체지방률 ${pct(sm.avg7.fatPct)} · 체지방량 ${kg(sm.avg7.fatMass)}`);
+      L.push(`- 7일 평균(${b.date.slice(5)} 기준, 측정 ${sm.avgCount}건${countNote(sm.avgCount, sm.avgCountBy)}): 체중 ${kg(sm.avg7.weight)} · 골격근 ${kg(sm.avg7.muscle)} · 체지방률 ${pct(sm.avg7.fatPct)} · 체지방량 ${kg(sm.avg7.fatMass)}`);
       const ch = sm.change.weight || sm.change.fatMass || sm.change.muscle;
       if (ch) {
         const d = (c) => (c ? fmtSigned(c.diff) : "—");
@@ -196,13 +196,16 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       }
       const s = sm.slope;
       if (s.weight !== null || s.fatMass !== null || s.muscle !== null) {
-        L.push(`- 주간 기울기(마지막 측정 앞 4주, 측정 ${sm.slopeCount}건, kg/주): 체중 ${fmtSigned(s.weight, 2)} · 골격근 ${fmtSigned(s.muscle, 2)} · 체지방량 ${fmtSigned(s.fatMass, 2)}`);
+        L.push(`- 주간 기울기(마지막 측정 앞 4주, 측정 ${sm.slopeCount}건${countNote(sm.slopeCount, sm.slopeCountBy)}, kg/주): 체중 ${fmtSigned(s.weight, 2)} · 골격근 ${fmtSigned(s.muscle, 2)} · 체지방량 ${fmtSigned(s.fatMass, 2)}`);
       } else {
         L.push("- 주간 기울기: 마지막 측정 앞 4주 측정이 부족(4건·14일 미만)해 계산하지 않음");
       }
       const gapLines = sm.gaps.slice(-5).map((g) => `${g.from.slice(2)}~${g.to.slice(2)} (${g.days}일)`);
       const more = sm.gaps.length > 5 ? ` 외 ${sm.gaps.length - 5}건` : "";
       L.push(`- 측정 공백(7일 이상 측정 없음): ${gapLines.length ? gapLines.join(" · ") + more : "없음"}${sm.daysSinceLast >= 7 ? ` · ⚠ 마지막 측정 뒤 ${sm.daysSinceLast}일째 측정 없음` : ""}`);
+      if (sm.skipped > 0) {
+        L.push(`- 형식이 깨진 기록 ${sm.skipped}건(날짜가 YYYY-MM-DD 아님·체중이 숫자 아님)은 요약 숫자에서 뺐다 — 맨 끝 "체성분 기록"에는 저장된 모양 그대로 있다`);
+      }
       if (sm.dupDays > 0 || sm.eveningRecent > 0) {
         const notes = [];
         if (sm.dupDays > 0) notes.push(`기록에 같은 날 2건 이상인 날 ${sm.dupDays}일(백업 병합 등) → 요약은 그중 이른 측정`);

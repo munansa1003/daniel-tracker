@@ -13,6 +13,7 @@ import { SectionHeader } from "./ui/SectionHeader.jsx";
 import { Stat } from "./ui/Stat.jsx";
 import { Ring } from "./ui/Ring.jsx";
 import { Dial } from "./ui/Dial.jsx";
+import { useMediaQuery } from "../hooks/useMediaQuery.js";
 
 const fmt = (n) => Math.round(n).toLocaleString();
 const DOW = ["일", "월", "화", "수", "목", "금", "토"];
@@ -142,6 +143,9 @@ function Timeline({ meals, exercises }) {
   );
 }
 
+// 좁은 가로 기준 — 화면 폭 640px 미만(왼쪽 메뉴 68px·여백을 빼면 기록 칸이 230px 아래로 줄어드는 폭)
+export const HOME_NARROW_QUERY = "(max-width: 639px)";
+
 export function HomeTab(props) {
   const {
     landscape, date, todayStr, mode, targetFat, allDays,
@@ -160,6 +164,10 @@ export function HomeTab(props) {
   const tone = ZONE_TONE[nc.zone.key];
   const leftText = nc.left >= 0 ? `${fmt(nc.left)} 남음` : `${fmt(-nc.left)} 초과`;
   const isToday = date === todayStr;
+  // 가로인데 폭이 좁은 화면(작은 폰 가로, 예 568px): 2열로 나누면 오른쪽 "오늘의 기록" 칸이 160px 쯤으로 좁아져
+  // 음식 이름이 글자마다 꺾였다(감사 #123 새 발견). 이때만 세로처럼 한 줄로 쌓는다. 640px 이상 가로는 예전 2열 그대로.
+  const narrowLandscape = useMediaQuery(HOME_NARROW_QUERY);
+  const twoCol = landscape && !narrowLandscape;
 
   // 모드 뱃지 = 휴식일 토글. 감량 모드에서 누르면 선택 날짜를 감량↔휴식으로 바꾼다(과거 날짜 소급 포함).
   // 유지 모드는 프리셋을 무시하므로 정적 표시. 휴식인데 운동 300 초과로 복귀 중이면 금색.
@@ -241,16 +249,16 @@ export function HomeTab(props) {
   );
 
   const records = (
-    <div className="bp-rise" style={{ marginTop: landscape ? 0 : 32, ...rise(4) }}>
+    <div className="bp-rise" style={{ marginTop: twoCol ? 0 : 32, ...rise(4) }}>
       <SectionHeader right={`식사 ${meals.length}건 · 운동 ${exercises.length}건`}>{isToday ? "오늘의 기록" : "이날의 기록"}</SectionHeader>
       <Timeline meals={meals} exercises={exercises} />
     </div>
   );
 
   return (
-    <div style={{ color: UI.text, ...(landscape ? { maxWidth: 960, margin: "0 auto" } : null) }}>
+    <div style={{ color: UI.text, ...(twoCol ? { maxWidth: 960, margin: "0 auto" } : landscape ? { maxWidth: 480, margin: "0 auto" } : null) }}>
       {banners}
-      <div style={landscape ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, alignItems: "start" } : undefined}>
+      <div style={twoCol ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, alignItems: "start" } : undefined}>
         {summary}
         {records}
       </div>

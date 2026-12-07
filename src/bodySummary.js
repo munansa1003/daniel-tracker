@@ -17,6 +17,8 @@ import { isEveningSample } from "./bodyDraft.js";
 const round1 = (v) => Math.round(v * 10) / 10;
 const round2 = (v) => Math.round(v * 100) / 100;
 const valid = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+// 날짜 칸은 "YYYY-MM-DD" 만 — "2026/12/01" 같은 모양은 날짜 계산이 NaN 이 되어 요약 평균이 전부 "—"가 됐다(감사 #122 F12)
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 // 같은 날 기록이 2건 이상이면 그날 하나만 남긴다 — 가장 이른 측정을 고른다.
 // ⚠ 앱 저장소(bodylog)는 원래 하루 1건이다(같은 날 다시 재면 마지막 측정으로 덮어씀 — bodyDraft.js.
@@ -24,12 +26,13 @@ const valid = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
 //   그래서 실제 데이터에서는 거의 고를 것이 없고, 백업 병합 등으로 같은 날 2건이 생길 때만 작동한다.
 //   요약 문구도 "아침 값"이라고 하지 않는다(감사 #122 F1). 이 함수는 저장 규칙을 바꾸지 않는다.
 // 정렬 키: sampleTs가 있으면 그 시각, 없으면 맨 뒤(+∞). 모두 시각이 없으면 목록에서 먼저 나온 것.
-// 반환: { daily: 날짜 오름차순 [{...record, fatMass}], dupDays: 2회 이상 잰 날 수 }
+// 반환: { daily: 날짜 오름차순 [{...record, fatMass}], dupDays: 2회 이상 잰 날 수,
+//        skipped: 형식이 깨져 뺀 기록 수(날짜가 YYYY-MM-DD 아님·체중이 양의 숫자 아님 — 복원·외부 기록에서만 생김, 감사 #122 F12) }
 export function pickMorningDaily(log) {
   const byDate = new Map();
-  let order = 0;
+  let order = 0, skipped = 0;
   for (const b of Array.isArray(log) ? log : []) {
-    if (!b || typeof b.date !== "string" || !valid(b.weight)) continue;
+    if (!b || typeof b.date !== "string" || !ISO_DAY.test(b.date) || !valid(b.weight)) { skipped++; continue; }
     const key = Number.isFinite(b.sampleTs) ? b.sampleTs : Infinity;
     const cur = { b, key, order: order++ };
     if (!byDate.has(b.date)) byDate.set(b.date, []);
@@ -44,7 +47,7 @@ export function pickMorningDaily(log) {
     const b = list[0].b;
     daily.push({ ...b, fatMass: fatMassOf(b.weight, b.fatPct) });
   }
-  return { daily, dupDays };
+  return { daily, dupDays, skipped };
 }
 
 // 최근 days일(마지막 측정일 포함) 안 측정값의 최소제곱 기울기 → kg/주(소수 둘째 자리).
@@ -91,7 +94,7 @@ const shiftDate = (ds, n) => new Date(Date.parse(`${ds}T12:00:00Z`) + n * 864000
 // 요약 전체. log: 기간 안 체성분 기록(정렬 무관) · endDate: 문서 기간의 마지막 날 · recentDays: 표 기간
 // · startDate: 문서 기간의 첫날(주면 기간 앞쪽 무측정도 공백으로 센다)
 export function bodySummary(log, endDate, recentDays = 28, startDate = null) {
-  const { daily, dupDays } = pickMorningDaily(log);
+  const { daily, dupDays, skipped } = pickMorningDaily(log);
   if (!daily.length) return null;
   const n = daily.length - 1;
   const latest = daily[n];
@@ -104,8 +107,15 @@ export function bodySummary(log, endDate, recentDays = 28, startDate = null) {
     slope[k] = slopePerWeek(daily, k, recentDays);
   }
   const lastNum = dayNum(latest.date);
-  const avgCount = daily.filter((b) => dayNum(b.date) > lastNum - 7).length;
-  const slopeCount = daily.filter((b) => dayNum(b.date) > lastNum - recentDays).length;
+  const avgWin = daily.filter((b) => dayNum(b.date) > lastNum - 7);
+  const slopeWin = daily.filter((b) => dayNum(b.date) > lastNum - recentDays);
+  const avgCount = avgWin.length;
+  const slopeCount = slopeWin.length;
+  // 항목별 건수(감사 #122 F3): "측정 N건"은 체중 건수다. 골격근·체지방률을 비운 날이 섞이면 그 항목은 더 적은 건수로
+  // 평균·기울기가 나온다. 숫자는 그대로 두고 건수만 따로 센다(같으면 문구도 예전 그대로).
+  const countBy = (win) => ({ muscle: win.filter((b) => valid(b.muscle)).length, fatPct: win.filter((b) => valid(b.fatPct)).length });
+  const avgCountBy = countBy(avgWin);
+  const slopeCountBy = countBy(slopeWin);
   const fromNum = dayNum(endDate) - (recentDays - 1);
   const recent = [];
   daily.forEach((b, i) => {
@@ -115,17 +125,28 @@ export function bodySummary(log, endDate, recentDays = 28, startDate = null) {
   });
   return {
     latest,
-    avg7, avgCount,
+    avg7, avgCount, avgCountBy,
     change,          // 키별 { diff, gap } | null — bodyTrend.changeSince 그대로
-    slope, slopeCount,
+    slope, slopeCount, slopeCountBy,
     recent,          // 최근 recentDays일 측정(아침 우선) + 그날 기준 7일 평균
     eveningRecent: recent.filter((r) => r.evening).length,
     daysSinceLast: dayNum(endDate) - lastNum,
     gaps: measurementGaps(daily, 7, startDate),
     dupDays,
+    skipped,
     daily,           // 주간 요약이 체중·체지방량 7일 평균을 찾을 때 쓴다
     avgs,
   };
+}
+
+// "측정 N건" 뒤에 붙일 항목별 건수 — 체중보다 적은 항목만. 다 같으면 빈 글(예전 문구 그대로).
+// 예: countNote(7, { muscle: 1, fatPct: 7 }) → " — 골격근 1건"
+export function countNote(n, by) {
+  if (!by) return "";
+  const parts = [];
+  if (by.muscle < n) parts.push(`골격근 ${by.muscle}건`);
+  if (by.fatPct < n) parts.push(`체지방 ${by.fatPct}건`);
+  return parts.length ? ` — ${parts.join("·")}` : "";
 }
 
 export const fmtSigned = (v, digits = 1) => {

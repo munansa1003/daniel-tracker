@@ -120,6 +120,27 @@ describe("push-sync — 구독 저장 전 검사", () => {
     expect(kvCalls).toContainEqual(["DEL", "push:sub:uid-1"]);
   });
 
+  // 감사 #124 F9 — 경계 시험 보강
+  it("16KB 경계: 딱 16,384자는 저장, 1자 넘으면 400", async () => {
+    const wrap = (n) => ({ state: null, reminders: { junk: "x".repeat(n) } });
+    const base = JSON.stringify({ state: null, reminders: { junk: "" } }).length;
+    let res = await call(wrap(16 * 1024 - base));
+    expect(res.statusCode).toBe(200);
+    kvCalls = [];
+    res = await call(wrap(16 * 1024 - base + 1));
+    expect(res.statusCode).toBe(400);
+    expect(kvCalls.filter(c => c[0] === "SET")).toEqual([]);
+  });
+
+  it("auth 키도 검사한다: 없음·빈 값·이상한 글자·257자 → 거절, 256자 → 통과", () => {
+    const e = "https://fcm.googleapis.com/fcm/send/x";
+    expect(checkSubscription(sub(e, { p256dh: KEYS.p256dh })).ok).toBe(false);
+    expect(checkSubscription(sub(e, { p256dh: KEYS.p256dh, auth: "" })).ok).toBe(false);
+    expect(checkSubscription(sub(e, { p256dh: KEYS.p256dh, auth: "a b" })).ok).toBe(false);
+    expect(checkSubscription(sub(e, { p256dh: KEYS.p256dh, auth: "a".repeat(257) })).ok).toBe(false);
+    expect(checkSubscription(sub(e, { p256dh: KEYS.p256dh, auth: "a".repeat(256) })).ok).toBe(true);
+  });
+
   it("state·reminders가 16KB를 넘으면 400 (쓰기 없음)", async () => {
     const res = await call({ reminders: { junk: "x".repeat(17 * 1024) } });
     expect(res.statusCode).toBe(400);

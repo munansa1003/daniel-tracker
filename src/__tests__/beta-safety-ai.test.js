@@ -262,3 +262,56 @@ describe("checkOrigin — 운영에서 허용 주소 좁히기 (P0-11)", () => {
     expect(await allowed("https://evil.example")).toBe(false);
   });
 });
+
+// ── 감사 #124 F9 — 규칙을 하나씩 빼 보면 잡히지 않던 빈틈 보강 ──
+// (감사 때 규칙 32개 중 23개만 시험이 잡았다. 아래는 나머지 규칙이 빠지면 실패한다)
+describe("시험 빈틈 보강 (감사 #124 F9)", () => {
+  it("체성분 칸의 짧은 글 경계: 32자 통과, 33자 거절", () => {
+    expect(checkBodyPayload({ current: { weight: 72 }, previous: { date: "x".repeat(32) } }).ok).toBe(true);
+    expect(checkBodyPayload({ current: { weight: 72 }, previous: { date: "x".repeat(33) } }).ok).toBe(false);
+  });
+  it("묶음 자리에 배열이 오면 거절(빈 배열도)", () => {
+    expect(checkBodyPayload({ current: { weight: 72 }, previous: [] }).ok).toBe(false);
+    expect(checkBodyPayload({ current: { weight: 72 }, dietSummary: [150, 2100, 7] }).ok).toBe(false);
+  });
+  it("current의 체중 말고 다른 칸(골격근·체지방률·점수)도 검사한다", () => {
+    for (const k of ["muscle", "fatPct", "score"]) {
+      expect(checkBodyPayload({ current: { weight: 72, [k]: "x".repeat(40) } }).ok, k).toBe(false);
+      expect(checkBodyPayload({ current: { weight: 72, [k]: true } }).ok, k).toBe(false);
+    }
+  });
+  it("사진 형식이 없으면 Anthropic에도 image/jpeg로 보낸다(검사 결과를 쓴다)", async () => {
+    stubAnthropic('[{"n":"밥","u":"1공기","g":210,"p":5,"c":65,"f":1,"k":290}]');
+    const res = makeRes();
+    await (await load("analyze-food"))(makeReq({ image: "QUJD" }), res);
+    expect(res.statusCode).toBe(200);
+    expect(anthropicCalls[0].messages[0].content[0].source.media_type).toBe("image/jpeg");
+  });
+
+  // 오류 응답 모양 전부: { error } 만 — raw(AI 원문)·message(서버 예외 글)가 다시 붙으면 실패
+  const cases = [
+    ["analyze-food 사진 파싱 실패", "analyze-food", { image: "QUJD", mediaType: "image/jpeg" }, "사진을 못 읽었어요 산문", "AI 응답 파싱 실패"],
+    ["analyze-food 영양 값 이상", "analyze-food", { query: "사과" }, '{"n":"사과","p":"많음"}', "잘못된 영양성분 데이터"],
+    ["analyze-exercise 파싱 실패", "analyze-exercise", { query: "걷기" }, "그냥 산문 답변", "AI 응답 파싱 실패"],
+    ["analyze-exercise 단일 값 이상", "analyze-exercise", { query: "걷기" }, '{"n":"걷기","m":"높음"}', "잘못된 운동 데이터"],
+  ];
+  for (const [name, route, body, aiText, error] of cases) {
+    it(`${name} → 500, 응답은 { error } 뿐`, async () => {
+      stubAnthropic(aiText);
+      const res = makeRes();
+      await (await load(route))(makeReq(body), res);
+      expect(res.statusCode).toBe(500);
+      expect(res.body).toEqual({ error });
+    });
+  }
+  for (const route of ["analyze-exercise", "analyze-body"]) {
+    it(`${route} 서버 예외 → { error: "서버 오류" } 뿐(message 없음)`, async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("내부 비밀 경로"); }));
+      const res = makeRes();
+      const body = route === "analyze-body" ? { current: { weight: 72 } } : { query: "걷기" };
+      await (await load(route))(makeReq(body), res);
+      expect(res.statusCode).toBe(500);
+      expect(res.body).toEqual({ error: "서버 오류" });
+    });
+  }
+});
