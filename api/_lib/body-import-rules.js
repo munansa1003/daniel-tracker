@@ -41,6 +41,15 @@ export const LB_TO_KG = 0.4536;
 // 병합 계층(bodyDraft.js)이 "auto 확정분은 더 최신 sampleTs로 갱신, 사용자 편집분은 잠금"으로 처리.
 export const MORNING_END_HOUR = 24;
 
+// ── "그날 가장 이른 측정" 규칙 (2026-12-07 사용자 결정) ──
+// 시작일부터는 B2·B3를 뒤집는다: 같은 날 여러 측정이 한 페이로드에 오면 **가장 이른 측정**만
+// 초안 후보로 낸다(인바디 클라우드는 최근 5건을 한꺼번에 나르므로 아침·저녁이 같이 온다).
+// 시작일 이전 날짜는 예전 규칙(필드별 최신) 그대로 — 과거 기록의 처리 결과를 바꾸지 않는다.
+// 1분 안의 샘플은 같은 측정으로 본다(HAE는 초를 00으로 자른다). 시각 경계는 두지 않는다.
+// ⚠ 앱 병합 계층(src/bodyDraft.js)에 같은 두 값이 있다 — 둘은 같아야 한다(시험으로 고정).
+export const EARLIEST_RULE_FROM = "2026-12-08";
+export const SAME_MEASUREMENT_MS = 60000;
+
 const r1 = (v) => Math.round(v * 10) / 10;
 const norm = (s) => String(s || "").trim().toLowerCase();
 
@@ -92,6 +101,7 @@ function toKg(qty, units) {
                 rejected, excluded, sourceFiltered, firstRejectReason, fatPctForm }
    }
    entries의 각 필드는 그 날짜의 "아침 창 내 최신 샘플" 값(B2·B3), sampleTs는 필드 최신치의 최대값.
+   단 EARLIEST_RULE_FROM 이후 날짜는 "그날 가장 이른 측정"의 값, sampleTs는 그 측정 시각.
    같은 페이로드가 다시 오면 같은 entries가 나온다(결정적) — seen 멱등의 전제. */
 export function planBodyImport(body, { cutoverDate, tzOffsetMin, source = "" }) {
   const matchedNames = [];
@@ -158,16 +168,26 @@ export function planBodyImport(body, { cutoverDate, tzOffsetMin, source = "" }) 
       // B7: 컷오버
       if (cutoverDate && date < cutoverDate) { reject(`컷오버(${cutoverDate}) 이전`); continue; }
 
-      // B2·B3: 날짜×필드별 최신 타임스탬프 채택
+      // B2·B3: 날짜×필드별 최신 타임스탬프 채택 (시작일부터는 필드별 가장 이른 값 —
+      // 아래 entries에서 "가장 이른 측정"에 속하지 않는 필드는 버린다)
       const f = fields[date] || (fields[date] = {});
-      if (!f[kind] || ts >= f[kind].ts) f[kind] = { v: value, ts };
+      if (date >= EARLIEST_RULE_FROM) { if (!f[kind] || ts < f[kind].ts) f[kind] = { v: value, ts }; }
+      else if (!f[kind] || ts >= f[kind].ts) f[kind] = { v: value, ts };
     }
   }
 
   // 날짜별 초안 후보 1건 (B8: 존재하는 필드만 — 부분 수신 허용)
   const entries = Object.keys(fields).sort().map((date) => {
-    const f = fields[date];
-    const sampleTs = Math.max(...Object.values(f).map((x) => x.ts));
+    let f = fields[date];
+    let sampleTs;
+    if (date >= EARLIEST_RULE_FROM) {
+      // 그날 가장 이른 측정(1분 묶음)만 남긴다. 그 측정에 없던 필드를 더 늦은 측정에서 끌어오지
+      // 않는다 — 아침 체중에 저녁 값이 섞이지 않게. 오후 측정만 있는 날은 그 측정이 남는다.
+      sampleTs = Math.min(...Object.values(f).map((x) => x.ts));
+      f = Object.fromEntries(Object.entries(f).filter(([, x]) => x.ts - sampleTs < SAME_MEASUREMENT_MS));
+    } else {
+      sampleTs = Math.max(...Object.values(f).map((x) => x.ts));
+    }
     // 사서함 키에 소스를 넣는다(2026-08 감사 R-14). HAE는 분 단위로 절삭돼 초가 00이고,
     // 클라우드는 초까지 살아 있다 — 측정 시각의 초가 정확히 00이면 두 경로의 키가 충돌해
     // 나중에 온 클라우드 항목이 "이미 접수됨"으로 막혔고, 그날 골격근·점수가 영영 유입되지

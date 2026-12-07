@@ -370,7 +370,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
   const editBody = async (idx, updated) => {
     // 사용자가 직접 편집하면 자동 갱신 대상에서 뺀다(auto·sampleTs 제거) — 손댄 값을 이후
-    // 클라우드 자동 측정이 덮지 않게(잠금). 자동 확정분만 "더 최신이면 갱신" 대상이다.
+    // 클라우드 자동 측정이 덮지 않게(잠금). 자동 확정분만 갱신 대상이다
+    // (2026-12-08~ 날짜는 "더 이른 측정이면 갱신", 그 전 날짜는 "더 최신이면 갱신" — bodyDraft.js).
     const nl = bodyLog.map((b, i) => {
       if (i !== idx) return b;
       const m = { ...b, ...updated }; delete m.auto; delete m.sampleTs; return m;

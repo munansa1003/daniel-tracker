@@ -2,6 +2,7 @@
 import { db } from "./firebase.js";
 import { doc, getDoc, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
 import { getPending, addPending, removePending, getTombstoneIds } from "./syncQueue.js";
+import { earliestRuleApplies } from "./bodyDraft.js";
 
 /* 재전송 전용 병합 (2026-08 감사 R-02) ─────────────────────────────────
    bodylog(배열)·body-drafts(맵)는 "날짜별 항목의 집합"이 문서 하나에 담긴 형태다.
@@ -12,6 +13,7 @@ import { getPending, addPending, removePending, getTombstoneIds } from "./syncQu
    합치는 규칙(같은 날짜가 양쪽에 있을 때):
      · 사람이 손댄 값(auto 없음)이 자동값을 이긴다 — 병합 계층의 잠금 철학과 같은 방향
      · 둘 다 자동이면 더 최신 측정(sampleTs)이 이긴다 — B2 규칙과 같은 방향
+       (2026-12-08~ 날짜는 반대로 더 이른 측정이 이긴다 — bodyDraft.js "그날 가장 이른 측정" 규칙)
      · 둘 다 사람 값이면 이 기기 값을 쓴다(방금 만든 것이 사용자의 최신 의도)
    tombstoned에 있는 날짜는 되살리지 않는다(사용자가 명시적으로 지운 것).
    그 외 키는 병합하지 않는다 — day 문서를 합치면 지운 끼니·운동이 되살아난다. */
@@ -19,12 +21,17 @@ export const MERGEABLE_KEYS = new Set(["bodylog", "body-drafts"]);
 
 const isAuto = (r) => !!(r && r.auto);
 const tsOf = (r) => (r && Number.isFinite(r.sampleTs) ? r.sampleTs : -Infinity);
+// 이른 규칙용 — 시각 없는 쪽은 "가장 늦음"으로 쳐서 시각 있는 측정을 밀어내지 못하게
+const earlyTsOf = (r) => (r && Number.isFinite(r.sampleTs) ? r.sampleTs : Infinity);
 
 function pickRecord(localRec, remoteRec) {
   if (!remoteRec) return localRec;
   if (!localRec) return remoteRec;
   if (isAuto(localRec) !== isAuto(remoteRec)) return isAuto(localRec) ? remoteRec : localRec; // 사람 손이 이긴다
-  if (isAuto(localRec) && isAuto(remoteRec)) return tsOf(remoteRec) > tsOf(localRec) ? remoteRec : localRec;
+  if (isAuto(localRec) && isAuto(remoteRec)) {
+    if (earliestRuleApplies(localRec.date)) return earlyTsOf(remoteRec) < earlyTsOf(localRec) ? remoteRec : localRec;
+    return tsOf(remoteRec) > tsOf(localRec) ? remoteRec : localRec;
+  }
   return localRec;
 }
 
@@ -51,7 +58,8 @@ export function mergeForFlush(key, local, remote, tombstoned = new Set()) {
   for (const [date, rec] of Object.entries(remote)) {
     if (!rec || tombstoned.has(`${date}|${rec.sampleTs}`)) continue;
     const cur = out[date];
-    if (!cur || tsOf(rec) > tsOf(cur)) out[date] = rec;
+    const wins = earliestRuleApplies(date) ? earlyTsOf(rec) < earlyTsOf(cur) : tsOf(rec) > tsOf(cur);
+    if (!cur || wins) out[date] = rec;
   }
   return out;
 }
