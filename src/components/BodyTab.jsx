@@ -17,6 +17,7 @@ import { PillButton, Chip } from "./ui/Pill.jsx";
 import { SectionHeader } from "./ui/SectionHeader.jsx";
 import { Sheet } from "./ui/Sheet.jsx";
 import { FIELD, IconButton, FieldLabel } from "./ui/Field.jsx";
+import { coachErrorText } from "../aiInput.js";
 
 export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user, goals, onSaveGoals, allDays, bodyDrafts = {}, onConfirmDraft, onDiscardDraft }) {
   const [w, setW] = useState("");
@@ -36,6 +37,8 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const [coaching, setCoaching] = useState(_cachedCoach?.text || "");
   const [coachDate, setCoachDate] = useState(_cachedCoach?.latestDate || "");
   const [coachLoading, setCoachLoading] = useState(false);
+  // 코칭 요청이 실패했을 때 한 줄 안내(예전에는 아무 말 없이 버튼만 다시 보였다 — 감사 #124 F8)
+  const [coachError, setCoachError] = useState("");
   const [showCoachToast, setShowCoachToast] = useState(false);
   const [toastChanges, setToastChanges] = useState(null);
   const [chartTab, setChartTab] = useState("weight");
@@ -135,7 +138,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   }, [prev, latest, allDays]);
 
   const fetchCoaching = async (current, previous) => {
-    setCoachLoading(true); setCoaching("");
+    setCoachLoading(true); setCoaching(""); setCoachError("");
     try {
       const res = await postAI("/api/analyze-body", {
           current: { weight: current.weight, muscle: current.muscle, fatPct: current.fatPct, score: current.score },
@@ -151,8 +154,11 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
         setCoachDate(latestDate);
         // 캐시 저장 (Firestore + localStorage)
         store.set("body-coaching", { text: data.coaching, latestDate, savedAt: new Date().toISOString() });
+      } else {
+        setCoachError(coachErrorText(res.status, data.error));
       }
-    } catch {} setCoachLoading(false);
+    } catch { setCoachError("네트워크 오류 — 온라인 상태를 확인하세요"); }
+    setCoachLoading(false);
   };
 
   const handleSave = () => {
@@ -465,6 +471,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
               </>
             : <PillButton tone="soft" onClick={() => { if (latest) fetchCoaching(latest, prev); }} style={{ width: "100%", color: UI.gold }}>AI 체성분 분석</PillButton>
         }
+        {!coachLoading && coachError && <div role="status" data-coach-error style={{ fontSize: UI.fs.sm, color: UI.warn, marginTop: 8, lineHeight: 1.5 }}>{coachError}</div>}
       </Tile>
     </div>
   );

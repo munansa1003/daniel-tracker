@@ -42,6 +42,8 @@ export function calDay({ ds, dd, todayStr, targetsByMode, dayTargetK, healthEven
     day: Number(ds.slice(8)),
     isToday,
     has: !!a && a.k > 0,
+    // 먹은 칸에 뭔가 적긴 했는지(물·블랙커피 같은 0 kcal 포함). 판정(적정·초과)에는 쓰지 않고 "기록 있음" 표시만(감사 #123 F2)
+    logged: !!a && a.k > 0 || (Array.isArray(dd?.meals) && dd.meals.length > 0),
     pP: a ? Math.min(a.p / dT.p, 1) : 0,
     pC: a ? Math.min(a.c / dT.c, 1) : 0,
     pF: a ? Math.min(a.f / dT.f, 1) : 0,
@@ -74,10 +76,10 @@ function DayCell({ info, selected, onPick }) {
   const circle = selected ? { background: UI.text, color: UI.bg, ...(over ? { boxShadow: `inset 0 0 0 2px ${UI.warn}` } : null) }
     : over ? { boxShadow: `inset 0 0 0 1.5px ${UI.warn}`, color: UI.text }
     // 채운 원은 "적정" 판정이 난 날만. 오늘은 아직 덜 먹은 날이라 판정하지 않으므로(calOk = null) 금색 테만 — 예전 달력과 같다.
-    : ok ? { background: UI.fill, color: UI.text } : { color: info.has ? UI.text : UI.muted };
+    : ok ? { background: UI.fill, color: UI.text } : { color: info.logged ? UI.text : UI.muted };
   const lit = macroDots(info);
   return (
-    <button type="button" aria-label={cellLabel(info)} aria-pressed={selected} data-day={info.ds} data-state={over ? "over" : ok ? "ok" : info.has ? "has" : "empty"}
+    <button type="button" aria-label={cellLabel(info)} aria-pressed={selected} data-day={info.ds} data-state={over ? "over" : ok ? "ok" : info.logged ? "has" : "empty"}
       onClick={() => onPick(info.ds)}
       style={{ ...btnReset, minHeight: 56, borderRadius: 16, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 5 }}>
       <span style={{ position: "relative", width: 38, height: 38, borderRadius: 19, display: "flex", alignItems: "center", justifyContent: "center", fontSize: UI.fs.md, fontWeight: info.isToday || selected ? 700 : 500, ...NUM, ...circle,
@@ -148,6 +150,10 @@ export function CalendarSheet({ open, onClose, calMonth, setCalMonth, date, toda
   );
 }
 
+// 세로 화면 제목 글자 크기 — 보통 20px, 폭 333px 미만(320 폭 폰)에서만 화면 폭의 6%(최소 18px)로 줄여
+// 가장 긴 날짜("오늘 · 12월 31일 수요일")도 "…" 없이 다 보이게 한다(감사 #123 F4). 360 폭 이상은 그대로 20px.
+export const TITLE_FS_PORTRAIT = `clamp(${UI.fs.lg + 2}px, 6vw, ${UI.fs.xl}px)`;
+
 // 맨 위 머리줄 — 상태 줄 + 큰 날짜 제목(누르면 달력 창). 오른쪽 메뉴는 App이 children으로 넘긴다.
 export function AppHeader({ appName, mode, targetFat, userName, date, todayStr, calOpen, onToggleCal, landscape, children }) {
   const status = (
@@ -158,7 +164,7 @@ export function AppHeader({ appName, mode, targetFat, userName, date, todayStr, 
   const title = (
     <button type="button" aria-expanded={calOpen} aria-haspopup="dialog" onClick={onToggleCal}
       style={{ ...btnReset, minHeight: UI.hit, maxWidth: "100%", flexShrink: landscape ? 0 : 1, display: "flex", alignItems: "center", gap: 6, textAlign: "left",
-        fontSize: landscape ? UI.fs.lg : UI.fs.xl, fontWeight: 600, letterSpacing: "-0.3px", color: UI.text, ...NUM }}>
+        fontSize: landscape ? UI.fs.lg : TITLE_FS_PORTRAIT, fontWeight: 600, letterSpacing: "-0.3px", color: UI.text, ...NUM }}>
       <span style={{ minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{date === todayStr ? "오늘 · " : ""}{longDate(date)}</span>
       <span style={{ color: UI.sub, display: "flex", flexShrink: 0 }}><Icon name={calOpen ? "up" : "down"} size={landscape ? 18 : 20} /></span>
     </button>

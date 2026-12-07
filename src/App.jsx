@@ -51,6 +51,7 @@ import { ProfileSetup } from "./components/ProfileSetup.jsx";
 import { BodyTab } from "./components/BodyTab.jsx";
 import { StatsTab } from "./components/StatsTab.jsx";
 import { ClaudeExport } from "./components/ClaudeExport.jsx";
+import { aiQueryHint } from "./aiInput.js";
 
 // 인바디 클라우드 pull의 이번 결과 표시 — 설정 카드에서 "왜 아무 일도 안 일어났는지"를
 // 사용자가 구분할 수 있게 한다(조용한 skip이 버튼 고장으로 오인된 실사용 신고 대응).
@@ -1349,6 +1350,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                   <input type="text" placeholder="음식 검색... (예: 앤티앤스 프레즐 1개)" aria-label="음식 검색" value={search} onChange={e => { setSearch(e.target.value); setAiResult(null); setAiError(""); }} style={{ ...FIELD, flex: 1 }} />
                   <IconButton icon="camera" label="사진으로 넣기" tone="solid" size={48} onClick={() => document.getElementById("photoInput").click()} />
                 </div>
+                {aiQueryHint(search) && <div role="status" data-ai-hint="food" style={{ fontSize: 12, color: UI.warn, marginTop: 6 }}>{aiQueryHint(search)}</div>}
 
                 {/* 사진 분석 모드 */}
                 {photoMode && (
@@ -1574,6 +1576,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                   <PillButton tone="soft" onClick={() => setExHour(nowHour())} style={{ color: UI.sub }}>지금</PillButton>
                 </div>
                 <input type="text" placeholder="운동 검색..." aria-label="운동 검색" value={exSearch} onChange={e => setExSearch(e.target.value)} style={{ ...FIELD, marginTop: 12 }} />
+                {aiQueryHint(exSearch) && <div role="status" data-ai-hint="exercise" style={{ fontSize: 12, color: UI.warn, marginTop: 6 }}>{aiQueryHint(exSearch)}</div>}
 
                 {filteredEx.length > 0 && (<>
                   {srcLabel("#5a9e6f", `내 DB (${filteredEx.length})`)}

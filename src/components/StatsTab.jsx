@@ -29,14 +29,19 @@ export function weekGrade(w, emptyColor = "#4a4a4a") {
 // ── 화면 부품(R5 화면 다듬기) — 그리기 전용, 값 판정 없음 ──
 // 둥근 바꾸기 버튼 줄(기간·하위 탭 공용)
 const segWrap = { display: "flex", gap: 4, background: UI.chip, borderRadius: 22, padding: 4 };
-const segBtn = (on, h = 36) => ({ flex: 1, minWidth: 0, height: h, borderRadius: h / 2, borderTop: "none", borderRight: "none", borderBottom: "none", borderLeft: "none", padding: "0 4px", fontSize: h > 32 ? UI.fs.md : UI.fs.sm, fontWeight: on ? 600 : 500, fontFamily: "inherit", cursor: "pointer", background: on ? UI.text : "transparent", color: on ? UI.bg : UI.sub, whiteSpace: "nowrap" });
+// 좁은 칸(작은 폰 가로)에서 글자가 옆 칸으로 넘치지 않게 "…"로 줄인다(감사 #123 F1)
+export const segBtn = (on, h = 36) => ({ flex: 1, minWidth: 0, height: h, borderRadius: h / 2, borderTop: "none", borderRight: "none", borderBottom: "none", borderLeft: "none", padding: 0, fontSize: h > 32 ? UI.fs.md : UI.fs.sm, fontWeight: on ? 600 : 500, fontFamily: "inherit", cursor: "pointer", background: on ? UI.text : "transparent", color: on ? UI.bg : UI.sub, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" });
 function Seg({ items, value, onPick, h, label }) {
   return (
     <div style={segWrap} role="group" aria-label={label}>
-      {items.map(([k, l]) => <button key={k} type="button" aria-pressed={value === k} onClick={() => onPick(k)} style={segBtn(value === k, h)}>{l}</button>)}
+      {items.map(([k, l]) => <button key={k} type="button" aria-pressed={value === k} title={l} onClick={() => onPick(k)} style={segBtn(value === k, h)}>{l}</button>)}
     </div>
   );
 }
+
+// 주차 점 — 보통은 지름 18px. 칸(버튼)이 좁아지면(작은 폰 가로) 점이 "칸 + 양쪽 틈 2px씩"까지만 커져
+// 이웃 점과 겹치지 않고, 점을 누르면 늘 자기 주가 골라진다(감사 #123 F1). 줄 간격(gap)은 4px.
+export const weekDot = { width: "min(18px, calc(100% + 4px))", aspectRatio: "1 / 1", flexShrink: 0 };
 
 // 성적 도장 — 등급 글자를 금색 원 안에 비스듬히 찍는다. dim = 아직 공개 전("?")·기록 없음
 function Stamp({ letter, size = 72, dim }) {
@@ -661,8 +666,8 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
               <button key={w.offset} type="button" onClick={() => setWeekOffset(w.offset)} aria-pressed={sel}
                 aria-label={`${w.dateRange} · ${w.isInProgress ? "진행 중" : w.grade.letter}`} title={`${w.dateRange} · ${w.isInProgress ? "진행 중" : w.grade.letter}`}
                 style={{ flex: "0 1 28px", minWidth: 0, height: 28, padding: 0, border: "none", background: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <span style={{ width: 18, height: 18, flexShrink: 0, borderRadius: 9, boxSizing: "border-box", background: bg,
-                  border: sel ? `2px solid ${UI.text}` : !w.hasData || w.isInProgress ? `1.5px dashed ${UI.fill}` : "none" }} />
+                <span data-week-dot style={weekDot}><span style={{ display: "block", width: "100%", height: "100%", borderRadius: "50%", boxSizing: "border-box", background: bg,
+                  border: sel ? `2px solid ${UI.text}` : !w.hasData || w.isInProgress ? `1.5px dashed ${UI.fill}` : "none" }} /></span>
               </button>
             );
           })}
