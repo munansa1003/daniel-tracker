@@ -1,0 +1,42 @@
+# 보호경로 감시 — PR 이 게이트 설비(훅·자물쇠·CI·검사 단일출처·골든·시크릿 규칙)를 건드리면 빨강.
+# pull_request_target: 이 파일의 '기본 브랜치 판'으로 돈다 → PR 이 이 검사 자체를 고쳐서 피할 수 없다.
+# PR 코드를 내려받거나 실행하지 않는다(바뀐 파일 '목록'만 API 로 읽는다) → 권한은 읽기만.
+# 목록은 new-project 표준 보호경로와 같다 (.git/ 은 PR 에 담길 수 없어 뺐다).
+# 이 저장소의 골든 시료(src/__tests__/)는 목록에 없다 — 근거를 달아 갱신하는 것이 허용된 파일이라서다.
+name: Protected paths
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 보호경로 변경 검사
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 바뀐 파일 이름 + 이름을 바꾼 경우의 옛 이름 (보호경로 밖으로 옮겨 빼는 것도 잡는다)
+          files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+          pattern='^(\.claude/hooks/|\.claude/settings(\.local)?\.json$|\.github/workflows/|scripts/check\.mjs$|\.gitleaks\.toml$|\.env$|tests/golden/)'
+          hits="$(printf '%s\n' "$files" | grep -Ei "$pattern" | sort -u || true)"
+          if [ -n "$hits" ]; then
+            echo "보호경로를 건드린 PR 입니다. 게이트 설비는 사람이 직접 반영합니다."
+            printf '%s\n' "$hits"
+            {
+              echo "### 보호경로 변경 감지"
+              printf '%s\n' "$hits" | sed 's/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "보호경로 변경 없음"
