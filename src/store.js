@@ -79,28 +79,48 @@ function bumpWriteSeq(uid, key) {
 const currentWriteSeq = (uid, key) => _writeSeq.get(seqKey(uid, key)) || 0;
 const isLatestWrite = (uid, key, seq) => currentWriteSeq(uid, key) === seq;
 
-/* ── 폰 저장 공간 부족 알림 (코드 검수 2026-12-17 #4) ─────────────────────
+/* ── 폰 저장 공간 부족 (코드 검수 2026-12-17 #4) ─────────────────────
    예전에는 localStorage.setItem 이 용량 초과로 throw 하면 store.set 이 그 자리에서 멈춰
    서버 저장도 하지 않고 화면에도 아무 말이 없었다. 이제는
-     ① 같은 키의 옛 로컬 값을 지우고 한 번 더 적어 본다(옛 값이 자리를 내줌)
-     ② 그래도 안 되면 옛 로컬 값은 지운 채(낡은 값이 나중에 재전송되지 않게) 서버 저장은 그대로 시도하고
-     ③ 화면에 알린다(window 이벤트 "dt-store-warning" — App 이 한 번 알림). */
+     ① 폰에 못 적어도 서버 저장은 그대로 시도한다
+     ② 폰의 옛 값은 **지우지 않는다** — 지우면 그 키를 읽는 쪽(자동 수신 병합 등)이 "기록 없음"으로 보고
+        서버 이력을 덮는다(교차 검수 #131 A·B). 대신 새 값을 **메모리 덧씌움(_memOverlay)**에 두고,
+        이 세션의 모든 읽기(getLocalAll·get 실패 대체·재전송)가 폰의 낡은 값 대신 이 값을 쓴다.
+        나중에 그 키를 폰에 적는 데 성공하면 덧씌움을 지운다.
+     ③ 화면 알림은 서버 저장을 **시작한 뒤에** 보낸다(window 이벤트 "dt-store-warning", 다음 틱) —
+        알림 창이 먼저 뜨면 닫기 전까지 서버 저장이 시작되지 않았다(교차 검수 F). */
 export const STORE_WARNING_EVENT = "dt-store-warning";
+const _memOverlay = new Map(); // "uid|key" → 값 (폰에 못 적은 최신 값)
 function emitStoreWarning(kind, key) {
-  try {
-    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
-      window.dispatchEvent(new CustomEvent(STORE_WARNING_EVENT, { detail: { kind, key } }));
-    }
-  } catch { /* 알림 실패는 저장을 막지 않는다 */ }
+  setTimeout(() => {
+    try {
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+        window.dispatchEvent(new CustomEvent(STORE_WARNING_EVENT, { detail: { kind, key } }));
+      }
+    } catch { /* 알림 실패는 저장을 막지 않는다 */ }
+  }, 0);
 }
 function writeLocalMirror(uid, key, value) {
-  const k = "dt_" + uid + "_" + key;
-  const json = JSON.stringify(value);
-  try { localStorage.setItem(k, json); return true; } catch { /* 아래에서 한 번 더 */ }
-  try { localStorage.removeItem(k); } catch { /* 무시 */ }
-  try { localStorage.setItem(k, json); return true; } catch { /* 공간 부족 */ }
-  emitStoreWarning("local-full", key);
-  return false;
+  try {
+    localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(value));
+    _memOverlay.delete(seqKey(uid, key));
+    return true;
+  } catch {
+    _memOverlay.set(seqKey(uid, key), value);
+    emitStoreWarning("local-full", key);
+    return false;
+  }
+}
+// 이 세션에서 그 키의 최신 값이 폰에 못 적히고 메모리에만 있는가
+export function isLocalStale(key, uid = getCurrentUserId()) {
+  return !!uid && _memOverlay.has(seqKey(uid, key));
+}
+// 시험 전용 — 메모리 덧씌움·순번 비우기
+export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); }
+// 폰 값(JSON 문자열) 대신 쓸 덧씌움 값 — 없으면 undefined
+function overlayOf(uid, key) {
+  const k = seqKey(uid, key);
+  return _memOverlay.has(k) ? _memOverlay.get(k) : undefined;
 }
 
 let _userId = null;
@@ -174,95 +194,63 @@ function serialShared(fn) {
   return p;
 }
 
-// 공용 음식 DB (모든 사용자 공유)
-export async function getSharedFoods() {
+// ── 공용 음식·운동 DB (모든 사용자 공유) ──
+// 교차 검수 #131 E: 예전에는 폰 캐시 쓰기(localStorage)가 공간 부족으로 실패하면 그 예외가 "서버 조회 실패"로
+// 처리되어 낡은 캐시 목록을 돌려줬고, 추가·삭제가 그 낡은 목록으로 서버를 덮었다. 이제
+//  · 캐시 쓰기 실패는 따로 삼킨다(서버에서 받은 목록은 그대로 돌려준다)
+//  · 추가·삭제는 **서버에서 읽은 목록**으로만 쓴다. 서버를 못 읽으면 쓰지 않고 null.
+//  · 서버 쓰기는 15초를 넘기면 실패로 본다 — 오프라인에서 setDoc 은 끝나지 않아, 줄 세운 뒤의 쓰기가
+//    모두 멈췄다(교차 검수 I).
+const SHARED_WRITE_TIMEOUT_MS = 15000;
+const cacheShared = (cacheKey, list) => { try { localStorage.setItem(cacheKey, JSON.stringify(list)); } catch { /* 캐시 실패는 무시 */ } };
+const readCachedShared = (cacheKey) => { try { const l = localStorage.getItem(cacheKey); return l ? JSON.parse(l) : []; } catch { return []; } };
+async function readSharedFromServer(docName, cacheKey) {
+  const snap = await getDoc(doc(db, "users", "_shared", "data", docName));
+  if (!snap.exists()) return null;
+  const list = snap.data().list || [];
+  cacheShared(cacheKey, list);
+  return list;
+}
+async function readSharedList(docName, cacheKey) {
   try {
-    const docRef = doc(db, "users", "_shared", "data", "shared-foods");
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      const list = snap.data().list || [];
-      localStorage.setItem("dt_shared_foods", JSON.stringify(list));
-      return list;
-    }
-    const local = localStorage.getItem("dt_shared_foods");
-    return local ? JSON.parse(local) : [];
+    const list = await readSharedFromServer(docName, cacheKey);
+    return list === null ? readCachedShared(cacheKey) : list;
   } catch (e) {
-    console.error("getSharedFoods error:", e);
-    const local = localStorage.getItem("dt_shared_foods");
-    return local ? JSON.parse(local) : [];
+    console.error(`${docName} read error:`, e);
+    return readCachedShared(cacheKey);
   }
 }
+async function writeSharedList(docName, cacheKey, change) {
+  try {
+    const current = (await readSharedFromServer(docName, cacheKey)) || [];
+    const updated = change(current);
+    if (updated === current) return current; // 바뀐 것 없음(이름 중복 등)
+    let t;
+    await Promise.race([
+      setDoc(doc(db, "users", "_shared", "data", docName), { list: updated, updatedAt: new Date().toISOString() }),
+      new Promise((_, rej) => { t = setTimeout(() => rej(new Error("timeout")), SHARED_WRITE_TIMEOUT_MS); }),
+    ]).finally(() => clearTimeout(t));
+    cacheShared(cacheKey, updated);
+    return updated;
+  } catch (e) {
+    console.error(`${docName} write error:`, e);
+    return null;
+  }
+}
+const sameShared = (a, b) => (a.n || "").trim().toLowerCase() === (b.n || "").trim().toLowerCase();
 
+export function getSharedFoods() { return readSharedList("shared-foods", "dt_shared_foods"); }
 export function addSharedFood(food) {
-  return serialShared(() => addSharedFoodNow(food));
+  return serialShared(() => writeSharedList("shared-foods", "dt_shared_foods", (cur) =>
+    cur.some(f => sameShared(f, food)) ? cur : [...cur, { ...food, addedAt: new Date().toISOString() }]));
 }
-async function addSharedFoodNow(food) {
-  try {
-    const current = await getSharedFoods();
-    // 중복 체크 (이름이 같으면 추가 안함)
-    const exists = current.some(f => f.n.trim().toLowerCase() === food.n.trim().toLowerCase());
-    if (exists) return current;
-    const updated = [...current, { ...food, addedAt: new Date().toISOString() }];
-    await setDoc(doc(db, "users", "_shared", "data", "shared-foods"), { list: updated, updatedAt: new Date().toISOString() });
-    localStorage.setItem("dt_shared_foods", JSON.stringify(updated));
-    return updated;
-  } catch (e) {
-    console.error("addSharedFood error:", e);
-    return null;
-  }
-}
-
 export function deleteSharedFood(idx) {
-  return serialShared(() => deleteSharedFoodNow(idx));
+  return serialShared(() => writeSharedList("shared-foods", "dt_shared_foods", (cur) => cur.filter((_, i) => i !== idx)));
 }
-async function deleteSharedFoodNow(idx) {
-  try {
-    const current = await getSharedFoods();
-    const updated = current.filter((_, i) => i !== idx);
-    await setDoc(doc(db, "users", "_shared", "data", "shared-foods"), { list: updated, updatedAt: new Date().toISOString() });
-    localStorage.setItem("dt_shared_foods", JSON.stringify(updated));
-    return updated;
-  } catch (e) {
-    console.error("deleteSharedFood error:", e);
-    return null;
-  }
-}
-
-// 공용 운동 DB (모든 사용자 공유)
-export async function getSharedExercises() {
-  try {
-    const docRef = doc(db, "users", "_shared", "data", "shared-exercises");
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      const list = snap.data().list || [];
-      localStorage.setItem("dt_shared_exercises", JSON.stringify(list));
-      return list;
-    }
-    const local = localStorage.getItem("dt_shared_exercises");
-    return local ? JSON.parse(local) : [];
-  } catch (e) {
-    console.error("getSharedExercises error:", e);
-    const local = localStorage.getItem("dt_shared_exercises");
-    return local ? JSON.parse(local) : [];
-  }
-}
-
+export function getSharedExercises() { return readSharedList("shared-exercises", "dt_shared_exercises"); }
 export function addSharedExercise(exercise) {
-  return serialShared(() => addSharedExerciseNow(exercise));
-}
-async function addSharedExerciseNow(exercise) {
-  try {
-    const current = await getSharedExercises();
-    const exists = current.some(e => e.n.trim().toLowerCase() === exercise.n.trim().toLowerCase());
-    if (exists) return current;
-    const updated = [...current, { ...exercise, addedAt: new Date().toISOString() }];
-    await setDoc(doc(db, "users", "_shared", "data", "shared-exercises"), { list: updated, updatedAt: new Date().toISOString() });
-    localStorage.setItem("dt_shared_exercises", JSON.stringify(updated));
-    return updated;
-  } catch (e) {
-    console.error("addSharedExercise error:", e);
-    return null;
-  }
+  return serialShared(() => writeSharedList("shared-exercises", "dt_shared_exercises", (cur) =>
+    cur.some(e => sameShared(e, exercise)) ? cur : [...cur, { ...exercise, addedAt: new Date().toISOString() }]));
 }
 
 // ── 진행 사진 (개인) ──
@@ -341,6 +329,9 @@ export function getMigratedMark() {
 }
 
 const store = {
+  // 그 키의 최신 값이 폰에 못 적히고 메모리에만 있는가(#4) — 수신함 지우기(ack)를 미룰지 판단용
+  isLocalStale(key) { return isLocalStale(key); },
+
   async get(key) {
     const uid = getCurrentUserId();
     if (!uid) return null;
@@ -362,6 +353,8 @@ const store = {
       }
       return null;
     } catch (e) {
+      const ov = overlayOf(uid, key);
+      if (ov !== undefined) return ov; // 폰에 못 적은 최신 값(#4)
       try {
         const local = localStorage.getItem("dt_" + uid + "_" + key);
         return local ? JSON.parse(local) : null;
@@ -412,11 +405,12 @@ const store = {
     let synced = 0;
     try {
       for (const key of getPending(uid)) {
-        const raw = localStorage.getItem("dt_" + uid + "_" + key);
-        if (raw === null) { removePending(uid, key); continue; } // 로컬 값이 사라졌으면 대기열만 정리
+        const ov = overlayOf(uid, key); // 폰에 못 적은 최신 값이 있으면 그것이 진실(#4)
+        const raw = ov !== undefined ? null : localStorage.getItem("dt_" + uid + "_" + key);
+        if (ov === undefined && raw === null) { removePending(uid, key); continue; } // 로컬 값이 사라졌으면 대기열만 정리
         const seqAtRead = currentWriteSeq(uid, key);
         try {
-          let value = JSON.parse(raw);
+          let value = ov !== undefined ? ov : JSON.parse(raw);
           // 집합 성격 문서(bodylog·body-drafts)는 덮어쓰지 않고 원격과 합쳐 보낸다(감사 R-02).
           // 원격 조회가 실패하면 이번 회차를 통째로 건너뛴다 — 못 읽은 채 덮으면 유실이 그대로 난다.
           if (MERGEABLE_KEYS.has(key)) {
@@ -424,11 +418,12 @@ const store = {
             if (snap.exists()) {
               value = mergeForFlush(key, value, snap.data().value, getTombstoneIds(uid, key));
               // 원격을 읽는 동안 이 키에 새 쓰기가 있었으면 합친 값으로 로컬을 덮지 않는다(새 값 보존)
-              if (isLatestWrite(uid, key, seqAtRead)) {
-                try { localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(value)); } catch { /* 용량 등 무시 */ }
-              }
+              if (isLatestWrite(uid, key, seqAtRead)) writeLocalMirror(uid, key, value);
             }
           }
+          // 원격을 읽는 사이 같은 키에 새 저장이 있었으면 이번 회차는 보내지 않는다 — 그 새 저장이 이미
+          // 최신 값을 보냈고, 여기서 옛 값을 보내면 서버를 되덮는다(교차 검수 #131 D). 대기분은 남겨 둔다.
+          if (!isLatestWrite(uid, key, seqAtRead)) continue;
           await setDoc(doc(db, "users", uid, "data", key), { value, updatedAt: new Date().toISOString() });
           // 보내는 동안 같은 키에 새 쓰기가 있었으면 대기분을 남긴다 — 그 쓰기가 실패해도 다음 회차에 다시 보낸다(#1)
           if (isLatestWrite(uid, key, seqAtRead)) removePending(uid, key);
@@ -485,6 +480,9 @@ const store = {
         }
       }
     } catch {}
+    // 폰에 못 적은 최신 값으로 덧씌운다(#4 — 낡은 폰 값으로 병합하지 않게)
+    const pre = uid + "|";
+    for (const [k, v] of _memOverlay) { if (k.startsWith(pre)) result[k.slice(pre.length)] = v; }
     return result;
   },
 
@@ -496,14 +494,19 @@ const store = {
       const colRef = collection(db, "users", uid, "data");
       const snap = await getDocs(colRef);
       const result = {};
+      // 아직 서버에 못 보낸(재전송 대기) 키는 서버 값으로 폰을 덮지 않고 폰 값을 쓴다 —
+      // 재전송은 실패하고 전체 조회만 성공하면 서버의 옛 값이 오프라인 수정을 지웠다(교차 검수 #131 H).
+      const pending = new Set(getPending(uid));
+      const localNow = pending.size ? this.getLocalAll() : {};
       snap.forEach(d => {
         const val = d.data().value;
         if (val !== undefined) {
+          if (pending.has(d.id) && localNow[d.id] !== undefined) { result[d.id] = localNow[d.id]; return; }
           result[d.id] = val;
-          // localStorage 캐시도 갱신
-          try { localStorage.setItem("dt_" + uid + "_" + d.id, JSON.stringify(val)); } catch {}
+          writeLocalMirror(uid, d.id, val); // localStorage 캐시도 갱신(못 적으면 메모리 덧씌움)
         }
       });
+      for (const k of pending) { if (result[k] === undefined && localNow[k] !== undefined) result[k] = localNow[k]; }
       return result;
     } catch (e) {
       console.error("getAllData error:", e);

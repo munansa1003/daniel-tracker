@@ -14,7 +14,7 @@ vi.mock("firebase/firestore", () => ({
   getDocs: vi.fn(),
 }));
 
-import store, { setUserId, addSharedFood, STORE_WARNING_EVENT } from "../store.js";
+import store, { setUserId, addSharedFood, STORE_WARNING_EVENT, _resetStoreMemoryForTests } from "../store.js";
 import { getPending } from "../syncQueue.js";
 import { removeCopied, copyKey, buildBodyEntry, rolloverDate } from "../recordSafety.js";
 import { kstDateOf, importSilencePush } from "../reminders.js";
@@ -23,6 +23,7 @@ const deferred = () => { let resolve, reject; const p = new Promise((res, rej) =
 
 beforeEach(() => {
   localStorage.clear();
+  _resetStoreMemoryForTests();
   setUserId("t1");
   setDocMock.mockReset();
   getDocMock.mockReset();
@@ -70,29 +71,95 @@ describe("#1 같은 키 연속 저장 — 앞의 성공이 뒤의 대기분을 �
   });
 });
 
-describe("#4 폰 저장 공간 부족", () => {
-  it("로컬 적기가 실패해도 서버 저장은 하고, 화면 알림 이벤트를 보낸다 · 낡은 로컬 값은 남기지 않는다", async () => {
-    localStorage.setItem("dt_t1_goals", JSON.stringify({ old: true }));
-    const orig = localStorage.setItem.bind(localStorage);
-    const spy = vi.spyOn(localStorage, "setItem").mockImplementation((k, v) => {
-      if (k === "dt_t1_goals") throw new DOMException("full", "QuotaExceededError");
-      return orig(k, v);
-    });
+// 특정 키만 폰에 못 적게(용량 초과) 만든다
+function fullFor(keys) {
+  const orig = localStorage.setItem.bind(localStorage);
+  return vi.spyOn(localStorage, "setItem").mockImplementation((k, v) => {
+    if (keys.includes(k)) throw new DOMException("full", "QuotaExceededError");
+    return orig(k, v);
+  });
+}
+
+describe("#4 폰 저장 공간 부족 (교차 검수 #131 A·B·F·H 반영)", () => {
+  it("서버 저장은 하고, 알림은 서버 저장을 시작한 **뒤에** 보낸다(F)", async () => {
+    const spy = fullFor(["dt_t1_goals"]);
     const seen = [];
-    const onWarn = (e) => seen.push(e.detail);
+    const onWarn = (e) => seen.push({ ...e.detail, setDocCalls: setDocMock.mock.calls.length });
     window.addEventListener(STORE_WARNING_EVENT, onWarn);
     setDocMock.mockResolvedValue();
     try {
-      const ok = await store.set("goals", { neu: true });
-      expect(ok).toBe(true);
-      expect(setDocMock).toHaveBeenCalledTimes(1);
+      const p = store.set("goals", { neu: true });
+      expect(seen).toEqual([]); // 같은 틱에 알림 창이 뜨지 않는다
+      expect(await p).toBe(true);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(seen).toEqual([{ kind: "local-full", key: "goals", setDocCalls: 1 }]);
       expect(setDocMock.mock.calls[0][1].value).toEqual({ neu: true });
-      expect(seen).toEqual([{ kind: "local-full", key: "goals" }]);
-      expect(localStorage.getItem("dt_t1_goals")).toBe(null);
     } finally {
       spy.mockRestore();
       window.removeEventListener(STORE_WARNING_EVENT, onWarn);
     }
+  });
+
+  it("A: 폰의 체성분 이력을 지우지 않고, 이 세션의 읽기는 새 값을 본다", async () => {
+    const old = [{ date: "2026-12-01", weight: 73 }, { date: "2026-12-02", weight: 72.9 }, { date: "2026-12-03", weight: 72.8 }];
+    localStorage.setItem("dt_t1_bodylog", JSON.stringify(old));
+    const neu = [...old, { date: "2026-12-04", weight: 72.7 }];
+    const spy = fullFor(["dt_t1_bodylog"]);
+    setDocMock.mockResolvedValue();
+    try {
+      await store.set("bodylog", neu);
+      expect(JSON.parse(localStorage.getItem("dt_t1_bodylog"))).toEqual(old); // 예전: null(지워짐)
+      expect(store.getLocalAll().bodylog).toEqual(neu);                       // 병합하는 쪽은 새 값을 본다
+      expect(store.isLocalStale("bodylog")).toBe(true);
+    } finally { spy.mockRestore(); }
+    // 공간이 생겨 다시 적히면 덧씌움은 풀린다
+    await store.set("bodylog", neu);
+    expect(store.isLocalStale("bodylog")).toBe(false);
+    expect(JSON.parse(localStorage.getItem("dt_t1_bodylog"))).toEqual(neu);
+  });
+
+  it("B: 공간 부족 + 서버 실패 → 예전 미전송 값과 재전송 목록이 남고, 재전송은 최신(메모리) 값을 보낸다", async () => {
+    localStorage.setItem("dt_t1_day:2026-12-04", JSON.stringify({ meals: ["밥"] }));
+    localStorage.setItem("dt_pendingSync_t1", JSON.stringify(["day:2026-12-04"]));
+    const spy = fullFor(["dt_t1_day:2026-12-04"]);
+    setDocMock.mockRejectedValueOnce(new Error("offline"));
+    try {
+      expect(await store.set("day:2026-12-04", { meals: ["밥", "국"] })).toBe(false);
+      expect(JSON.parse(localStorage.getItem("dt_t1_day:2026-12-04"))).toEqual({ meals: ["밥"] });
+      expect(JSON.parse(localStorage.getItem("dt_pendingSync_t1"))).toEqual(["day:2026-12-04"]);
+      setDocMock.mockResolvedValue();
+      await store.flushPendingSync();
+      expect(setDocMock.mock.calls.at(-1)[1].value).toEqual({ meals: ["밥", "국"] });
+    } finally { spy.mockRestore(); }
+  });
+
+  it("H: 재전송이 실패한 키는 전체 조회가 서버의 옛 값으로 폰을 덮지 않는다", async () => {
+    const { getDocs } = await import("firebase/firestore");
+    localStorage.setItem("dt_t1_goals", JSON.stringify({ w: 72 }));
+    localStorage.setItem("dt_pendingSync_t1", JSON.stringify(["goals"]));
+    getDocs.mockResolvedValueOnce({ forEach: (fn) => { fn({ id: "goals", data: () => ({ value: { w: 75 } }) }); fn({ id: "profile", data: () => ({ value: { h: 178 } }) }); } });
+    const r = await store.getAllData();
+    expect(r.goals).toEqual({ w: 72 });
+    expect(JSON.parse(localStorage.getItem("dt_t1_goals"))).toEqual({ w: 72 });
+    expect(r.profile).toEqual({ h: 178 });
+  });
+});
+
+describe("D: 재전송이 원격을 읽는 사이 고친 값은 옛 값으로 되덮이지 않는다", () => {
+  it("체중 73 → (재전송 중) 72 로 고침 → 서버 마지막 값은 72, 대기분은 남거나 해소", async () => {
+    localStorage.setItem("dt_t1_bodylog", JSON.stringify([{ date: "2026-12-04", weight: 73 }]));
+    localStorage.setItem("dt_pendingSync_t1", JSON.stringify(["bodylog"]));
+    const remote = deferred();
+    getDocMock.mockReturnValueOnce(remote.p);
+    setDocMock.mockResolvedValue();
+    const f = store.flushPendingSync();
+    await Promise.resolve();
+    await store.set("bodylog", [{ date: "2026-12-04", weight: 72 }]);
+    remote.resolve({ exists: () => true, data: () => ({ value: [] }) });
+    await f;
+    const sent = setDocMock.mock.calls.map((c) => c[1].value[0].weight);
+    expect(sent.at(-1)).toBe(72);
+    expect(sent).not.toContain(73);
   });
 });
 
@@ -103,6 +170,23 @@ describe("#6 공용 음식 목록 — 여러 개를 한꺼번에 넣어도 하�
     setDocMock.mockImplementation(async (_ref, data) => { await new Promise(r => setTimeout(r, 1)); server = data.list; });
     await Promise.all(["김밥", "라면", "만두"].map(n => addSharedFood({ n, p: 1, c: 1, f: 1, k: 10 })));
     expect(server.map(f => f.n)).toEqual(["김밥", "라면", "만두"]);
+  });
+
+  it("E: 폰 캐시가 차도 낡은 캐시로 서버를 덮지 않는다", async () => {
+    localStorage.setItem("dt_shared_foods", JSON.stringify([{ n: "옛것" }]));
+    let server = [{ n: "A" }];
+    getDocMock.mockImplementation(async () => ({ exists: () => true, data: () => ({ list: server }) }));
+    setDocMock.mockImplementation(async (_ref, data) => { server = data.list; });
+    const spy = fullFor(["dt_shared_foods"]);
+    try {
+      await addSharedFood({ n: "B" });
+      expect(server.map((f) => f.n)).toEqual(["A", "B"]);
+    } finally { spy.mockRestore(); }
+  });
+  it("E: 서버를 못 읽으면 쓰지 않는다(null)", async () => {
+    getDocMock.mockRejectedValue(new Error("offline"));
+    expect(await addSharedFood({ n: "C" })).toBe(null);
+    expect(setDocMock).not.toHaveBeenCalled();
   });
 });
 
