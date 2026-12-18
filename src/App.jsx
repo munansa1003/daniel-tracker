@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, BarChart, Bar, ComposedChart, Legend, ReferenceLine } from "recharts";
 import store, { getCurrentUserId, setUserId, logout, getMembership, joinWithInvite, getMigratedMark, getSharedFoods, addSharedFood, getSharedExercises, addSharedExercise } from "./store.js";
-import { copyKey, removeCopied, buildBodyEntry, rolloverDate } from "./recordSafety.js";
+import { copyKey, removeCopied, buildBodyEntry, rolloverDate, asManualCopy } from "./recordSafety.js";
 import { addTombstone, getTombstoneIds } from "./syncQueue.js";
 import { watchAuth, signInWithGoogle, signOutUser, isOwnerEmail, getIdToken } from "./auth.js";
 import { postAI } from "./aiApi.js";
@@ -55,6 +54,7 @@ import { BodyTab } from "./components/BodyTab.jsx";
 import { StatsTab } from "./components/StatsTab.jsx";
 import { ClaudeExport } from "./components/ClaudeExport.jsx";
 import { aiQueryHint } from "./aiInput.js";
+import { pressable } from "./components/ui/pressable.js";
 
 // 인바디 클라우드 pull의 이번 결과 표시 — 설정 카드에서 "왜 아무 일도 안 일어났는지"를
 // 사용자가 구분할 수 있게 한다(조용한 skip이 버튼 고장으로 오인된 실사용 신고 대응).
@@ -515,7 +515,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
 
   const copyExFromYesterday = (ex) => {
-    const entry = { ...ex, ts: Date.now(), hour: parseInt(exHour) || nowHour() };
+    const entry = { ...asManualCopy(ex), ts: Date.now(), hour: parseInt(exHour) || nowHour() };
     const ne = sortByHour([...exercises, entry]);
     setExercises(ne); saveDay(date, meals, ne);
   };
@@ -530,7 +530,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
   const copyAllExFromYesterday = () => {
     const fallback = parseInt(exHour) || nowHour();
-    const newEx = yesterdayData.exercises.map(e => ({ ...e, ts: Date.now(), hour: e.hour ?? fallback }));
+    const newEx = yesterdayData.exercises.map(e => ({ ...asManualCopy(e), ts: Date.now(), hour: e.hour ?? fallback }));
     const ne = sortByHour([...exercises, ...newEx]);
     setExercises(ne); saveDay(date, meals, ne);
   };
@@ -555,7 +555,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
   const addExBatch = (items, preserveTime) => {
     const fallback = parseInt(exHour) || nowHour();
-    const add = items.map(({ _idx, ...e }) => ({ ...e, ts: Date.now(), hour: preserveTime ? (e.hour ?? fallback) : fallback }));
+    const add = items.map(({ _idx, ...e }) => ({ ...asManualCopy(e), ts: Date.now(), hour: preserveTime ? (e.hour ?? fallback) : fallback }));
     const dup = copyDupCount(exercises, items, "exercise");
     const ne = sortByHour([...exercises, ...add]);
     setExercises(ne); saveDay(date, meals, ne);
@@ -840,13 +840,22 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   }), [bodyLog, user, tdeeHistory]);
   const dayTargetK = (m, ds) => dayTargets(m, ds).k;
 
+  // "나중에" 누른 제안 — 같은 보정값 제안은 7일 동안 숨긴다(코드 검수 #15). 기기 로컬(데이터 키 밖).
+  const snoozeKey = "dt_tdeeSnooze_" + (getCurrentUserId() || "");
+  const [tdeeSnooze, setTdeeSnooze] = useState(() => { try { return JSON.parse(localStorage.getItem(snoozeKey) || "null"); } catch { return null; } });
+  const snoozeTdee = (delta) => {
+    const v = { delta, until: shiftDays(today(), 7) };
+    setTdeeSnooze(v);
+    try { localStorage.setItem(snoozeKey, JSON.stringify(v)); } catch { /* 무시 — 이번 화면에서는 숨겨짐 */ }
+  };
   // 보정 제안: 켜짐 + 신뢰도 높음 + 현재 보정과 40kcal↑ 벌어질 때만
   const adaptiveProposal = useMemo(() => {
     if (!adaptiveOn || !tdeeEstimate.valid || !tdeeEstimate.confident) return null;
+    if (tdeeSnooze && tdeeSnooze.delta === tdeeEstimate.delta && today() < tdeeSnooze.until) return null;
     if (Math.abs(tdeeEstimate.delta - appAdjust) < 40) return null;
     const h = user.height || 175, a = user.age || 35;
     return { delta: tdeeEstimate.delta, current: targetsByMode[mode], proposed: calcTargets(monthWeight, h, a, mode, tdeeEstimate.delta) };
-  }, [adaptiveOn, tdeeEstimate, appAdjust, targetsByMode, mode, monthWeight, user]);
+  }, [adaptiveOn, tdeeEstimate, appAdjust, targetsByMode, mode, monthWeight, user, tdeeSnooze]);
 
   // 백그라운드 푸시(매일 밤 8시 크론)용 상태 — 크론이 KV에서 읽어 조건 판단.
   // (targetsByMode·dayTargetK 정의 이후에 위치해야 함 — weekReport가 참조)
@@ -893,7 +902,16 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const doEnablePush = () => enablePush({ state: pushState, reminders: goals.reminders });
   const doDisablePush = () => disablePush();
   // 구독돼 있으면 상태·토글 변화 시 KV 갱신(구독 없으면 no-op).
-  useEffect(() => { syncPushState({ state: pushState, reminders: goals.reminders }); }, [pushState, goals.reminders]);
+  // 내용이 같으면 다시 보내지 않는다 — pushState 는 기록을 고칠 때마다 새 객체라, 예전에는 알림과 상관없는
+  // 음식 한 줄을 고쳐도 서버로 보냈다(코드 검수 — 알림 상태 중복 전송). 앱을 켠 뒤 첫 번은 늘 보낸다
+  // (구독 정보 재등록 목적, push.js syncPushState 주석).
+  const lastPushSync = useRef(null);
+  useEffect(() => {
+    const sig = JSON.stringify([pushState, goals.reminders || null]);
+    if (sig === lastPushSync.current) return;
+    lastPushSync.current = sig;
+    syncPushState({ state: pushState, reminders: goals.reminders });
+  }, [pushState, goals.reminders]);
 
   // ── 워치 자동 가져오기(사서함): pull → 기존 saveDay 경로로 병합 → ack ──
   // 서버(검문소)는 검증·중복 차단·보관까지만. day 문서를 쓰는 주체는 앱 하나로 유지돼
@@ -1719,7 +1737,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       )}
 
       {/* 사진 입력 — 시트가 닫혀 있어도 분석 결과를 받을 수 있게 늘 붙여 둔다 */}
-      <input type="file" accept="image/*" capture="environment" id="photoInput" style={{ display: "none" }}
+      {/* capture 를 빼서 카메라·앨범 중 고를 수 있게(코드 검수 #17 — 예전에는 카메라로만 열릴 수 있었다) */}
+      <input type="file" accept="image/*" id="photoInput" style={{ display: "none" }}
         onChange={e => { if (e.target.files[0]) { analyzePhoto(e.target.files[0]); e.target.value = ""; } }} />
 
       {/* Modals */}
@@ -1745,7 +1764,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         {manageTab === "goal" && (() => {
           const TC = targetsByMode.cut, TM = targetsByMode.maintain;
           const opt = (key, on, label, t, sub, note) => (
-            <div onClick={() => saveGoals({ ...goals, mode: key })}
+            <div {...pressable(() => saveGoals({ ...goals, mode: key }))}
               style={{ display: "flex", gap: 12, alignItems: "flex-start", cursor: "pointer", padding: 14, marginBottom: 10,
                 borderRadius: 14, background: on ? "rgba(212,175,55,0.07)" : "#211f1c",
                 border: on ? "1.5px solid #5a9e6f" : "1px solid rgba(255,255,255,0.06)" }}>
@@ -1777,7 +1796,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               <div style={{ fontSize: 10, color: "#857f73", marginTop: 4, lineHeight: 1.5 }}>휴식일 도장은 감량 모드 전용 — 유지 모드에선 적용되지 않아요(유지 목표가 이미 더 여유). 도장은 보존되고, 감량 모드로 돌아오면 다시 적용됩니다.</div>
             </div>
             <div style={{ fontSize: 11, color: "#857f73", margin: "16px 0 10px" }}>실측 자동 보정</div>
-            <AdaptiveTdeeCard estimate={tdeeEstimate} adaptiveOn={adaptiveOn} currentAdjust={appAdjust} proposal={adaptiveProposal} onToggle={setAdaptiveOn} onApply={applyAdaptive} onRevert={revertAdaptive} />
+            <AdaptiveTdeeCard estimate={tdeeEstimate} adaptiveOn={adaptiveOn} currentAdjust={appAdjust} proposal={adaptiveProposal} onToggle={setAdaptiveOn} onApply={applyAdaptive} onRevert={revertAdaptive} onSnooze={snoozeTdee} />
           </>);
         })()}
 
@@ -1894,7 +1913,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               </div>
               <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#d4af37" }} />
             </div>
-            <div onClick={exportJson} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
+            <div {...pressable(exportJson)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>JSON 전체 백업</div>
                 <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>모든 기록·설정 포함 · 복원 가능한 유일한 형태</div>
@@ -1910,7 +1929,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               <input type="file" accept=".json,application/json" style={{ display: "none" }}
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) importJsonFile(f); }} />
             </label>
-            <div onClick={doBackup} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
+            <div {...pressable(doBackup)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>CSV 내보내기</div>
                 <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>엑셀 열람용 (복원 불가 · 백업 날짜에 안 셈)</div>
@@ -1926,7 +1945,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                 <div style={{ fontSize: 12, color: "#efe9de" }}>마지막 백업</div>
                 <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>{lastBackup ? `${backupDaysAgo}일 전 · ${lastBackup}` : "없음"}</div>
               </div>
-              <div onClick={() => { exportJson(); setShowManage(false); }} style={{ background: "#d4af37", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: "#161513", fontWeight: 500, cursor: "pointer" }}>백업</div>
+              <div {...pressable(() => { exportJson(); setShowManage(false); })} style={{ background: "#d4af37", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: "#161513", fontWeight: 500, cursor: "pointer" }}>백업</div>
             </div>
           </div>
           <div style={{ fontSize: 11, color: "#857f73", marginBottom: 8 }}>데이터 관리</div>
@@ -1934,13 +1953,13 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             {/* localStorage만 지우면 Firestore 사본이 다음 동기화에 그대로 되살아난다 —
                 "정리했는데 옛 분석이 그대로"가 된다(감사 R-26). 서버 사본까지 지운다.
                 오프라인이면 서버 삭제가 실패하므로 조용히 성공했다고 하지 않는다. */}
-            <div onClick={async () => {
+            <div {...pressable(async () => {
               const uid = getCurrentUserId();
               try { localStorage.removeItem("dt_" + uid + "_body-coaching"); } catch { /* 저장소 접근 불가 */ }
               const ok = await store.delete("body-coaching");   // 체성분 탭은 재진입 시 다시 읽으므로 별도 상태 초기화 불필요
               alert(ok ? "AI 코칭 캐시가 초기화되었습니다."
                        : "이 기기에서는 지웠어요. 서버 사본은 지우지 못했으니(오프라인일 수 있어요) 온라인에서 다시 시도해주세요.");
-            }} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", cursor: "pointer" }}>
+            })} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", cursor: "pointer" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>AI 분석 캐시 정리</div>
                 <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>AI 코칭 캐시 삭제 (재분석 유도)</div>
@@ -1948,7 +1967,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               <span style={{ fontSize: 11, color: "#857f73" }}>→</span>
             </div>
             {/* 자동 유입분 기간 일괄 삭제 (감사 R-19) — 미리보기 → 안전본 → 확인 → 삭제 */}
-            <div onClick={() => setBulkRange(bulkRange ? null : { start: shiftDays(today(), -13), end: today() })}
+            <div {...pressable(() => setBulkRange(bulkRange ? null : { start: shiftDays(today(), -13), end: today() }))}
               style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderTop: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>자동 수신분 일괄 삭제</div>
@@ -1997,7 +2016,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               </div>
               {/* 진행 중 가드 — 없으면 연타가 동시 요청을 만들고, force는 스로틀을 건너뛰므로
                   그대로 인바디 로그인 시도가 겹친다(감사 R-12). 체성분 카드와 동일 동작. */}
-              <div onClick={() => { if (!syncingImports) syncImports({ force: true }); }} style={{ background: "#2f2f2f", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: syncingImports ? "#857f73" : "#efe9de", cursor: syncingImports ? "default" : "pointer", flexShrink: 0 }}>{syncingImports ? "확인 중…" : "지금 확인"}</div>
+              <div {...pressable(() => { if (!syncingImports) syncImports({ force: true }); })} style={{ background: "#2f2f2f", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: syncingImports ? "#857f73" : "#efe9de", cursor: syncingImports ? "default" : "pointer", flexShrink: 0 }}>{syncingImports ? "확인 중…" : "지금 확인"}</div>
             </div>
             {(importInfo?.log || []).slice(0, 5).map((g, i, arr) => (
               <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 12px", borderBottom: i < arr.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none", fontSize: 10, fontVariantNumeric: "tabular-nums", color: "#b0a99b" }}>
@@ -2029,7 +2048,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                 )}
               </div>
               {/* 체성분 전용 '지금 확인' — 클라우드 직수신을 즉시(스로틀 무시) 당긴다. 운동 카드 버튼과 동일 동작 */}
-              <div onClick={() => { if (!syncingImports) syncImports({ force: true }); }} style={{ background: "#2f2f2f", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: syncingImports ? "#857f73" : "#efe9de", cursor: syncingImports ? "default" : "pointer", flexShrink: 0 }}>{syncingImports ? "확인 중…" : "지금 확인"}</div>
+              <div {...pressable(() => { if (!syncingImports) syncImports({ force: true }); })} style={{ background: "#2f2f2f", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: syncingImports ? "#857f73" : "#efe9de", cursor: syncingImports ? "default" : "pointer", flexShrink: 0 }}>{syncingImports ? "확인 중…" : "지금 확인"}</div>
             </div>
             {(importInfo?.bodyLog || []).slice(0, 5).map((g, i, arr) => (
               <div key={i} style={{ padding: "7px 12px", borderBottom: i < arr.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none", fontSize: 10, fontVariantNumeric: "tabular-nums", color: "#b0a99b" }}>
@@ -2113,7 +2132,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       {copyUndo && (
         <div style={{ position: "fixed", left: landscape ? "calc(50% + 34px)" : "50%", transform: "translateX(-50%)", bottom: landscape ? 24 : "calc(96px + env(safe-area-inset-bottom))", zIndex: 10000, width: "calc(100% - 32px)", maxWidth: 448, background: "#1e2a20", border: "1px solid rgba(212,175,55,0.35)", borderRadius: 12, padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", boxShadow: "0 8px 32px rgba(0,0,0,0.6)" }}>
           <span style={{ fontSize: 13, color: "#d4af37" }}>✓ {copyUndo.text}</span>
-          <span onClick={undoCopy} style={{ fontSize: 13, color: "#efe9de", fontWeight: 600, textDecoration: "underline", cursor: "pointer" }}>되돌리기</span>
+          <span {...pressable(undoCopy)} style={{ fontSize: 13, color: "#efe9de", fontWeight: 600, textDecoration: "underline", cursor: "pointer" }}>되돌리기</span>
         </div>
       )}
     </div>

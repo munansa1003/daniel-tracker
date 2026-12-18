@@ -2,6 +2,7 @@ import { useState, useRef } from "react";
 import { listProgressPhotos, saveProgressPhoto, deleteProgressPhoto } from "../store.js";
 import { UI, NUM } from "../theme.jsx";
 import { Icon } from "./ui/Icon.jsx";
+import { pressable } from "./ui/pressable.js";
 
 // 진행 사진 타임라인 — 몸 변화를 눈으로 확인(동기부여).
 // 접힌 섹션으로 시작, 펼칠 때만 Firestore에서 로드(앱 시작 성능·용량 보호).
@@ -10,6 +11,7 @@ export function ProgressPhotos({ date, bodyLog }) {
   const [open, setOpen] = useState(false);
   const [photos, setPhotos] = useState(null); // null=미로드, []=없음
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false); // 불러오기 실패 — 빈 목록과 구분(코드 검수 #16)
   const [busy, setBusy] = useState(false);
   const [viewer, setViewer] = useState(null); // 보기 중인 photo
   const fileRef = useRef(null);
@@ -17,8 +19,10 @@ export function ProgressPhotos({ date, bodyLog }) {
   const load = async () => {
     setLoading(true);
     const list = await listProgressPhotos();
-    if (list === null) { alert("사진을 불러오지 못했어요. 온라인 상태를 확인해주세요."); setPhotos([]); }
-    else setPhotos(list);
+    // 실패를 빈 목록([])으로 두면 온라인이 돌아와도 다시 펼칠 때 불러오지 않아 앱을 새로 열 때까지
+    // 빈 화면이었다(코드 검수 #16). 미로드(null)로 두고 "다시 불러오기"를 보인다.
+    if (list === null) { setLoadError(true); setPhotos(null); }
+    else { setLoadError(false); setPhotos(list); }
     setLoading(false);
   };
   const toggle = () => {
@@ -91,6 +95,11 @@ export function ProgressPhotos({ date, bodyLog }) {
         <div style={{ marginTop: 12 }}>
           {loading ? (
             <div style={{ textAlign: "center", color: UI.muted, fontSize: UI.fs.sm, padding: "14px 0" }}>불러오는 중…</div>
+          ) : loadError && photos === null ? (
+            <div style={{ textAlign: "center", color: UI.sub, fontSize: UI.fs.md, padding: "10px 0 16px", lineHeight: 1.6 }}>
+              사진을 불러오지 못했어요. 온라인 상태를 확인해 주세요.
+              <div><button type="button" onClick={load} style={{ marginTop: 8, minHeight: UI.hit, background: UI.chip, border: "none", borderRadius: 18, padding: "0 16px", color: UI.text, fontSize: UI.fs.md, fontFamily: "inherit", cursor: "pointer" }}>다시 불러오기</button></div>
+            </div>
           ) : (
             <>
               {(photos || []).length === 0 && (
@@ -127,7 +136,7 @@ export function ProgressPhotos({ date, bodyLog }) {
           <div style={{ marginTop: 14, textAlign: "center" }}>
             <div style={{ fontSize: 14, color: "#f5f5f0", fontWeight: 600, fontFamily: "monospace" }}>{viewer.date}{weightAt(viewer.date) ? ` · ${weightAt(viewer.date)}kg` : ""}</div>
             <div style={{ display: "flex", gap: 16, justifyContent: "center", marginTop: 12 }}>
-              <span onClick={(e) => { e.stopPropagation(); removePhoto(viewer); }} style={{ fontSize: 12, color: "#e05252", cursor: "pointer" }}>삭제</span>
+              <span {...pressable((e) => { e.stopPropagation(); removePhoto(viewer); })} style={{ fontSize: 12, color: "#e05252", cursor: "pointer" }}>삭제</span>
               <span style={{ fontSize: 12, color: "#8a8a8a", cursor: "pointer" }}>닫기</span>
             </div>
           </div>
