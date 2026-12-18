@@ -56,6 +56,18 @@ export function reminderPush(pending) {
   return { title: "백업이 필요해요 💾", body: `${top.days}일째 백업이 없어요. 데이터 안전을 위해 백업해주세요.`, tab: "home" };
 }
 
+/* 수신 로그 시각(ISO, 보통 UTC "Z") → KST 날짜. 코드 검수 2026-12-17 #5:
+   앞 10글자만 자르면 UTC 날짜라, KST 아침 6시(=전날 21시 UTC) 수신이 전날로 세어졌다.
+   시각이 붙은 값만 +9시간으로 옮기고, 날짜만 있는 값·읽을 수 없는 값은 예전처럼 앞 10글자. */
+export function kstDateOf(iso) {
+  const s = String(iso || "");
+  if (s.length > 10 && /^\d{4}-\d{2}-\d{2}T/.test(s)) {
+    const t = Date.parse(s);
+    if (Number.isFinite(t)) return new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+  return s.slice(0, 10);
+}
+
 /* 자동 수신 침묵 푸시 (크론 전용 — 인앱 배너는 KV 로그를 못 읽는다).
    lastExerciseAt·lastBodyAt: 수신 로그의 최신 `at`(ISO) 또는 null.
    **null은 "한 번도 들어온 적 없음"이라 침묵으로 치지 않는다** — 그 경로를 아예 안 쓰는
@@ -63,7 +75,7 @@ export function reminderPush(pending) {
    반환: 푸시 페이로드 | null */
 export function importSilencePush({ lastExerciseAt, lastBodyAt, todayStr, days = IMPORT_SILENCE_DAYS }) {
   const gapDays = (iso) => {
-    const d = String(iso || "").slice(0, 10);
+    const d = kstDateOf(iso);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
     const n = daysBetween(d, todayStr);
     return Number.isFinite(n) ? n : null;

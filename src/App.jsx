@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, BarChart, Bar, ComposedChart, Legend, ReferenceLine } from "recharts";
 import store, { getCurrentUserId, setUserId, logout, getMembership, joinWithInvite, getMigratedMark, getSharedFoods, addSharedFood, getSharedExercises, addSharedExercise } from "./store.js";
+import { copyKey, removeCopied, buildBodyEntry, rolloverDate } from "./recordSafety.js";
 import { addTombstone, getTombstoneIds } from "./syncQueue.js";
 import { watchAuth, signInWithGoogle, signOutUser, isOwnerEmail, getIdToken } from "./auth.js";
 import { postAI } from "./aiApi.js";
@@ -198,7 +199,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [yesterdayData, setYesterdayData] = useState({ meals: [], exercises: [] });
   const [dateCopyType, setDateCopyType] = useState(null); // null | "diet" | "exercise"
   const [dateCopySrc, setDateCopySrc] = useState(null);   // 복사 소스 날짜
-  const [copyUndo, setCopyUndo] = useState(null);         // { kind, prev, text } — 되돌리기 스낵바
+  const [copyUndo, setCopyUndo] = useState(null);         // { kind, date, keys, text } — 되돌리기 스낵바
   // 레거시(프로필 선택 시절) 데이터 가져오기 — 운영자 전용 (경로 B 전환 후 1회성)
   const [showMigrate, setShowMigrate] = useState(false);
   const [migrateId, setMigrateId] = useState("daniel");
@@ -294,6 +295,41 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     return () => window.removeEventListener("online", onOnline);
   }, []);
 
+  // 코드 검수 #5 — 앱을 닫지 않고 밤을 넘기면 선택 날짜가 어제에 머물렀다. 화면이 다시 보일 때와
+  // 1분마다 오늘을 확인해, "어제의 오늘"을 보고 있었으면 새 오늘로 옮기고 입력 시각도 지금으로 맞춘다.
+  // 일부러 지난 날을 열어 둔 경우는 건드리지 않는다(rolloverDate).
+  const lastTodayRef = useRef(today());
+  const dateRef = useRef(date);
+  useEffect(() => { dateRef.current = date; }, [date]);
+  useEffect(() => {
+    const check = () => {
+      const t = today();
+      const last = lastTodayRef.current;
+      if (t === last) return;
+      lastTodayRef.current = t;
+      const prev = dateRef.current;
+      const next = rolloverDate(prev, last, t);
+      if (next !== prev) { setDate(next); setMealHour(nowHour()); setExHour(nowHour()); }
+    };
+    const onVis = () => { if (document.visibilityState !== "hidden") check(); };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", check);
+    const iv = setInterval(check, 60000);
+    return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("focus", check); clearInterval(iv); };
+  }, []);
+
+  // 코드 검수 #4 — 폰 저장 공간이 차서 기록을 폰에 못 적으면 한 번 알린다(서버 저장은 계속 시도).
+  useEffect(() => {
+    let warned = false;
+    const onWarn = (ev) => {
+      if (!ev || !ev.detail || ev.detail.kind !== "local-full" || warned) return;
+      warned = true;
+      alert("폰 저장 공간이 부족해 기록을 폰에 저장하지 못했어요.\n서버 저장은 계속 시도하지만, 통신이 끊긴 상태라면 이 기록이 사라질 수 있어요.\n저장 공간을 비우거나 JSON 백업을 해 두세요.");
+    };
+    window.addEventListener("dt-store-warning", onWarn);
+    return () => window.removeEventListener("dt-store-warning", onWarn);
+  }, []);
+
   // 날짜 변경 시 allDays에서 해당 날 데이터 추출 (Firestore 호출 없음)
   useEffect(() => {
     if (!loaded) return;
@@ -364,7 +400,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
 
   const addBody = async (w, muscle, fatPct, score) => {
-    const entry = { date, weight: parseFloat(w), muscle: parseFloat(muscle) || 0, fatPct: parseFloat(fatPct) || 0, score: parseInt(score) || 0 };
+    // 같은 날 기록이 있으면 빈 칸은 그 값을 유지한다(코드 검수 #3 — 체중만 다시 적으면 골격근·체지방이 0 이 되던 것)
+    const entry = buildBodyEntry(date, bodyLog.find(b => b.date === date), w, muscle, fatPct, score);
     const nl = [...bodyLog.filter(b => b.date !== date), entry].sort((a, b) => a.date.localeCompare(b.date));
     setBodyLog(nl); await store.set("bodylog", nl);
   };
@@ -510,26 +547,38 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const fallback = parseInt(mealHour) || nowHour();
     const add = items.map(({ _idx, ...m }) => ({ ...m, ts: Date.now(), hour: preserveTime ? (m.hour ?? fallback) : fallback }));
     const dup = copyDupCount(meals, items, "diet");
-    const prev = meals;
     const nm = sortByHour([...meals, ...add]);
     setMeals(nm); saveDay(date, nm, exercises);
-    setCopyUndo({ kind: "diet", prev, text: copyToastText(items, dup) });
+    setCopyUndo({ kind: "diet", date, keys: add.map(copyKey), text: copyToastText(items, dup) });
   };
   const addExBatch = (items, preserveTime) => {
     const fallback = parseInt(exHour) || nowHour();
     const add = items.map(({ _idx, ...e }) => ({ ...e, ts: Date.now(), hour: preserveTime ? (e.hour ?? fallback) : fallback }));
     const dup = copyDupCount(exercises, items, "exercise");
-    const prev = exercises;
     const ne = sortByHour([...exercises, ...add]);
     setExercises(ne); saveDay(date, meals, ne);
-    setCopyUndo({ kind: "exercise", prev, text: copyToastText(items, dup) });
+    setCopyUndo({ kind: "exercise", date, keys: add.map(copyKey), text: copyToastText(items, dup) });
   };
   const copyDateItem = (it) => (dateCopyType === "diet" ? addMealsBatch([it], false) : addExBatch([it], false));
   const copyDateGroup = (its) => (dateCopyType === "diet" ? addMealsBatch(its, true) : addExBatch(its, true));
   const undoCopy = () => {
     if (!copyUndo) return;
-    if (copyUndo.kind === "diet") { setMeals(copyUndo.prev); saveDay(date, copyUndo.prev, exercises); }
-    else { setExercises(copyUndo.prev); saveDay(date, meals, copyUndo.prev); }
+    // 코드 검수 #2 — 복사한 **그 날짜**에서 복사로 넣은 항목만 뺀다. 지금 보는 날짜가 달라도
+    // 그 날을 덮지 않는다. 보고 있는 날이면 화면 목록(meals·exercises)이 가장 최신이다.
+    const d = copyUndo.date || date;
+    const onScreen = d === date;
+    const cur = allDays[d] || {};
+    const dm = onScreen ? meals : (cur.meals || []);
+    const de = onScreen ? exercises : (cur.exercises || []);
+    if (copyUndo.kind === "diet") {
+      const nm = removeCopied(dm, copyUndo.keys);
+      if (onScreen) setMeals(nm);
+      saveDay(d, nm, de);
+    } else {
+      const ne = removeCopied(de, copyUndo.keys);
+      if (onScreen) setExercises(ne);
+      saveDay(d, dm, ne);
+    }
     setCopyUndo(null);
   };
   // 되돌리기 스낵바 6초 후 자동 사라짐

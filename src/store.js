@@ -64,6 +64,45 @@ export function mergeForFlush(key, local, remote, tombstoned = new Set()) {
   return out;
 }
 
+/* ── 같은 키 연속 쓰기 순번 (코드 검수 2026-12-17 #1) ─────────────────────
+   store.set 은 서버 응답을 기다리는 동안 같은 키에 또 쓰일 수 있다(음식을 빠르게 이어 넣기).
+   예전에는 먼저 끝난 쓰기가 대기열에서 키를 지워, 뒤의 쓰기가 실패하면 재전송 목록이 비었다.
+   키마다 순번을 세고 "내가 마지막 쓰기일 때만" 대기분을 지운다. 메모리에만 둔다 —
+   새로 연 앱에는 전송 중인 쓰기가 없으므로 순번이 필요 없다. */
+const _writeSeq = new Map();
+const seqKey = (uid, key) => uid + "|" + key;
+function bumpWriteSeq(uid, key) {
+  const n = (_writeSeq.get(seqKey(uid, key)) || 0) + 1;
+  _writeSeq.set(seqKey(uid, key), n);
+  return n;
+}
+const currentWriteSeq = (uid, key) => _writeSeq.get(seqKey(uid, key)) || 0;
+const isLatestWrite = (uid, key, seq) => currentWriteSeq(uid, key) === seq;
+
+/* ── 폰 저장 공간 부족 알림 (코드 검수 2026-12-17 #4) ─────────────────────
+   예전에는 localStorage.setItem 이 용량 초과로 throw 하면 store.set 이 그 자리에서 멈춰
+   서버 저장도 하지 않고 화면에도 아무 말이 없었다. 이제는
+     ① 같은 키의 옛 로컬 값을 지우고 한 번 더 적어 본다(옛 값이 자리를 내줌)
+     ② 그래도 안 되면 옛 로컬 값은 지운 채(낡은 값이 나중에 재전송되지 않게) 서버 저장은 그대로 시도하고
+     ③ 화면에 알린다(window 이벤트 "dt-store-warning" — App 이 한 번 알림). */
+export const STORE_WARNING_EVENT = "dt-store-warning";
+function emitStoreWarning(kind, key) {
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent(STORE_WARNING_EVENT, { detail: { kind, key } }));
+    }
+  } catch { /* 알림 실패는 저장을 막지 않는다 */ }
+}
+function writeLocalMirror(uid, key, value) {
+  const k = "dt_" + uid + "_" + key;
+  const json = JSON.stringify(value);
+  try { localStorage.setItem(k, json); return true; } catch { /* 아래에서 한 번 더 */ }
+  try { localStorage.removeItem(k); } catch { /* 무시 */ }
+  try { localStorage.setItem(k, json); return true; } catch { /* 공간 부족 */ }
+  emitStoreWarning("local-full", key);
+  return false;
+}
+
 let _userId = null;
 
 export function setUserId(id) {
@@ -125,6 +164,16 @@ export async function joinWithInvite(code, email) {
   }
 }
 
+/* 공용 목록 쓰기 줄 세우기 (코드 검수 2026-12-17 #6) — 공용 목록은 "읽고 → 한 줄 붙여 → 통째로 쓰기"라
+   사진 한 장의 음식 여러 개를 동시에 넣으면 서로의 결과를 덮어 일부가 빠졌다. 이 기기 안의 쓰기를
+   하나씩 차례로 처리한다. 앞의 쓰기가 실패해도 뒤의 쓰기는 진행한다. */
+let _sharedChain = Promise.resolve();
+function serialShared(fn) {
+  const p = _sharedChain.then(fn, fn);
+  _sharedChain = p.then(() => {}, () => {});
+  return p;
+}
+
 // 공용 음식 DB (모든 사용자 공유)
 export async function getSharedFoods() {
   try {
@@ -144,7 +193,10 @@ export async function getSharedFoods() {
   }
 }
 
-export async function addSharedFood(food) {
+export function addSharedFood(food) {
+  return serialShared(() => addSharedFoodNow(food));
+}
+async function addSharedFoodNow(food) {
   try {
     const current = await getSharedFoods();
     // 중복 체크 (이름이 같으면 추가 안함)
@@ -160,7 +212,10 @@ export async function addSharedFood(food) {
   }
 }
 
-export async function deleteSharedFood(idx) {
+export function deleteSharedFood(idx) {
+  return serialShared(() => deleteSharedFoodNow(idx));
+}
+async function deleteSharedFoodNow(idx) {
   try {
     const current = await getSharedFoods();
     const updated = current.filter((_, i) => i !== idx);
@@ -192,7 +247,10 @@ export async function getSharedExercises() {
   }
 }
 
-export async function addSharedExercise(exercise) {
+export function addSharedExercise(exercise) {
+  return serialShared(() => addSharedExerciseNow(exercise));
+}
+async function addSharedExerciseNow(exercise) {
   try {
     const current = await getSharedExercises();
     const exists = current.some(e => e.n.trim().toLowerCase() === exercise.n.trim().toLowerCase());
@@ -318,11 +376,15 @@ const store = {
     // reject가 아니라 '무한 대기'시킨다. await 뒤에 두면 오프라인 중 앱 종료 시
     // 로컬 기록·큐 등록이 모두 증발해 그 항목이 유실된다. 성공하면 바로 아래서
     // 대기분을 해소하므로 순서 변경의 부작용은 없다(같은 값 기록, last-write-wins).
-    localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(value));
+    const mySeq = bumpWriteSeq(uid, key);
+    writeLocalMirror(uid, key, value);
     addPending(uid, key);
     try {
       await setDoc(doc(db, "users", uid, "data", key), { value, updatedAt: new Date().toISOString() });
-      removePending(uid, key); // 서버 반영 확인 → 대기분 해소
+      // 서버 반영 확인 → 대기분 해소. 단, 그 사이 같은 키를 다시 쓴 적이 있으면 지우지 않는다
+      // (코드 검수 2026-12-17 #1: 밥 저장 성공이 아직 전송 중인 국의 대기분까지 지워,
+      //  국 전송이 실패하면 재전송할 길이 사라졌다). 남은 대기분은 다음 재전송 때 최신 로컬 값으로 해소된다.
+      if (isLatestWrite(uid, key, mySeq)) removePending(uid, key);
       return true;
     } catch {
       return false; // 큐에 남아 다음 시작/online 이벤트에 재시도
@@ -340,6 +402,7 @@ const store = {
       for (const key of getPending(uid)) {
         const raw = localStorage.getItem("dt_" + uid + "_" + key);
         if (raw === null) { removePending(uid, key); continue; } // 로컬 값이 사라졌으면 대기열만 정리
+        const seqAtRead = currentWriteSeq(uid, key);
         try {
           let value = JSON.parse(raw);
           // 집합 성격 문서(bodylog·body-drafts)는 덮어쓰지 않고 원격과 합쳐 보낸다(감사 R-02).
@@ -348,11 +411,15 @@ const store = {
             const snap = await getDoc(doc(db, "users", uid, "data", key));
             if (snap.exists()) {
               value = mergeForFlush(key, value, snap.data().value, getTombstoneIds(uid, key));
-              try { localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(value)); } catch { /* 용량 등 무시 */ }
+              // 원격을 읽는 동안 이 키에 새 쓰기가 있었으면 합친 값으로 로컬을 덮지 않는다(새 값 보존)
+              if (isLatestWrite(uid, key, seqAtRead)) {
+                try { localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(value)); } catch { /* 용량 등 무시 */ }
+              }
             }
           }
           await setDoc(doc(db, "users", uid, "data", key), { value, updatedAt: new Date().toISOString() });
-          removePending(uid, key);
+          // 보내는 동안 같은 키에 새 쓰기가 있었으면 대기분을 남긴다 — 그 쓰기가 실패해도 다음 회차에 다시 보낸다(#1)
+          if (isLatestWrite(uid, key, seqAtRead)) removePending(uid, key);
           synced++;
         } catch { /* 여전히 오프라인 — 큐에 남겨 다음 시작/online 이벤트에 재시도 */ }
       }
