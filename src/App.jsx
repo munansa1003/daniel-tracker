@@ -876,7 +876,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       if ((day.exercises || []).length) workouts++;
       const dM = effectiveDayMode(day, a.ex, day.mode || "cut"); // 휴식일 도장이면 고정 1,675 기준
       if (a.k > 0 && isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM)) calOk++;
-      if (a.p >= dayTargets(dM, ds).p) protHit++;
+      if (Math.round(a.p) >= dayTargets(dM, ds).p) protHit++; // 통계 탭과 같은 반올림 기준(코드 검수 #10)
     }
     return {
       lastRecordDate: recordedDates.length ? recordedDates[recordedDates.length - 1] : null,
@@ -1256,7 +1256,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       {/* 월간 달력 — 적정=채운 원, 초과=빨간 테, 탄·단·지=점 3개. 판정은 예전 링 달력과 같은 calDay(그 날의 모드 → 목표 → isCalOk) */}
       <CalendarSheet open={showCalendar} onClose={closeCalendar} calMonth={calMonth} setCalMonth={setCalMonth}
         date={date} todayStr={today()} maintain={mode === "maintain"}
-        getDay={(ds) => calDay({ ds, dd: allDays[ds], todayStr: today(), targetsByMode, dayTargetK, healthEvents })}
+        getDay={(ds) => calDay({ ds, dd: allDays[ds], todayStr: today(), targetsByMode, dayTargetK, dayTargets, healthEvents })}
         onPick={(ds) => { setDate(ds); setShowCalendar(false); }}
         onToday={() => { setDate(today()); setShowCalendar(false); }} />
 
@@ -1384,7 +1384,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               {meals.length > 0 && <SectionHeader right="kcal · 단백질" style={{ paddingTop: 20 }}>시간대</SectionHeader>}
               <IntakeRhythm meals={meals} />
               <SectionHeader style={{ paddingTop: 20 }}>기간</SectionHeader>
-              <CalorieBandChart allDays={allDays} targetsByMode={targetsByMode} mode={mode} />
+              <CalorieBandChart allDays={allDays} targetsByMode={targetsByMode} mode={mode} dayTargets={dayTargets} />
             </div>
           );
           return (

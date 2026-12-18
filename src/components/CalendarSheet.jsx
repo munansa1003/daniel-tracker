@@ -32,11 +32,12 @@ export function monthCells(ym) {
 // 하루 판정 — 예전 링 달력(App.jsx)의 계산을 그대로 옮긴 것.
 // 그 날의 모드로 목표/되먹기를 골라 판정(과거 감량일은 감량 기준 그대로). 휴식일 도장(+운동 ≤300)은 고정 기준.
 // 오늘은 아직 덜 먹은 날이라 적정/초과를 판정하지 않는다(calOk = null).
-export function calDay({ ds, dd, todayStr, targetsByMode, dayTargetK, healthEvents }) {
+export function calDay({ ds, dd, todayStr, targetsByMode, dayTargetK, dayTargets = null, healthEvents }) {
   const a = dd ? aggregateDay(dd) : null;
   const isToday = ds === todayStr;
   const dMode = effectiveDayMode(dd, a ? a.ex : 0, dd?.mode || "cut");
-  const dT = targetsByMode[dMode] || targetsByMode.cut;
+  // 탄단지 점도 그 날짜의 목표(그 달 체중)로 — 칼로리 판정(dayTargetK)과 같은 기준(코드 검수 #10)
+  const dT = (dayTargets && dayTargets(dMode, ds)) || targetsByMode[dMode] || targetsByMode.cut;
   return {
     ds,
     day: Number(ds.slice(8)),

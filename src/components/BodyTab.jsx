@@ -20,6 +20,8 @@ import { FIELD, IconButton, FieldLabel } from "./ui/Field.jsx";
 import { coachErrorText } from "../aiInput.js";
 import { buildBodyEntry } from "../recordSafety.js";
 
+const HISTORY_PAGE = 30; // 체성분 기록 목록을 펼칠 때 한 번에 더 보이는 개수(코드 검수 #13)
+
 export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user, goals, onSaveGoals, allDays, bodyDrafts = {}, onConfirmDraft, onDiscardDraft }) {
   const [w, setW] = useState("");
   const [m, setM] = useState("");
@@ -45,6 +47,9 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const [chartTab, setChartTab] = useState("weight");
   const [chartPeriod, setChartPeriod] = useState(30); // 7 | 30 | 90 | 9999(전체) — 날짜(일) 기준
   const [showAllHistory, setShowAllHistory] = useState(false);
+  // 펼쳤을 때 보이는 개수 — 30건씩 늘린다. 예전에는 "전체 보기"가 30건에서 멈춰 그보다 옛 기록은
+  // 이 목록에서 고치거나 지울 수 없었다(코드 검수 #13).
+  const [histLimit, setHistLimit] = useState(HISTORY_PAGE);
   const lpBody = useLongPress(400);
   const landscape = useOrientation();
 
@@ -128,14 +133,17 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
     if (!prev || !latest || !allDays) return null;
     const entries = Object.entries(allDays).filter(([d]) => d > prev.date && d <= latest.date && isCompletedDay(d));
     if (entries.length === 0) return null;
-    let totalP = 0, totalK = 0, totalEx = 0, exDays = 0;
+    let totalP = 0, totalK = 0, totalEx = 0, exDays = 0, mealDays = 0;
     entries.forEach(([, d]) => {
+      // 식단을 안 적은 날(운동만 들어온 날)은 섭취 평균에서 뺀다 — 0kcal 로 들어가 평균을 끌어내리고
+      // AI 코칭에도 그 값이 갔다(코드 검수 #11). 운동 평균은 예전처럼 전체 날 기준.
+      if ((d.meals || []).length) mealDays++;
       (d.meals || []).forEach(ml => { totalP += ml.p * ml.serving; totalK += ml.k * ml.serving; });
       const dayEx = (d.exercises || []).reduce((s, e) => s + (e.kcal || 0), 0);
       totalEx += dayEx; if (dayEx > 0) exDays++;
     });
     const days = entries.length;
-    return { days, avgP: Math.round(totalP / days), avgK: Math.round(totalK / days), totalSessions: exDays, avgBurn: Math.round(totalEx / days), weeklyEx: Math.round(exDays / (days / 7) * 10) / 10 };
+    return { days, mealDays, avgP: mealDays ? Math.round(totalP / mealDays) : 0, avgK: mealDays ? Math.round(totalK / mealDays) : 0, totalSessions: exDays, avgBurn: Math.round(totalEx / days), weeklyEx: Math.round(exDays / (days / 7) * 10) / 10 };
   }, [prev, latest, allDays]);
 
   const fetchCoaching = async (current, previous) => {
@@ -144,7 +152,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
       const res = await postAI("/api/analyze-body", {
           current: { weight: current.weight, muscle: current.muscle, fatPct: current.fatPct, score: current.score },
           previous: previous ? { date: previous.date, weight: previous.weight, muscle: previous.muscle, fatPct: previous.fatPct } : null,
-          dietSummary: periodSummary ? { avgP: periodSummary.avgP, avgK: periodSummary.avgK, days: periodSummary.days } : null,
+          dietSummary: periodSummary && periodSummary.mealDays ? { avgP: periodSummary.avgP, avgK: periodSummary.avgK, days: periodSummary.mealDays } : null,
           exerciseSummary: periodSummary ? { totalSessions: periodSummary.totalSessions, avgBurn: periodSummary.avgBurn } : null,
           goals: goals ? { weight: goals.weight, fatPct: goals.fatPct, muscle: goals.muscle } : null
       });
@@ -198,7 +206,8 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const chgSign = (v) => v > 0 ? "+" + v : String(v);
   const adjustGoal = (key, delta) => { if (onSaveGoals && goals) { const v = Math.round(((goals[key] || 0) + delta) * 10) / 10; if (v > 0) onSaveGoals({ ...goals, [key]: v }); } };
 
-  const displayHistory = showAllHistory ? bodyLog.slice(-30).reverse() : bodyLog.slice(-3).reverse();
+  const displayHistory = showAllHistory ? bodyLog.slice(-histLimit).reverse() : bodyLog.slice(-3).reverse();
+  const moreHistory = showAllHistory ? Math.max(0, bodyLog.length - histLimit) : 0;
 
   // ── 완성 대기 초안 (인바디 자동 수신) ──
   // 선택 날짜와 무관하게 전부 노출 — 과거 초안이 비가시로 적체되지 않게. 확정된 날짜는
@@ -480,7 +489,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   // 측정 사이 식단/운동 요약
   const periodCard = latest && periodSummary && (
     <div style={{ marginBottom: 24 }}>
-      <SectionHeader>{`측정 사이 요약 (${periodSummary.days}일)`}</SectionHeader>
+      <SectionHeader>{`측정 사이 요약 (${periodSummary.days}일${periodSummary.mealDays < periodSummary.days ? ` · 식단 ${periodSummary.mealDays}일 평균` : ""})`}</SectionHeader>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
         {[
           ["평균 단백질", periodSummary.avgP, "g/일"],
@@ -568,8 +577,14 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
             </div>
           );
         })}
+        {moreHistory > 0 && (
+          <button type="button" onClick={() => setHistLimit(n => n + HISTORY_PAGE)}
+            style={{ width: "100%", minHeight: UI.hit, background: "none", borderTop: `1px solid ${UI.line}`, borderRight: "none", borderBottom: "none", borderLeft: "none", color: UI.sub, fontSize: UI.fs.md, fontFamily: "inherit", cursor: "pointer" }}>
+            {`${Math.min(HISTORY_PAGE, moreHistory)}건 더 보기 (남은 ${moreHistory}건)`}
+          </button>
+        )}
         {bodyLog.length > 3 && (
-          <button type="button" onClick={() => setShowAllHistory(!showAllHistory)}
+          <button type="button" onClick={() => { setShowAllHistory(!showAllHistory); setHistLimit(HISTORY_PAGE); setEditIdx(null); }}
             style={{ width: "100%", minHeight: UI.hit, background: "none", borderTop: `1px solid ${UI.line}`, borderRight: "none", borderBottom: "none", borderLeft: "none", color: UI.sub, fontSize: UI.fs.md, fontFamily: "inherit", cursor: "pointer" }}>
             {showAllHistory ? "접기" : `전체 보기 (${bodyLog.length}건)`}
           </button>
