@@ -15,8 +15,10 @@ import { today, nowHour, isCompletedDay, calcTargets, sortByHour, periodOf, TIME
 import { estimateTDEE } from "./adaptiveTDEE.js";
 import { pendingReminders } from "./reminders.js";
 import { pushConfigured, enablePush, disablePush, syncPushState } from "./push.js";
+import { hasPushSubscription, showTestNotification } from "./pushStatus.js";
 import { isExcludedDate, activeEvents, eventsForDate, typeMeta } from "./healthEvents.js";
 import { buildBackup, validateBackup, summarizeBackup } from "./backup.js";
+import { restoreSend } from "./restoreSend.js";
 import { useLongPress } from "./hooks/useLongPress.js";
 import { useOrientation } from "./hooks/useOrientation.js";
 import { LongPressActionBar } from "./components/LongPressActionBar.jsx";
@@ -591,7 +593,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const hasDietCopySrc = useMemo(() => recentCopyDays(allDays, "diet", today()).length > 0, [allDays]);
   const hasExCopySrc = useMemo(() => recentCopyDays(allDays, "exercise", today()).length > 0, [allDays]);
 
-  // 백업 (CSV 내보내기 + 날짜 기록)
+  // CSV 내보내기(열람용 — 백업 날짜는 기록하지 않음, 코드 검수 #9)
   const doBackup = async () => {
     // CSV 생성
     const rows = [];
@@ -610,12 +612,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `daniel_tracker_${today()}.csv`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
 
-    // 백업 날짜 기록
-    const now = today();
-    setLastBackup(now);
-    setJustBacked(true);
-    await store.set("lastBackup", now);
-    setTimeout(() => setJustBacked(false), 5000);
+    // 코드 검수 #9 — CSV 는 열람용이라 복원할 수 없다. 예전에는 CSV 만 내려받아도 "백업함"으로 쳐서
+    // 15일 백업 알림이 미뤄졌다(복원되는 JSON 은 오래된 채). 이제 백업 날짜는 JSON 백업만 기록한다.
   };
 
   // 파일 다운로드 공통
@@ -671,23 +669,38 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     setGoals(restoredGoals);
     setCustomFoods(d.customFoods || []);
     setCustomEx(d.customExercises || []);
-    try {
-      for (const [k, rec] of Object.entries(newDays)) await store.set(`day:${k}`, rec);
-      for (const k of staleDays) await store.delete(`day:${k}`);
-      await store.set("bodylog", sortedLog);
-      await store.set("body-drafts", d.bodyDrafts || {});
-      await store.set("goals", restoredGoals);
-      await store.set("custom-foods", d.customFoods || []);
-      await store.set("custom-exercises", d.customExercises || []);
-      // 프로필(키·나이)이 담긴 백업이면 함께 복원한다 — 없으면 현재 값을 유지(구버전 백업 호환)
-      if (d.profile && typeof d.profile === "object") { onProfileRestore(d.profile); await store.set("profile", d.profile); }
+    // 코드 검수 #7 — 예전에는 store.set 실패(false)를 보지 않아 일부가 서버에 못 가도 "복원 완료"가 떴고,
+    // 하나씩 차례로 보내다 앱이 닫히면 앞쪽만 바뀐 채 남았다. 이제는
+    //  ① 바꿀 값을 모두 폰에 먼저 적고 재전송 목록에 올린다(닫혀도 다음 시작에 마저 보냄)
+    //  ② 서버로 보내며 실패·시간 초과(20초)를 센다  ③ 결과를 있는 그대로 알린다.
+    const writes = [
+      ...Object.entries(newDays).map(([k, rec]) => [`day:${k}`, rec]),
+      ["bodylog", sortedLog],
+      ["body-drafts", d.bodyDrafts || {}],
+      ["goals", restoredGoals],
+      ["custom-foods", d.customFoods || []],
+      ["custom-exercises", d.customExercises || []],
+      ...(d.profile && typeof d.profile === "object" ? [["profile", d.profile]] : []),
+    ];
+    if (d.profile && typeof d.profile === "object") onProfileRestore(d.profile);
+    let localFail = 0;
+    for (const [k, v] of writes) { if (store.stage && store.stage(k, v) === false) localFail++; }
+    const r = await restoreSend(store, writes, staleDays);
+    if (!r.setFail && !r.delFail && !localFail) {
       alert(`복원 완료 — ${s.days}일 · 체성분 ${s.bodyLog}건`);
-    } catch (e) {
-      console.error("restore error:", e);
-      alert("일부 저장에 실패했어요. 온라인 상태에서 앱을 다시 열면 자동 재시도됩니다.");
+    } else {
+      const parts = [];
+      if (r.setFail) parts.push(`서버 저장 ${r.setFail}건`);
+      if (r.delFail) parts.push(`백업에 없는 날 지우기 ${r.delFail}건`);
+      if (localFail) parts.push(`폰 저장 ${localFail}건`);
+      alert(
+        `복원이 다 끝나지 않았어요 — ${parts.join(" · ")} 실패.\n\n` +
+        (r.setFail ? "서버에 못 보낸 기록은 폰에 적혀 있고, 온라인에서 앱을 다시 열면 자동으로 다시 보냅니다.\n" : "") +
+        (r.delFail ? "지우지 못한 날은 다음에 앱을 열 때 다시 보일 수 있어요 — 같은 백업으로 한 번 더 복원해 주세요.\n" : "") +
+        "직전 상태는 방금 내려받은 안전본(JSON)에 있어요."
+      );
     }
   };
-
 
   // ── 자동 유입분 기간 일괄 삭제 (감사 R-19) ──────────────────────────
   // 단축어 오설정·계정 혼선으로 몇 주치가 잘못 들어오면, 되돌릴 방법이 "1건씩" 아니면
@@ -1900,7 +1913,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             <div onClick={doBackup} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>CSV 내보내기</div>
-                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>엑셀 열람용 (복원 불가)</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>엑셀 열람용 (복원 불가 · 백업 날짜에 안 셈)</div>
               </div>
               <span style={{ fontSize: 12, color: "#d4af37" }}>📥</span>
             </div>
@@ -2044,7 +2057,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
         {/* 탭 4: 알림 */}
         {manageTab === "reminders" && (
-          <ReminderSettings reminders={goals.reminders} onChange={saveReminders} pushReady={pushReady} onEnablePush={doEnablePush} onDisablePush={doDisablePush} />
+          <ReminderSettings reminders={goals.reminders} onChange={saveReminders} pushReady={pushReady} onEnablePush={doEnablePush} onDisablePush={doDisablePush} checkSubscribed={hasPushSubscription} onTest={showTestNotification} />
         )}
       </Modal>
 

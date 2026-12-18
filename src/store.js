@@ -391,6 +391,18 @@ const store = {
     }
   },
 
+  // 로컬에만 먼저 적고 재전송 목록에 올린다(서버 전송 없음, 동기). 복원처럼 여러 키를 한꺼번에
+  // 바꿀 때, 중간에 앱이 닫혀도 다음 시작의 재전송이 나머지를 마저 보내게 한다(코드 검수 #7).
+  // 반환: 로컬 적기 성공 여부(실패 = 폰 저장 공간 부족, 화면 알림 이벤트는 이미 보냄)
+  stage(key, value) {
+    const uid = getCurrentUserId();
+    if (!uid) return false;
+    bumpWriteSeq(uid, key);
+    const ok = writeLocalMirror(uid, key, value);
+    addPending(uid, key);
+    return ok;
+  },
+
   // 오프라인 대기분 재전송 — 반드시 getAllData "이전"에 호출할 것.
   // (getAllData가 Firestore 값으로 localStorage를 덮으므로, 순서가 바뀌면 오프라인 수정이 옛값으로 회귀)
   // 전송 값은 항상 localStorage의 현재 값 = 최신 진실. 실패한 키는 큐에 남아 다음 기회에 재시도.
