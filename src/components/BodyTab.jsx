@@ -296,7 +296,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const formCard = (
     <Sheet open={showForm} onClose={() => setShowForm(false)} title="체성분 기록">
       <div style={{ fontSize: UI.fs.sm, color: UI.sub, margin: "-8px 4px 8px", ...NUM }}>{date}</div>
-      {existing && <div style={{ background: UI.chip, borderRadius: UI.radius.inner, padding: "10px 14px", fontSize: UI.fs.sm, color: UI.sub, ...NUM }}>기존: {existing.weight}kg · {existing.muscle}kg · {existing.fatPct}% · {existing.score || "-"}점<br />비운 칸은 기존 값 그대로 둬요</div>}
+      {existing && <div style={{ background: UI.chip, borderRadius: UI.radius.inner, padding: "10px 14px", fontSize: UI.fs.sm, color: UI.sub, ...NUM }}>기존: {existing.weight}kg · {existing.muscle}kg · {existing.fatPct}% · {existing.score || "-"}점<br />체중은 꼭 적어 주세요. 나머지 비운 칸은 기존 값 그대로 둬요</div>}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
         {[["체중 (kg)", w, setW, "0.1", existing?.weight], ["골격근량 (kg)", m, setM, "0.1", existing?.muscle], ["체지방률 (%)", fp, setFp, "0.1", existing?.fatPct], ["인바디 점수", sc, setSc, "1", existing?.score]].map(([l, v, set, step, keep]) => (
           <div key={l}>

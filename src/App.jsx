@@ -301,6 +301,13 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 1분마다 오늘을 확인해, "어제의 오늘"을 보고 있었으면 새 오늘로 옮기고 입력 시각도 지금으로 맞춘다.
   // 일부러 지난 날을 열어 둔 경우는 건드리지 않는다(rolloverDate).
   const lastTodayRef = useRef(today());
+  const closeEditorsRef = useRef(null);
+  useEffect(() => {
+    closeEditorsRef.current = () => {
+      setEditMealIdx(null); setEditExIdx(null);
+      lpMeal.clear(); lpEx.clear();
+    };
+  });
   const dateRef = useRef(date);
   useEffect(() => { dateRef.current = date; }, [date]);
   useEffect(() => {
@@ -311,7 +318,12 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       lastTodayRef.current = t;
       const prev = dateRef.current;
       const next = rolloverDate(prev, last, t);
-      if (next !== prev) { setDate(next); setMealHour(nowHour()); setExHour(nowHour()); }
+      if (next !== prev) {
+        // 열린 수정 창·길게 누르기 선택은 "어제 목록의 몇 번째"를 가리킨다 — 날짜를 넘기면 오늘 목록의
+        // 같은 번째가 고쳐지거나 지워졌다(교차 검수 #131 C). 넘기기 전에 모두 닫는다.
+        closeEditorsRef.current?.();
+        setDate(next); setMealHour(nowHour()); setExHour(nowHour());
+      }
     };
     const onVis = () => { if (document.visibilityState !== "hidden") check(); };
     document.addEventListener("visibilitychange", onVis);
@@ -932,9 +944,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       const days = {};
       for (const k in local) { if (k.startsWith("day:")) days[k.slice(4)] = local[k]; }
       const { updatedDays, ackKeys } = mergeImports(days, entries, { weight: monthWeight, todayStr: today(), mode });
-      for (const d of Object.keys(updatedDays)) await store.set(`day:${d}`, updatedDays[d]);
+      // 서버에도 폰에도 못 남긴 날이 있으면(폰 공간 부족 + 서버 거절) 수신함 원본을 지우지 않는다 —
+      // 지우면 그 운동은 메모리에만 남았다가 앱을 닫을 때 사라진다(교차 검수 #131 G). 다음 확인 때 다시 받는다.
+      let kept = true;
+      for (const d of Object.keys(updatedDays)) {
+        const ok = await store.set(`day:${d}`, updatedDays[d]);
+        if (ok === false && store.isLocalStale?.(`day:${d}`)) kept = false;
+      }
       if (Object.keys(updatedDays).length > 0) setAllDays(prev => ({ ...prev, ...updatedDays }));
-      if (ackKeys.length) {
+      if (ackKeys.length && kept) {
         try {
           await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: ackKeys }) });
         } catch { /* ack 실패 → 사서함에 남아 다음 pull에서 멱등 재처리 */ }
@@ -953,9 +971,11 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // 자동 확정(A안): 클라우드 직수신으로 4종 실측이 완비되고 LBM 가드를 통과한 초안은
       // 사용자 입력 없이 확정. 가드 보류분은 초안으로 남아 기존 카드(수동 확정)로 폴백.
       const ac = autoConfirmDrafts(bd.drafts, curLog);
-      if (ac.changed) { setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); }
-      if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); await store.set("body-drafts", ac.drafts); }
-      if (bd.ackKeys.length) {
+      let bodyKept = true; // 위 운동과 같은 규칙(#131 G)
+      const keep = (ok, key) => { if (ok === false && store.isLocalStale?.(key)) bodyKept = false; };
+      if (ac.changed) { setBodyLog(ac.bodyLog); keep(await store.set("bodylog", ac.bodyLog), "bodylog"); }
+      if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); keep(await store.set("body-drafts", ac.drafts), "body-drafts"); }
+      if (bd.ackKeys.length && bodyKept) {
         try {
           await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", bodyKeys: bd.ackKeys }) });
         } catch { /* ack 실패 → 다음 pull에서 멱등 재처리 */ }
