@@ -284,6 +284,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       const remoteDays = {};
       for (const k in remote) { if (k.startsWith("day:")) remoteDays[k.slice(4)] = remote[k]; }
       if (Object.keys(remoteDays).length > 0) setAllDays(remoteDays);
+      // 화면에 서버 값을 넣은 뒤에야 "옛 바탕" 표시를 푼다(#131 재검수 3차 3)
+      try { store.settleRebase?.(Object.keys(remote)); } catch { /* 다음 동기화에 */ }
     }
     try { await syncImportsRef.current?.(); } catch { /* 오프라인 등 — 다음 시작에 재시도 */ }
   }, []);
