@@ -161,7 +161,7 @@ export default function App() {
       const seen = uid ? (store.unsentSnapshot?.(uid) || {}) : {};
       if (left > 0 && !window.confirm(`아직 서버에 못 올린 기록이 ${left}건 있어요.\n지금 로그아웃하면 이 기록은 사라져요.\n\n그래도 로그아웃할까요? (취소하고 인터넷에 연결되면 다시 해 보세요)`)) return;
       if (getCurrentUserId() !== uid) return;
-      await within(disablePush(), 6000);
+      await within(disablePush(uid), 6000); // 기다리는 사이 계정이 바뀌면 해제하지 않는다(#135 재검수 3차 12)
       if (getCurrentUserId() !== uid) return; // 기다리는 사이 다른 계정으로 바뀜 — 그 계정을 로그아웃시키지 않는다
       try { await signOutUser(); } // watchAuth가 signedout 전환
       catch (e) { console.error("signOut error:", e); return; } // 로그아웃 실패 — 기록은 지우지 않는다
@@ -331,6 +331,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       const remoteDays = {};
       for (const k in remote) { if (k.startsWith("day:")) remoteDays[k.slice(4)] = remote[k]; }
       if (Object.keys(remoteDays).length > 0) setAllDays(remoteDays);
+      // 화면에 서버 값을 넣은 뒤에야 "옛 바탕" 표시를 푼다(#131 재검수 3차 3)
+      try { store.settleRebase?.(Object.keys(remote)); } catch { /* 다음 동기화에 */ }
     }
     try { await syncImportsRef.current?.(); } catch { /* 오프라인 등 — 다음 시작에 재시도 */ }
   }, []);
@@ -985,6 +987,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 음식 한 줄을 고쳐도 서버로 보냈다(코드 검수 — 알림 상태 중복 전송). 앱을 켠 뒤 첫 번은 늘 보낸다
   // (구독 정보 재등록 목적, push.js syncPushState 주석).
   const lastPushSync = useRef(null);
+  const pushSigNow = useRef(null);
   // 실패한 알림 상태는 온라인 복귀·화면 복귀 때 다시 보낸다 — 예전에는 다음 기록이 생겨야 다시 보내,
   // 오프라인에서 그날 마지막 기록을 하면 밤 8시에 잘못된 알림이 갈 수 있었다(#134 재검수 2차 12).
   // 보낸 내용이 같으면 아래 비교가 막으므로 성공한 뒤에는 다시 보내지 않는다.
@@ -1000,8 +1003,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     if (sig === lastPushSync.current) return;
     // 보내기에 **성공했을 때만** 기억한다 — 먼저 적어 두면 첫 전송이 실패한 내용은 앱을 다시 켤 때까지
     // 안 보내, 기록했는데도 밤 8시 "아직 기록 전" 알림이 올 수 있었다(#134 교차 검수 1)
+    pushSigNow.current = sig;
     Promise.resolve(syncPushState({ state: pushState, reminders: goals.reminders }))
-      .then((ok) => { if (ok === true) lastPushSync.current = sig; })
+      .then((ok) => {
+        if (ok !== true) return;
+        lastPushSync.current = sig;
+        // 늦게 끝난 옛 전송이 "보낸 내용"을 덮었으면 지금 내용을 다시 보낸다 — 켬→끔(느림)→켬에서
+        // 화면은 켜짐인데 서버는 꺼짐으로 남을 수 있었다(#134 재검수 3차 10)
+        if (pushSigNow.current !== sig) setPushRetry((n) => n + 1);
+      })
       .catch(() => {});
   }, [pushState, goals.reminders, pushRetry]);
 

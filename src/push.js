@@ -80,13 +80,18 @@ export async function syncPushState({ state, reminders }) {
 // 구독 해제 + 서버에서 제거.
 // 코드 검수 2026-12-17 #23: 서비스워커가 없는 브라우저(등록 실패·사생활 모드 등)에서는
 // serviceWorker.ready 가 영원히 안 끝나서 로그아웃 버튼이 멈췄다. 기다림에 끝을 둔다(swReady).
-export async function disablePush() {
+// expectedUid(로그아웃이 넘김): 기다리는 사이 다른 계정으로 바뀌었으면 그 계정의 구독을 끄지 않는다
+// (#135 재검수 3차 12 — 서비스워커를 최대 4초 기다리는 사이 계정이 바뀌면 새 계정 알림이 꺼졌다)
+export async function disablePush(expectedUid) {
   const uid = getCurrentUserId();
+  const switched = () => expectedUid !== undefined && getCurrentUserId() !== expectedUid;
+  if (switched()) return;
   try {
     const reg = await swReady(4000);
     if (!reg) throw new Error("no service worker");
+    if (switched()) return;
     const sub = await reg.pushManager.getSubscription();
-    if (sub) await sub.unsubscribe();
+    if (sub && !switched()) await sub.unsubscribe();
   } catch { /* 무시 */ }
-  if (uid) { try { await post({ uid, enabled: false }); } catch { /* 무시 */ } }
+  if (uid && !switched()) { try { await post({ uid, enabled: false }); } catch { /* 무시 */ } }
 }

@@ -44,5 +44,6 @@ describe("#134 재검수 2차 13 — 0 근처 제안은 방향이 바뀌어도 '
     expect(isSimilarDelta(-1, 2)).toBe(true);
     expect(isSimilarDelta(-60, 2)).toBe(false);
     expect(isSimilarDelta(-55, -54)).toBe(true);
+    expect(isSimilarDelta(-45, 45)).toBe(false); // 3차 9 — 반대 방향은 숨기지 않음
   });
 });

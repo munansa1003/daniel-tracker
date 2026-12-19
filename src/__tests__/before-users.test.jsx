@@ -168,6 +168,26 @@ describe("#23 서비스워커가 준비되지 않아도 알림 끄기(로그아�
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ uid: "u1", enabled: false });
     delete navigator.serviceWorker;
   });
+
+  it("#135 재검수 3차 12 — 서비스워커를 기다리는 사이 계정이 바뀌면 새 계정의 구독을 끄지 않는다", async () => {
+    const st = await import("../store.js");
+    st.setUserId("u1");
+    let resolveReady;
+    const unsubscribe = vi.fn(async () => true);
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { ready: new Promise((r) => { resolveReady = r; }) }, configurable: true,
+    });
+    const fetchMock = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { disablePush } = await import("../push.js");
+    const p = disablePush("u1");
+    st.setUserId("u2"); // 다른 탭에서 새 계정으로 로그인
+    resolveReady({ pushManager: { getSubscription: async () => ({ unsubscribe }) } });
+    await p;
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    delete navigator.serviceWorker;
+  });
 });
 
 describe("#135 교차 검수 — 로그아웃 정리 보완", () => {
