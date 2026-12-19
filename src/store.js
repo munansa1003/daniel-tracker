@@ -100,20 +100,79 @@ function emitStoreWarning(kind, key) {
     } catch { /* 알림 실패는 저장을 막지 않는다 */ }
   }, 0);
 }
-function writeLocalMirror(uid, key, value) {
+/* 낡은 폰 값 표시 — 앱을 다시 켜도 남는다(교차 검수 #131 재검수 2·3).
+   메모리 덧씌움은 앱을 닫으면 사라지고, 다시 켠 뒤에는 폰의 **옛 값**만 남는다. 그 옛 값을
+   재전송하거나(서버의 새 값을 되덮음) 그 위에 새 기록을 쌓으면(서버에만 있던 날이 빠짐) 기록이 사라졌다.
+   그래서 "이 키의 폰 값은 낡았다"는 작은 표시를 따로 적어 둔다. 표시가 있는 키는
+     · 재전송하지 않고(대기열만 정리), 전체 조회 때 서버 값으로 맞춘다
+     · 집합 키(체성분·초안)의 새 저장은 서버 값과 합친 뒤 보낸다
+   폰에 그 키를 적는 데 성공하면 표시를 지운다. */
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+const staleKeyOf = (uid) => "dt_stale_" + uid;
+function readStale(uid) {
+  try { const a = JSON.parse(localStorage.getItem(staleKeyOf(uid)) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+function markStale(uid, key) {
+  const list = readStale(uid);
+  if (list.includes(key)) return;
+  list.push(key);
+  try { localStorage.setItem(staleKeyOf(uid), JSON.stringify(list)); }
+  catch {
+    // 표시조차 못 적을 만큼 꽉 찼다 — 그 키의 옛 값을 지워 자리를 만든다. 옛 값이 없으면
+    // 읽는 쪽이 서버 값을 쓰게 되고, 옛 값이 서버를 되덮는 일은 없다.
+    try { localStorage.removeItem("dt_" + uid + "_" + key); localStorage.setItem(staleKeyOf(uid), JSON.stringify(list)); } catch { /* 더는 못 함 */ }
+  }
+}
+function clearStale(uid, key) {
+  const list = readStale(uid);
+  if (!list.includes(key)) return;
+  try { localStorage.setItem(staleKeyOf(uid), JSON.stringify(list.filter((k) => k !== key))); } catch { /* 다음 기회 */ }
+}
+// 폰 값이 낡았다고 표시된 키(이번 세션 덧씌움이 없을 때 = 다시 켠 뒤)
+const isStaleOnDisk = (uid, key) => readStale(uid).includes(key);
+
+/* 통째 교체 표시 — 백업 복원한 체성분·초안(#132 검수 2). 재전송·전체 조회는 보통 서버 값과 "합치는데",
+   복원은 백업에 없는 기록을 **지우려는** 것이라 합치면 지울 기록이 되살아난다. 표시가 있는 키는 서버로
+   보낼 때까지 합치지 않고 폰 값을 그대로 보낸다. 서버에 보내는 데 성공하면 표시를 지운다. */
+const replaceKeyOf = (uid) => "dt_replace_" + uid;
+function readReplace(uid) {
+  try { const a = JSON.parse(localStorage.getItem(replaceKeyOf(uid)) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+function markReplace(uid, key) {
+  const list = readReplace(uid);
+  if (list.includes(key)) return;
+  list.push(key);
+  try { localStorage.setItem(replaceKeyOf(uid), JSON.stringify(list)); } catch { /* 공간 부족 — 합치기로 돌아간다 */ }
+}
+function clearReplace(uid, key) {
+  const list = readReplace(uid);
+  if (!list.includes(key)) return;
+  try { localStorage.setItem(replaceKeyOf(uid), JSON.stringify(list.filter((k) => k !== key))); } catch { /* 다음 기회 */ }
+}
+const isReplace = (uid, key) => readReplace(uid).includes(key);
+
+function writeLocalMirror(uid, key, value, { quiet = false } = {}) {
   try {
     localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(value));
     _memOverlay.delete(seqKey(uid, key));
+    clearStale(uid, key);
     return true;
   } catch {
     _memOverlay.set(seqKey(uid, key), value);
-    emitStoreWarning("local-full", key);
+    markStale(uid, key);
+    // 서버 값을 폰에 옮겨 적는 것(조회)이 실패한 것은 사용자의 저장 실패가 아니다 — 알리지 않는다(재검수 14)
+    if (!quiet) emitStoreWarning("local-full", key);
     return false;
   }
 }
-// 이 세션에서 그 키의 최신 값이 폰에 못 적히고 메모리에만 있는가
+// 그 키의 최신 값이 폰에 없는가(이번 세션 메모리에만 있거나, 앞 세션에서 못 적었음)
 export function isLocalStale(key, uid = getCurrentUserId()) {
-  return !!uid && _memOverlay.has(seqKey(uid, key));
+  return !!uid && (_memOverlay.has(seqKey(uid, key)) || isStaleOnDisk(uid, key));
+}
+// 그 키의 최신 값이 폰이나 서버 어딘가에 확실히 남아 있는가 — 수신함 지우기(ack) 판단용(재검수 1)
+export function isDurable(key, uid = getCurrentUserId()) {
+  if (!uid) return false;
+  return !(isLocalStale(key, uid) && getPending(uid).includes(key));
 }
 // 시험 전용 — 메모리 덧씌움·순번 비우기
 export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); }
@@ -331,10 +390,20 @@ export function getMigratedMark() {
 const store = {
   // 그 키의 최신 값이 폰에 못 적히고 메모리에만 있는가(#4) — 수신함 지우기(ack)를 미룰지 판단용
   isLocalStale(key) { return isLocalStale(key); },
+  isDurable(key) { return isDurable(key); },
 
   async get(key) {
     const uid = getCurrentUserId();
     if (!uid) return null;
+    // 아직 서버에 못 보낸 키는 폰 값이 최신이다 — 서버 옛 값으로 폰을 덮지 않는다(재검수 6: 프로필이 옛것으로 돌아감).
+    // 단 폰 값이 낡았다고 표시된 키는 예외(서버 값을 쓴다).
+    if (getPending(uid).includes(key)) {
+      const ov = overlayOf(uid, key);
+      if (ov !== undefined) return ov;
+      if (!isStaleOnDisk(uid, key)) {
+        try { const raw = localStorage.getItem("dt_" + uid + "_" + key); if (raw !== null) return JSON.parse(raw); } catch { /* 아래 서버 조회로 */ }
+      }
+    }
     try {
       const docRef = doc(db, "users", uid, "data", key);
       const snap = await getDoc(docRef);
@@ -342,10 +411,10 @@ const store = {
         const v = snap.data().value;
         // localStorage 미러 갱신 — 두 번째 기기가 getAllData 전에 종료돼도
         // 오프라인 재시작 체인(예: profile → 온보딩 오판)이 끊기지 않게 (getAllData와 동일 정책)
-        try { localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(v)); } catch { /* 용량 등 무시 */ }
+        if (!getPending(uid).includes(key)) writeLocalMirror(uid, key, v, { quiet: true });
         return v;
       }
-      const local = localStorage.getItem("dt_" + uid + "_" + key);
+      const local = isStaleOnDisk(uid, key) ? null : localStorage.getItem("dt_" + uid + "_" + key);
       if (local) {
         const parsed = JSON.parse(local);
         await setDoc(docRef, { value: parsed, updatedAt: new Date().toISOString() });
@@ -369,15 +438,25 @@ const store = {
     // reject가 아니라 '무한 대기'시킨다. await 뒤에 두면 오프라인 중 앱 종료 시
     // 로컬 기록·큐 등록이 모두 증발해 그 항목이 유실된다. 성공하면 바로 아래서
     // 대기분을 해소하므로 순서 변경의 부작용은 없다(같은 값 기록, last-write-wins).
+    // 다시 켠 뒤 폰 값이 낡은 상태에서 체성분·초안을 새로 쓰면, 그 새 값은 낡은 목록 위에 쌓인 것이다
+    // (서버에만 있던 날이 빠져 있음). 서버 값과 합쳐서 보낸다(재검수 3). 서버를 못 읽으면 보내지 않고 대기열에 둔다
+    // — 재전송도 합쳐서 보낸다.
+    const mergeFirst = MERGEABLE_KEYS.has(key) && isStaleOnDisk(uid, key) && overlayOf(uid, key) === undefined && !isReplace(uid, key);
     const mySeq = bumpWriteSeq(uid, key);
     writeLocalMirror(uid, key, value);
     addPending(uid, key);
     try {
+      if (mergeFirst) {
+        const snap = await withTimeout(getDoc(doc(db, "users", uid, "data", key)), 15000);
+        if (snap.exists()) value = mergeForFlush(key, value, snap.data().value, getTombstoneIds(uid, key));
+        if (!isLatestWrite(uid, key, mySeq)) return true; // 그 사이 새 쓰기가 있음 — 그쪽이 보낸다
+        writeLocalMirror(uid, key, value, { quiet: true });
+      }
       await setDoc(doc(db, "users", uid, "data", key), { value, updatedAt: new Date().toISOString() });
       // 서버 반영 확인 → 대기분 해소. 단, 그 사이 같은 키를 다시 쓴 적이 있으면 지우지 않는다
       // (코드 검수 2026-12-17 #1: 밥 저장 성공이 아직 전송 중인 국의 대기분까지 지워,
       //  국 전송이 실패하면 재전송할 길이 사라졌다). 남은 대기분은 다음 재전송 때 최신 로컬 값으로 해소된다.
-      if (isLatestWrite(uid, key, mySeq)) removePending(uid, key);
+      if (isLatestWrite(uid, key, mySeq)) { removePending(uid, key); clearReplace(uid, key); }
       return true;
     } catch {
       return false; // 큐에 남아 다음 시작/online 이벤트에 재시도
@@ -387,13 +466,20 @@ const store = {
   // 로컬에만 먼저 적고 재전송 목록에 올린다(서버 전송 없음, 동기). 복원처럼 여러 키를 한꺼번에
   // 바꿀 때, 중간에 앱이 닫혀도 다음 시작의 재전송이 나머지를 마저 보내게 한다(코드 검수 #7).
   // 반환: 로컬 적기 성공 여부(실패 = 폰 저장 공간 부족, 화면 알림 이벤트는 이미 보냄)
-  stage(key, value) {
+  // opts.replace: 재전송 때 서버 값과 합치지 않고 통째로 보낸다(복원, #132 검수 2)
+  stage(key, value, opts = {}) {
     const uid = getCurrentUserId();
     if (!uid) return false;
     bumpWriteSeq(uid, key);
     const ok = writeLocalMirror(uid, key, value);
     addPending(uid, key);
+    if (opts.replace && MERGEABLE_KEYS.has(key)) markReplace(uid, key);
     return ok;
+  },
+  // 그 키의 쓰기 순번 — 복원이 "보내기 전에 누가 새로 썼는지" 보는 데 쓴다(#132 검수 1)
+  writeSeq(key) {
+    const uid = getCurrentUserId();
+    return uid ? currentWriteSeq(uid, key) : 0;
   },
 
   // 오프라인 대기분 재전송 — 반드시 getAllData "이전"에 호출할 것.
@@ -406,6 +492,9 @@ const store = {
     try {
       for (const key of getPending(uid)) {
         const ov = overlayOf(uid, key); // 폰에 못 적은 최신 값이 있으면 그것이 진실(#4)
+        // 앞 세션에서 폰에 못 적은 키 — 폰 값은 옛것이라 보내면 서버의 새 값을 되덮는다(재검수 2).
+        // 보낼 수 있는 최신 값이 없으니 대기열만 정리하고, 전체 조회가 서버 값으로 폰을 맞춘다.
+        if (ov === undefined && isStaleOnDisk(uid, key)) { removePending(uid, key); continue; }
         const raw = ov !== undefined ? null : localStorage.getItem("dt_" + uid + "_" + key);
         if (ov === undefined && raw === null) { removePending(uid, key); continue; } // 로컬 값이 사라졌으면 대기열만 정리
         const seqAtRead = currentWriteSeq(uid, key);
@@ -413,12 +502,12 @@ const store = {
           let value = ov !== undefined ? ov : JSON.parse(raw);
           // 집합 성격 문서(bodylog·body-drafts)는 덮어쓰지 않고 원격과 합쳐 보낸다(감사 R-02).
           // 원격 조회가 실패하면 이번 회차를 통째로 건너뛴다 — 못 읽은 채 덮으면 유실이 그대로 난다.
-          if (MERGEABLE_KEYS.has(key)) {
+          if (MERGEABLE_KEYS.has(key) && !isReplace(uid, key)) {
             const snap = await getDoc(doc(db, "users", uid, "data", key));
             if (snap.exists()) {
               value = mergeForFlush(key, value, snap.data().value, getTombstoneIds(uid, key));
               // 원격을 읽는 동안 이 키에 새 쓰기가 있었으면 합친 값으로 로컬을 덮지 않는다(새 값 보존)
-              if (isLatestWrite(uid, key, seqAtRead)) writeLocalMirror(uid, key, value);
+              if (isLatestWrite(uid, key, seqAtRead)) writeLocalMirror(uid, key, value, { quiet: true });
             }
           }
           // 원격을 읽는 사이 같은 키에 새 저장이 있었으면 이번 회차는 보내지 않는다 — 그 새 저장이 이미
@@ -426,7 +515,7 @@ const store = {
           if (!isLatestWrite(uid, key, seqAtRead)) continue;
           await setDoc(doc(db, "users", uid, "data", key), { value, updatedAt: new Date().toISOString() });
           // 보내는 동안 같은 키에 새 쓰기가 있었으면 대기분을 남긴다 — 그 쓰기가 실패해도 다음 회차에 다시 보낸다(#1)
-          if (isLatestWrite(uid, key, seqAtRead)) removePending(uid, key);
+          if (isLatestWrite(uid, key, seqAtRead)) { removePending(uid, key); clearReplace(uid, key); }
           synced++;
         } catch { /* 여전히 오프라인 — 큐에 남겨 다음 시작/online 이벤트에 재시도 */ }
       }
@@ -437,8 +526,16 @@ const store = {
   async delete(key) {
     const uid = getCurrentUserId();
     if (!uid) return false;
+    // 삭제도 순번을 받는다 — 서버 삭제를 기다리는 사이 그 키에 새로 적은 값이 있으면, 늦게 끝난 삭제가
+    // 그 새 값의 폰 사본을 지우지 않는다(#132 검수 5)
+    const mySeq = bumpWriteSeq(uid, key);
     try {
       await deleteDoc(doc(db, "users", uid, "data", key));
+      if (!isLatestWrite(uid, key, mySeq)) return true;
+      // 메모리 덧씌움·대기열·낡음 표시도 함께 지운다 — 남겨 두면 재전송이 지운 날을 되살렸다(재검수 5)
+      _memOverlay.delete(seqKey(uid, key));
+      removePending(uid, key);
+      clearStale(uid, key);
       localStorage.removeItem("dt_" + uid + "_" + key);
       return true;
     } catch { return false; }
@@ -501,12 +598,27 @@ const store = {
       snap.forEach(d => {
         const val = d.data().value;
         if (val !== undefined) {
-          if (pending.has(d.id) && localNow[d.id] !== undefined) { result[d.id] = localNow[d.id]; return; }
+          // 낡음 표시만 있고 이번 세션 최신 값이 없는 키 — 서버 값이 맞다(재검수 2)
+          const staleOld = isStaleOnDisk(uid, d.id) && overlayOf(uid, d.id) === undefined;
+          if (staleOld) removePending(uid, d.id);
+          if (!staleOld && pending.has(d.id) && localNow[d.id] !== undefined) {
+            // 집합 키(체성분·초안)는 폰 값만 쓰면 다른 기기에서 적은 날이 빠지고, 다음 저장 때 서버에서도
+            // 사라진다(재검수 4). 재전송과 같은 규칙으로 서버 값과 합친다(지운 것은 흔적으로 제외).
+            if (MERGEABLE_KEYS.has(d.id) && !isReplace(uid, d.id)) {
+              const merged = mergeForFlush(d.id, localNow[d.id], val, getTombstoneIds(uid, d.id));
+              result[d.id] = merged;
+              writeLocalMirror(uid, d.id, merged, { quiet: true }); // 대기열은 남긴다 — 다음 재전송이 합친 값을 보낸다
+              return;
+            }
+            result[d.id] = localNow[d.id]; return;
+          }
           result[d.id] = val;
-          writeLocalMirror(uid, d.id, val); // localStorage 캐시도 갱신(못 적으면 메모리 덧씌움)
+          writeLocalMirror(uid, d.id, val, { quiet: true }); // localStorage 캐시도 갱신(못 적으면 메모리 덧씌움)
         }
       });
-      for (const k of pending) { if (result[k] === undefined && localNow[k] !== undefined) result[k] = localNow[k]; }
+      for (const k of pending) {
+        if (result[k] === undefined && localNow[k] !== undefined && !(isStaleOnDisk(uid, k) && overlayOf(uid, k) === undefined)) result[k] = localNow[k];
+      }
       return result;
     } catch (e) {
       console.error("getAllData error:", e);

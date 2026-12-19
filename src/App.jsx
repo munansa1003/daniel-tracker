@@ -671,7 +671,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const d = obj.data;
     const newDays = d.days || {};
     const sortedLog = [...d.bodylog].sort((a, b) => a.date.localeCompare(b.date));
-    const staleDays = Object.keys(allDays).filter((k) => !newDays[k]);
+    // 지울 날 = 백업에 없는 날. 화면 상태뿐 아니라 폰에 실제로 남은 날도 본다 — 앞 복원에서 지우기가 실패한
+    // 날은 화면 목록에서는 이미 빠져 있어, 같은 백업을 다시 넣으면 0건으로 세고 "완료"라고 했다(#132 검수 3)
+    const localDays = Object.keys(store.getLocalAll?.() || {}).filter((k) => k.startsWith("day:")).map((k) => k.slice(4));
+    const staleDays = [...new Set([...Object.keys(allDays), ...localDays])].filter((k) => !newDays[k]);
     setAllDays(newDays);
     setBodyLog(sortedLog);
     setBodyDrafts(d.bodyDrafts || {});
@@ -696,23 +699,39 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     ];
     if (d.profile && typeof d.profile === "object") onProfileRestore(d.profile);
     let localFail = 0;
-    for (const [k, v] of writes) { if (store.stage && store.stage(k, v) === false) localFail++; }
-    const r = await restoreSend(store, writes, staleDays);
-    if (!r.setFail && !r.delFail && !localFail) {
-      alert(`복원 완료 — ${s.days}일 · 체성분 ${s.bodyLog}건`);
+    // 체성분·초안은 "통째 교체"로 표시한다 — 중간에 끊겨 재전송될 때 서버 값과 합치면 백업에 없어 지워야 할
+    // 기록이 되살아났다(#132 검수 2)
+    for (const [k, v] of writes) { if (store.stage && store.stage(k, v, { replace: true }) === false) localFail++; }
+    // 복원 시작 시점의 쓰기 순번 — 보내기 전에 사용자가 새로 적은 키는 백업 값으로 덮지 않는다(#132 검수 1)
+    const seqOf = (k) => (typeof store.writeSeq === "function" ? store.writeSeq(k) : undefined);
+    const sendWrites = writes.map(([k, v]) => [k, v, seqOf(k)]);
+    const sendStale = staleDays.map((d) => [d, seqOf(`day:${d}`)]);
+    setRestoring({ done: 0, total: sendWrites.length + sendStale.length });
+    let r;
+    try {
+      r = await restoreSend(store, sendWrites, sendStale, { onProgress: (done, total) => setRestoring({ done, total }) });
+    } finally { setRestoring(null); }
+    if (!r.setFail && !r.delFail && !localFail && !r.unsent) {
+      alert(`복원 완료 — ${s.days}일 · 체성분 ${s.bodyLog}건` + (r.skipped ? `\n(복원 중에 새로 적은 ${r.skipped}건은 그대로 두었어요)` : ""));
     } else {
       const parts = [];
       if (r.setFail) parts.push(`서버 저장 ${r.setFail}건`);
       if (r.delFail) parts.push(`백업에 없는 날 지우기 ${r.delFail}건`);
+      if (r.unsent) parts.push(`통신이 끊겨 못 보낸 ${r.unsent}건`);
       if (localFail) parts.push(`폰 저장 ${localFail}건`);
       alert(
         `복원이 다 끝나지 않았어요 — ${parts.join(" · ")} 실패.\n\n` +
-        (r.setFail ? "서버에 못 보낸 기록은 폰에 적혀 있고, 온라인에서 앱을 다시 열면 자동으로 다시 보냅니다.\n" : "") +
+        // 폰에도 못 적었으면 "자동으로 다시 보낸다"는 거짓이다(#132 검수 4)
+        (localFail
+          ? "폰 저장 공간이 부족해 일부는 지금 앱 안에만 있어요. 앱을 닫으면 사라져요 — 공간을 비우고 같은 백업으로 다시 복원해 주세요.\n"
+          : ((r.setFail || r.unsent) ? "서버에 못 보낸 기록은 폰에 적혀 있고, 온라인에서 앱을 다시 열면 자동으로 다시 보냅니다.\n" : "")) +
         (r.delFail ? "지우지 못한 날은 다음에 앱을 열 때 다시 보일 수 있어요 — 같은 백업으로 한 번 더 복원해 주세요.\n" : "") +
         "직전 상태는 방금 내려받은 안전본(JSON)에 있어요."
       );
     }
   };
+  // 복원 진행 표시 — 보내는 동안 화면을 덮어 입력을 막는다(#132 검수 1·6)
+  const [restoring, setRestoring] = useState(null); // null | { done, total }
 
   // ── 자동 유입분 기간 일괄 삭제 (감사 R-19) ──────────────────────────
   // 단축어 오설정·계정 혼선으로 몇 주치가 잘못 들어오면, 되돌릴 방법이 "1건씩" 아니면
@@ -946,15 +965,18 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       const { updatedDays, ackKeys } = mergeImports(days, entries, { weight: monthWeight, todayStr: today(), mode });
       // 서버에도 폰에도 못 남긴 날이 있으면(폰 공간 부족 + 서버 거절) 수신함 원본을 지우지 않는다 —
       // 지우면 그 운동은 메모리에만 남았다가 앱을 닫을 때 사라진다(교차 검수 #131 G). 다음 확인 때 다시 받는다.
-      let kept = true;
-      for (const d of Object.keys(updatedDays)) {
-        const ok = await store.set(`day:${d}`, updatedDays[d]);
-        if (ok === false && store.isLocalStale?.(`day:${d}`)) kept = false;
-      }
+      // 재검수 1: "이미 반영됨"으로 건너뛴 항목도 같은 규칙 — 반영된 날이 메모리에만 있으면(폰 공간 부족 +
+      // 서버 미전송) 지우지 않는다. 항목마다 그 날이 폰이나 서버에 확실히 남았는지(store.isDurable) 본다.
+      for (const d of Object.keys(updatedDays)) await store.set(`day:${d}`, updatedDays[d]);
       if (Object.keys(updatedDays).length > 0) setAllDays(prev => ({ ...prev, ...updatedDays }));
-      if (ackKeys.length && kept) {
+      const dateOf = new Map(entries.filter(e => e && typeof e.importKey === "string").map(e => [e.importKey, e.date]));
+      const safeAck = ackKeys.filter(k => {
+        const d = dateOf.get(k);
+        return !(typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) || store.isDurable?.(`day:${d}`) !== false;
+      });
+      if (safeAck.length) {
         try {
-          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: ackKeys }) });
+          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: safeAck }) });
         } catch { /* ack 실패 → 사서함에 남아 다음 pull에서 멱등 재처리 */ }
       }
     }
@@ -971,10 +993,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // 자동 확정(A안): 클라우드 직수신으로 4종 실측이 완비되고 LBM 가드를 통과한 초안은
       // 사용자 입력 없이 확정. 가드 보류분은 초안으로 남아 기존 카드(수동 확정)로 폴백.
       const ac = autoConfirmDrafts(bd.drafts, curLog);
-      let bodyKept = true; // 위 운동과 같은 규칙(#131 G)
-      const keep = (ok, key) => { if (ok === false && store.isLocalStale?.(key)) bodyKept = false; };
-      if (ac.changed) { setBodyLog(ac.bodyLog); keep(await store.set("bodylog", ac.bodyLog), "bodylog"); }
-      if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); keep(await store.set("body-drafts", ac.drafts), "body-drafts"); }
+      if (ac.changed) { setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); }
+      if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); await store.set("body-drafts", ac.drafts); }
+      // 위 운동과 같은 규칙(#131 G·재검수 1) — 체성분·초안이 폰이나 서버에 확실히 남았을 때만 지운다
+      const bodyKept = store.isDurable?.("bodylog") !== false && store.isDurable?.("body-drafts") !== false;
       if (bd.ackKeys.length && bodyKept) {
         try {
           await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", bodyKeys: bd.ackKeys }) });
@@ -1244,6 +1266,11 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
   return (
     <div style={{ background: UI.bg, color: THEME.text, minHeight: "100vh", ...(landscape ? { paddingLeft: 68 } : { maxWidth: 480, margin: "0 auto" }) }}>
+      {restoring && (
+        <div role="alertdialog" aria-live="polite" aria-label="복원 중" style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", color: THEME.text, fontSize: 14, textAlign: "center", lineHeight: 1.7 }}>
+          <div>백업을 복원하고 있어요<br /><span style={{ fontVariantNumeric: "tabular-nums" }}>{restoring.done} / {restoring.total}</span><br /><span style={{ fontSize: 12, color: THEME.sub }}>끝날 때까지 앱을 닫지 말아 주세요</span></div>
+        </div>
+      )}
       {/* 머리줄 — "C 채운 원"(2026-12): 상태 줄 + 큰 날짜 제목. 제목을 누르면 아래에서 달력 창이 올라온다.
           가로모드에선 한 줄로 줄여 세로 공간 절약 */}
       <AppHeader appName={APP_NAME} mode={mode} targetFat={user.targetFat || 15} userName={user.name} date={date} todayStr={today()}
