@@ -255,6 +255,19 @@ export function unsentCount(uid = getCurrentUserId()) {
   if (!uid) return 0;
   return getPending(uid).length;
 }
+// 못 올린 기록의 "지문" — 키마다 그 키의 쓰기 순번. 로그아웃 확인 뒤에 새로 적힌 것이 있는지 건수가 아니라
+// 이것으로 비교한다(#135 재검수 2차 17: 하나가 올라가고 새 하나가 생기면 건수는 같아 새 기록이 지워졌다).
+export function unsentSnapshot(uid = getCurrentUserId()) {
+  if (!uid) return {};
+  const out = {};
+  for (const k of getPending(uid)) out[k] = currentWriteSeq(uid, k);
+  return out;
+}
+// before 뒤에 새로 생긴(또는 다시 적힌) 못 올린 기록이 있는가. 올라가서 빠진 것은 상관없다.
+export function hasNewUnsent(before, uid = getCurrentUserId()) {
+  const now = unsentSnapshot(uid);
+  return Object.entries(now).some(([k, seq]) => !(k in (before || {})) || before[k] !== seq);
+}
 
 // 로그아웃하며 지운 계정 — 늦게 도착한 서버 조회·재전송 응답이 지운 기록을 폰에 다시 적지 않게 막는다
 // (#135 교차 검수 2). 그 계정으로 다시 로그인하면(setUserId) 풀린다.
@@ -480,6 +493,8 @@ const store = {
   isLocalStale(key) { return isLocalStale(key); },
   isDurable(key) { return isDurable(key); },
   unsentCount(uid) { return unsentCount(uid); },
+  unsentSnapshot(uid) { return unsentSnapshot(uid); },
+  hasNewUnsent(before, uid) { return hasNewUnsent(before, uid); },
   clearLocalUserData(uid) { return clearLocalUserData(uid); },
 
   async get(key) {

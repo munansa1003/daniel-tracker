@@ -154,18 +154,31 @@ export default function App() {
     const within = (p, ms) => Promise.race([Promise.resolve().then(() => p).catch(() => {}), new Promise(r => setTimeout(r, ms))]);
     try {
       if (uid) await within(store.flushPendingSync?.(), 8000);
+      // 기다리는 사이 다른 계정으로 바뀌었으면 멈춘다 — 알림 해제보다 **먼저** 본다(#135 재검수 2차 16:
+      // 늦게 보면 새 계정의 알림 구독을 꺼 버렸다)
+      if (getCurrentUserId() !== uid) return;
       const left = uid ? (store.unsentCount?.(uid) || 0) : 0;
+      const seen = uid ? (store.unsentSnapshot?.(uid) || {}) : {};
       if (left > 0 && !window.confirm(`아직 서버에 못 올린 기록이 ${left}건 있어요.\n지금 로그아웃하면 이 기록은 사라져요.\n\n그래도 로그아웃할까요? (취소하고 인터넷에 연결되면 다시 해 보세요)`)) return;
+      if (getCurrentUserId() !== uid) return;
       await within(disablePush(), 6000);
       if (getCurrentUserId() !== uid) return; // 기다리는 사이 다른 계정으로 바뀜 — 그 계정을 로그아웃시키지 않는다
       try { await signOutUser(); } // watchAuth가 signedout 전환
       catch (e) { console.error("signOut error:", e); return; } // 로그아웃 실패 — 기록은 지우지 않는다
-      // 확인한 뒤에 늘어난 대기분(자동 수신 등)이 있으면 지우지 않는다 — 사용자가 동의한 건 그때 본 건수다
-      if (uid && (store.unsentCount?.(uid) || 0) <= left) store.clearLocalUserData?.(uid);
+      // 확인한 뒤에 새로 생긴 못 올린 기록(자동 수신 등)이 있으면 지우지 않고 알린다 — 사용자가 동의한 건
+      // 그때 본 기록이다. 건수가 아니라 기록마다 비교한다(#135 재검수 2차 17).
+      if (!uid) return;
+      if (store.hasNewUnsent ? store.hasNewUnsent(seen, uid) : (store.unsentCount?.(uid) || 0) > left) {
+        try { window.alert("로그아웃하는 동안 새 기록이 생겨, 이 기기의 기록은 지우지 않았어요.\n같은 계정으로 다시 로그인하면 이어서 올라가요."); } catch { /* 알림 창 없음 */ }
+        return;
+      }
+      store.clearLocalUserData?.(uid);
     } finally { logoutBusy.current = false; setLoggingOut(false); }
   };
   const logoutCover = loggingOut && (
-    <div role="alertdialog" aria-label="로그아웃 중" style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", color: THEME.text, fontSize: 14 }}>로그아웃하는 중…</div>
+    // 키보드로도 뒤 화면을 못 누르게 — 덮개가 포커스를 갖고 키 입력을 막는다(#135 재검수 2차 18)
+    <div role="alertdialog" aria-modal="true" aria-label="로그아웃 중" tabIndex={-1} ref={(el) => { if (el && document.activeElement !== el) el.focus(); }}
+      onKeyDown={(e) => { e.preventDefault(); e.stopPropagation(); }} style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", color: THEME.text, fontSize: 14 }}>로그아웃하는 중…</div>
   );
 
   if (phase === "checking") return <><GlobalStyles /><div style={{ background: THEME.bg, color: THEME.sub, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>로딩 중...</div></>;

@@ -52,6 +52,7 @@ export async function createShareLink(pkg, ttl, prevToken) {
       if (res.status === 413) msg = e.hint || "내용이 너무 커요 — 기간을 줄여주세요";
       else if (res.status === 401) msg = "로그인이 필요해요";
       else if (res.status === 403 && e.code === "not_member") msg = "초대받은 계정만 공유 링크를 만들 수 있어요"; // #135 검수 8
+      else if (res.status === 503 && e.code === "member_check_failed") msg = "초대 확인을 하지 못했어요 — 잠시 뒤 다시 해 보세요"; // #135 재검수 2차 15
       else if (res.status === 500) msg = "서버 설정이 필요해요(KV 미구성)";
     } catch { /* 본문 없음 */ }
     throw new Error(msg);

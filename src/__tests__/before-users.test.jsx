@@ -44,6 +44,22 @@ describe("#21 로그아웃 때 이 기기의 내 기록 지우기", () => {
     expect(unsentCount("u1")).toBe(0);
   });
 
+  it("#135 재검수 2차 17 — 못 올린 기록 지문: 새로 생기거나 다시 적힌 것만 '새 기록'", async () => {
+    addPending("u1", "goals");
+    const before = store.unsentSnapshot("u1");
+    expect(store.hasNewUnsent(before, "u1")).toBe(false);
+    await store.set("day:2026-12-18", { meals: [] }); // 서버 저장 성공 — 대기열에서 빠짐
+    expect(store.hasNewUnsent(before, "u1")).toBe(false);
+    addPending("u1", "bodylog");
+    expect(store.hasNewUnsent(before, "u1")).toBe(true);
+  });
+
+  it("옛 바탕 표시(dt_rebase_)도 기기 기록 지우기에 들어간다", () => {
+    localStorage.setItem("dt_rebase_u1", "[]");
+    clearLocalUserData("u1");
+    expect(localStorage.getItem("dt_rebase_u1")).toBe(null);
+  });
+
   it("uid가 없으면 아무것도 지우지 않는다", () => {
     localStorage.setItem("dt_u1_bodylog", "[]");
     expect(clearLocalUserData("")).toBe(0);
@@ -81,7 +97,23 @@ describe("#20 초대받은 계정만 공유 링크 발급", () => {
     expect(kvStore.size).toBe(0);
   });
 
-  it("멤버면 발급, 확인 못 함(null)이어도 발급 — 운영 앱을 끊지 않는다", async () => {
+  it("#135 재검수 2차 15 — SHARE_MEMBER_CHECK=strict 면 확인 못 함(null)도 503, 저장 안 함 · 멤버는 그대로 발급", async () => {
+    vi.stubEnv("SHARE_MEMBER_CHECK", "strict");
+    try {
+      let h = await load(null);
+      let r = res();
+      await h(req({ idToken: "good", pkg: "x".repeat(200) }), r);
+      expect(r.statusCode).toBe(503);
+      expect(JSON.parse(r.body).code).toBe("member_check_failed");
+      expect(kvStore.size).toBe(0);
+      h = await load(true);
+      r = res();
+      await h(req({ idToken: "good", pkg: "x".repeat(200) }), r);
+      expect(r.statusCode).toBe(200);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("멤버면 발급, 확인 못 함(null)이어도 발급(스위치 꺼짐 = 기본) — 운영 앱을 끊지 않는다", async () => {
     for (const ans of [true, null]) {
       const h = await load(ans);
       const r = res();

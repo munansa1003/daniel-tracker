@@ -23,9 +23,17 @@ export default async function handler(req, res) {
   // 본인 확인 — 남의 토큰으로 발급/저장 불가
   const uid = await verifyIdToken(idToken);
   if (!uid) return res.status(401).json({ error: "auth required" });
-  // 초대받은 계정만 (코드 검수 #20) — 확실히 멤버가 아닐 때만 막는다(확인 실패는 통과, membership.js 참고)
-  if ((await isMember(uid, idToken, appCheckToken)) === false) {
+  // 초대받은 계정만 (코드 검수 #20) — 확실히 멤버가 아니면 막는다.
+  // 확인 못 함(null)은 기본으로는 통과(운영 앱을 끊지 않기). 그런데 요청에서 App Check 토큰만 빼거나 가짜를
+  // 넣어도 "확인 못 함"이 되어 통과했다(#135 재검수 2차 15). 환경변수 SHARE_MEMBER_CHECK=strict 를 켜면
+  // 확인 못 함도 막는다 — 운영 로그에 "[membership] 확인 못 함"이 운영자 요청에서 안 나오는 것을 본 뒤 켤 것.
+  // 다른 사용자를 받기 **전에** 켜야 한다(DECISIONS.md). 변수가 없으면 지금과 같다(병행 호환).
+  const member = await isMember(uid, idToken, appCheckToken);
+  if (member === false) {
     return res.status(403).json({ error: "not a member", code: "not_member" });
+  }
+  if (member === null && String(process.env.SHARE_MEMBER_CHECK || "").trim().toLowerCase() === "strict") {
+    return res.status(503).json({ error: "membership check failed", code: "member_check_failed" });
   }
 
   if (typeof pkg !== "string" || pkg.length < 50) {

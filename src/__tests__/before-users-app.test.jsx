@@ -30,10 +30,12 @@ vi.mock("../store.js", () => ({
     set: async (k, v) => { h.stored.set(k, v); return true; },
     delete: async () => true,
     getAllData: async () => ({ ...LOCAL }),
-    flushPendingSync: async () => { h.calls.push("flush"); return 0; },
+    flushPendingSync: async () => { h.calls.push("flush"); if (h.onFlush) h.onFlush(); return 0; },
     list: async () => [],
     isLocalStale: () => false,
     unsentCount: () => h.unsent,
+    unsentSnapshot: () => ({ ...h.snap }),
+    hasNewUnsent: (before) => Object.entries(h.snap).some(([k, seq]) => before[k] !== seq),
     clearLocalUserData: (u) => { h.calls.push("clear:" + u); return 1; },
   },
   getCurrentUserId: () => h.uid,
@@ -60,7 +62,7 @@ const mount = async () => {
 
 beforeEach(() => {
   document.body.innerHTML = "";
-  h.uid = "uid-1"; h.member = { owner: true }; h.stored.clear(); h.calls.length = 0; h.unsent = 0; h.onDisable = null;
+  h.uid = "uid-1"; h.member = { owner: true }; h.stored.clear(); h.calls.length = 0; h.unsent = 0; h.onDisable = null; h.snap = {}; h.onFlush = null;
   h.signOut.mockReset(); h.signOut.mockImplementation(async () => {});
   vi.unstubAllGlobals();
 });
@@ -140,7 +142,8 @@ describe("#21 로그아웃 순서", () => {
   });
   it("#135 검수 1 — 확인한 뒤(알림 끄기를 기다리는 사이) 새 대기분이 생기면 기기 기록을 지우지 않는다", async () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
-    h.onDisable = () => { h.unsent = 1; };
+    vi.stubGlobal("alert", vi.fn());
+    h.onDisable = () => { h.unsent = 1; h.snap = { "day:2026-12-03": 1 }; };
     await signOutFromInvite();
     expect(h.calls).toEqual(["flush", "disablePush", "signOut"]);
   });
@@ -150,5 +153,31 @@ describe("#21 로그아웃 순서", () => {
     h.onDisable = () => { h.uid = "uid-2"; };
     await signOutFromInvite();
     expect(h.calls).toEqual(["flush", "disablePush"]);
+  });
+
+  it("#135 재검수 2차 16 — 올려 보는 사이 계정이 바뀌면 알림 해제도 하지 않는다(새 계정 구독 보호)", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    h.onFlush = () => { h.uid = "uid-2"; };
+    await signOutFromInvite();
+    expect(h.calls).toEqual(["flush"]);
+  });
+
+  it("#135 재검수 2차 17 — 건수가 같아도 확인 뒤 새로 생긴 기록이 있으면 지우지 않고 알린다", async () => {
+    h.unsent = 1; h.snap = { "day:2026-12-01": 3 };
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const alert = vi.fn();
+    vi.stubGlobal("alert", alert);
+    h.onDisable = () => { h.snap = { "day:2026-12-03": 1 }; }; // 하나는 올라가고 새 하나가 생김 — 건수 1 그대로
+    await signOutFromInvite();
+    expect(h.calls).toEqual(["flush", "disablePush", "signOut"]);
+    expect(alert).toHaveBeenCalledTimes(1);
+  });
+
+  it("#135 재검수 2차 17 — 확인한 기록이 올라가서 빠지기만 했으면 지운다", async () => {
+    h.unsent = 1; h.snap = { "day:2026-12-01": 3 };
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    h.onDisable = () => { h.snap = {}; h.unsent = 0; };
+    await signOutFromInvite();
+    expect(h.calls).toEqual(["flush", "disablePush", "signOut", "clear:uid-1"]);
   });
 });
