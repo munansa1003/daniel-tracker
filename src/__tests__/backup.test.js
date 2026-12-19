@@ -121,3 +121,19 @@ describe("buildBackup — 프로필 포함", () => {
     expect(validateBackup(bad).ok).toBe(false);
   });
 });
+
+describe("#132 Codex 5 — 빈 항목이 섞인 백업은 거른다", () => {
+  const base = () => buildBackup({ allDays: { "2026-12-15": { meals: [{ n: "밥" }], exercises: [] } }, bodyLog: [], goals: {}, customFoods: [], customExercises: [] }, "2026-12-19T00:00:00Z");
+  it.each([
+    ["식단 항목 null", (b) => { b.data.days["2026-12-15"].meals.push(null); }],
+    ["운동 항목 숫자", (b) => { b.data.days["2026-12-15"].exercises.push(3); }],
+    ["날 기록이 배열", (b) => { b.data.days["2026-12-15"] = []; }],
+    ["초안 값 null", (b) => { b.data.bodyDrafts = { "2026-12-15": null }; }],
+    ["직접 추가 음식 null", (b) => { b.data.customFoods = [null]; }],
+  ])("%s", (_name, breakIt) => {
+    const b = base();
+    expect(validateBackup(b).ok).toBe(true);
+    breakIt(b);
+    expect(validateBackup(b).ok).toBe(false);
+  });
+});

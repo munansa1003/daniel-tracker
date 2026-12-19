@@ -90,3 +90,31 @@ describe("#132 재검수 3차", () => {
     expect(JSON.parse(localStorage.getItem("dt_replace_t1"))).toEqual([]);
   });
 });
+
+describe("#132 Codex 2 — 끊긴 복원 뒤 다른 기기에서 새로 잰 체성분은 남는다", () => {
+  it("백업 [월] 복원(알던 날 월·화) 끊김 → 다른 기기 수 측정 → 재시작 재전송은 [월, 수] (화는 백업대로 지움)", async () => {
+    setDocMock.mockRejectedValue(new Error("offline"));
+    store.stage("bodylog", [mon], { replace: true, known: ["2026-12-15", "2026-12-16"] });
+    _resetStoreMemoryForTests(); // 앱 재시작
+    setDocMock.mockReset(); setDocMock.mockResolvedValue();
+    getDocMock.mockResolvedValue({ exists: () => true, data: () => ({ value: [mon, tue, wed] }) });
+    await store.flushPendingSync();
+    expect(setDocMock.mock.calls.at(-1)[1].value.map((r) => r.date)).toEqual(["2026-12-15", "2026-12-17"]); // 예전: [월] — 수가 사라짐
+    expect(JSON.parse(localStorage.getItem("dt_replace_t1") || "[]")).toEqual([]);
+    expect(JSON.parse(localStorage.getItem("dt_replaceKnown_t1") || "{}")).toEqual({});
+  });
+
+  it("알던 날짜 목록이 없으면(옛 방식) 예전처럼 통째로 보낸다", async () => {
+    store.stage("bodylog", [mon], { replace: true });
+    getDocMock.mockResolvedValue({ exists: () => true, data: () => ({ value: [mon, wed] }) });
+    await store.flushPendingSync();
+    expect(setDocMock.mock.calls.at(-1)[1].value.map((r) => r.date)).toEqual(["2026-12-15"]);
+  });
+
+  it("초안도 같다 — 알던 날 아닌 새 초안만 더한다", async () => {
+    store.stage("body-drafts", { "2026-12-15": { w: 1 } }, { replace: true, known: ["2026-12-15", "2026-12-16"] });
+    getDocMock.mockResolvedValue({ exists: () => true, data: () => ({ value: { "2026-12-16": { w: 2 }, "2026-12-17": { w: 3 } } }) });
+    await store.flushPendingSync();
+    expect(Object.keys(setDocMock.mock.calls.at(-1)[1].value).sort()).toEqual(["2026-12-15", "2026-12-17"]);
+  });
+});

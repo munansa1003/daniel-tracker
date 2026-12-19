@@ -52,6 +52,7 @@ export function buildBackup({ allDays, bodyLog, goals, customFoods, customExerci
   };
 }
 
+const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 // 백업 파일 검증 — 복원해도 안전한 형태인지. { ok, error? }
 export function validateBackup(obj) {
   if (!obj || typeof obj !== "object") return { ok: false, error: "JSON 형식이 아니에요" };
@@ -63,9 +64,12 @@ export function validateBackup(obj) {
   for (const k in d.days) {
     if (!isDateStr(k)) return { ok: false, error: `날짜 키 오류: ${k}` };
     const day = d.days[k];
-    if (!day || typeof day !== "object") return { ok: false, error: `${k} 기록 형식 오류` };
+    if (!day || typeof day !== "object" || Array.isArray(day)) return { ok: false, error: `${k} 기록 형식 오류` };
     if (day.meals && !Array.isArray(day.meals)) return { ok: false, error: `${k} meals 형식 오류` };
     if (day.exercises && !Array.isArray(day.exercises)) return { ok: false, error: `${k} exercises 형식 오류` };
+    // 빈 항목(null·숫자 등)이 섞이면 화면이 항목을 읽다 멈출 수 있다(#132 Codex 5)
+    if ((day.meals || []).some((m) => !isObj(m))) return { ok: false, error: `${k} 식단 항목 형식 오류` };
+    if ((day.exercises || []).some((x) => !isObj(x))) return { ok: false, error: `${k} 운동 항목 형식 오류` };
   }
   if (!Array.isArray(d.bodylog)) return { ok: false, error: "체성분(bodylog) 형식 오류" };
   for (const b of d.bodylog) {
@@ -75,14 +79,15 @@ export function validateBackup(obj) {
     if (!d.bodyDrafts || typeof d.bodyDrafts !== "object" || Array.isArray(d.bodyDrafts)) return { ok: false, error: "체성분 초안(bodyDrafts) 형식 오류" };
     for (const k in d.bodyDrafts) {
       if (!isDateStr(k)) return { ok: false, error: `체성분 초안 날짜 키 오류: ${k}` };
+      if (!isObj(d.bodyDrafts[k])) return { ok: false, error: `체성분 초안 항목 형식 오류: ${k}` };
     }
   }
   if (d.profile !== undefined && (!d.profile || typeof d.profile !== "object" || Array.isArray(d.profile))) {
     return { ok: false, error: "프로필(profile) 형식 오류" };
   }
   if (!d.goals || typeof d.goals !== "object" || Array.isArray(d.goals)) return { ok: false, error: "목표(goals) 형식 오류" };
-  if (d.customFoods && !Array.isArray(d.customFoods)) return { ok: false, error: "직접 추가 음식 형식 오류" };
-  if (d.customExercises && !Array.isArray(d.customExercises)) return { ok: false, error: "직접 추가 운동 형식 오류" };
+  if (d.customFoods && (!Array.isArray(d.customFoods) || d.customFoods.some((x) => !isObj(x)))) return { ok: false, error: "직접 추가 음식 형식 오류" };
+  if (d.customExercises && (!Array.isArray(d.customExercises) || d.customExercises.some((x) => !isObj(x)))) return { ok: false, error: "직접 추가 운동 형식 오류" };
   return { ok: true };
 }
 

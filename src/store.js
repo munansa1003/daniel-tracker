@@ -145,11 +145,48 @@ function markReplace(uid, key) {
   try { localStorage.setItem(replaceKeyOf(uid), JSON.stringify(list)); } catch { /* 공간 부족 — 합치기로 돌아간다 */ }
 }
 function clearReplace(uid, key) {
+  clearReplaceKnown(uid, key);
   const list = readReplace(uid);
   if (!list.includes(key)) return;
   try { localStorage.setItem(replaceKeyOf(uid), JSON.stringify(list.filter((k) => k !== key))); } catch { /* 다음 기회 */ }
 }
 const isReplace = (uid, key) => readReplace(uid).includes(key);
+/* 복원할 때 "알던 날짜" — 화면·폰·백업에 있던 날짜(#132 Codex 2). 복원이 끊긴 뒤 다른 기기에서 새로 잰
+   체성분은 이 목록에 없는 날짜라, 통째로 보낼 때도 서버에서 지우지 않고 남긴다. 알던 날짜는 백업 값이 이긴다. */
+const replaceKnownKeyOf = (uid) => "dt_replaceKnown_" + uid;
+function readReplaceKnownAll(uid) {
+  try { const o = JSON.parse(localStorage.getItem(replaceKnownKeyOf(uid)) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; }
+}
+function setReplaceKnown(uid, key, ids) {
+  const all = readReplaceKnownAll(uid);
+  all[key] = ids;
+  try { localStorage.setItem(replaceKnownKeyOf(uid), JSON.stringify(all)); } catch { /* 못 적으면 예전처럼 통째로 보낸다 */ }
+}
+function clearReplaceKnown(uid, key) {
+  const all = readReplaceKnownAll(uid);
+  if (!(key in all)) return;
+  delete all[key];
+  try { localStorage.setItem(replaceKnownKeyOf(uid), JSON.stringify(all)); } catch { /* 다음 기회 */ }
+}
+const replaceKnownOf = (uid, key) => { const a = readReplaceKnownAll(uid)[key]; return Array.isArray(a) ? new Set(a) : null; };
+// 통째 교체 값에 "복원 뒤 서버에 새로 생긴 날짜"만 더한다
+export function keepNewRemote(key, local, remote, known) {
+  if (!known) return local;
+  if (key === "bodylog") {
+    if (!Array.isArray(local) || !Array.isArray(remote)) return local;
+    const have = new Set(local.filter((r) => r && typeof r.date === "string").map((r) => r.date));
+    const add = remote.filter((r) => r && typeof r.date === "string" && !known.has(r.date) && !have.has(r.date));
+    return add.length ? [...local, ...add].sort((a, b) => a.date.localeCompare(b.date)) : local;
+  }
+  if (!local || typeof local !== "object" || Array.isArray(local) || !remote || typeof remote !== "object" || Array.isArray(remote)) return local;
+  let out = local;
+  for (const [date, rec] of Object.entries(remote)) {
+    if (known.has(date) || date in out) continue;
+    if (out === local) out = { ...local };
+    out[date] = rec;
+  }
+  return out;
+}
 
 /* "옛 바탕 위의 새 기록" 표시 — 교차 검수 #131 재검수 2차 1·3.
    낡은 폰 값 위에서 체성분·초안·하루(식단·운동) 기록을 새로 저장하면, 화면이 가진 목록에는
@@ -471,6 +508,14 @@ const store = {
   // 예전에는 전체 조회 안에서 지워, 화면 갱신 전의 저장이 서버 항목을 지웠다(#131 재검수 3차 3).
   // 서버 조회가 **성공해서** 받은 키만 푼다 — 조회가 실패해 폰 값을 대신 돌려준 때도 풀면, 온라인이 된 뒤
   // 저장이 합치지 않고 서버 기록을 지웠다(#131 재검수 4차 1).
+  // 같은 키 저장 순번의 사본 — writtenSince 로 "그 뒤에 저장했는가"를 본다(#131 Codex 3)
+  writeMark() { return new Map(_writeSeq); },
+  writtenSince(mark, key) {
+    const uid = getCurrentUserId();
+    if (!uid || !mark) return false;
+    return currentWriteSeq(uid, key) !== (mark.get(seqKey(uid, key)) || 0);
+  },
+
   settleRebase(keys) {
     const uid = getCurrentUserId();
     if (!uid) return;
@@ -569,7 +614,10 @@ const store = {
     bumpWriteSeq(uid, key);
     const ok = writeLocalMirror(uid, key, value);
     addPending(uid, key);
-    if (opts.replace && MERGEABLE_KEYS.has(key)) markReplace(uid, key);
+    if (opts.replace && MERGEABLE_KEYS.has(key)) {
+      markReplace(uid, key);
+      if (Array.isArray(opts.known)) setReplaceKnown(uid, key, opts.known); else clearReplaceKnown(uid, key);
+    }
     if (opts.replace) clearRebase(uid, key); // 복원 값이 새 바탕이다
     return ok;
   },
@@ -591,8 +639,12 @@ const store = {
         const ov = overlayOf(uid, key); // 폰에 못 적은 최신 값이 있으면 그것이 진실(#4)
         // 앞 세션에서 폰에 못 적은 키 — 폰 값은 옛것이라 보내면 서버의 새 값을 되덮는다(재검수 2).
         // 보낼 수 있는 최신 값이 없으니 대기열만 정리하고, 전체 조회가 서버 값으로 폰을 맞춘다.
-        // 통째 교체 표시도 함께 지운다 — 남으면 며칠 뒤 평범한 저장의 재전송이 합치지 않고 다른 기기 기록을 지웠다(#132 재검수 2차 4)
-        if (ov === undefined && isStaleOnDisk(uid, key)) { removePending(uid, key); clearReplace(uid, key); continue; }
+        // 단 집합 키·하루 기록은 폰 값에도 서버에 아직 없는 항목이 있다(오프라인에 적은 국 등) — 버리면 그 항목이
+        // 사라졌다(#131 Codex 1). 이런 키는 서버 값과 합쳐(서버 항목은 그대로 두고 폰에만 있는 항목을 더해) 보낸다.
+        // 통째 교체(복원) 표시가 있던 키는 폰 값이 복원 전 옛 값이라 합치면 복원에서 뺀 것이 되살아난다 — 예전처럼 버리고,
+        // 교체 표시도 함께 지운다(남으면 며칠 뒤 평범한 저장의 재전송이 합치지 않고 다른 기기 기록을 지웠다, #132 재검수 2차 4)
+        const staleDisk = ov === undefined && isStaleOnDisk(uid, key);
+        if (staleDisk && (!needsRebaseMerge(key) || isReplace(uid, key))) { removePending(uid, key); clearReplace(uid, key); continue; }
         const raw = ov !== undefined ? null : localStorage.getItem("dt_" + uid + "_" + key);
         if (ov === undefined && raw === null) { removePending(uid, key); clearReplace(uid, key); continue; } // 로컬 값이 사라졌으면 대기열만 정리
         const seqAtRead = currentWriteSeq(uid, key);
@@ -600,11 +652,21 @@ const store = {
           let value = ov !== undefined ? ov : JSON.parse(raw);
           // 집합 성격 문서(bodylog·body-drafts)는 덮어쓰지 않고 원격과 합쳐 보낸다(감사 R-02).
           // 원격 조회가 실패하면 이번 회차를 통째로 건너뛴다 — 못 읽은 채 덮으면 유실이 그대로 난다.
-          if ((MERGEABLE_KEYS.has(key) || (needsRebaseMerge(key) && isRebase(uid, key))) && !isReplace(uid, key)) {
+          if ((MERGEABLE_KEYS.has(key) || (needsRebaseMerge(key) && (staleDisk || isRebase(uid, key)))) && !isReplace(uid, key)) {
             const snap = await getDoc(doc(db, "users", uid, "data", key));
             if (snap.exists()) {
-              value = mergeWithRemote(uid, key, value, snap.data().value);
+              // 낡은 폰 값의 하루 기록은 서버 쪽이 이긴다(같은 항목·칸은 서버 값) — 폰에만 있는 항목만 더한다
+              value = staleDisk && key.startsWith("day:")
+                ? mergeDayRecords(snap.data().value, value)
+                : mergeWithRemote(uid, key, value, snap.data().value);
               // 원격을 읽는 동안 이 키에 새 쓰기가 있었으면 합친 값으로 로컬을 덮지 않는다(새 값 보존)
+              if (isLatestWrite(uid, key, seqAtRead)) writeLocalMirror(uid, key, value, { quiet: true });
+            }
+          } else if (MERGEABLE_KEYS.has(key) && isReplace(uid, key) && replaceKnownOf(uid, key)) {
+            // 끊긴 복원 — 통째로 보내되, 복원 뒤 다른 기기에서 새로 생긴 날짜는 남긴다(#132 Codex 2)
+            const snap = await getDoc(doc(db, "users", uid, "data", key));
+            if (snap.exists()) {
+              value = keepNewRemote(key, value, snap.data().value, replaceKnownOf(uid, key));
               if (isLatestWrite(uid, key, seqAtRead)) writeLocalMirror(uid, key, value, { quiet: true });
             }
           }
@@ -687,6 +749,9 @@ const store = {
   async getAllData() {
     const uid = getCurrentUserId();
     if (!uid) return {};
+    // 조회하는 동안 화면이 새로 저장한 키는 폰 값이 최신이다 — 서버 값(조회 시작 무렵 것)으로 덮으면
+    // 화면이 옛 값으로 돌아가고, 이어진 저장이 그 항목을 서버에서도 지웠다(#131 Codex 3)
+    const mark = this.writeMark();
     try {
       const colRef = collection(db, "users", uid, "data");
       const snap = await getDocs(colRef);
@@ -698,6 +763,10 @@ const store = {
       const localNow = pending.size ? this.getLocalAll() : {};
       snap.forEach(d => {
         const val = d.data().value;
+        if (val !== undefined && this.writtenSince(mark, d.id)) {
+          const lv = overlayOf(uid, d.id) !== undefined ? overlayOf(uid, d.id) : (localNow[d.id] !== undefined ? localNow[d.id] : this.getLocalAll()[d.id]);
+          if (lv !== undefined) { result[d.id] = lv; return; }
+        }
         if (val !== undefined) {
           // 낡음 표시만 있고 이번 세션 최신 값이 없는 키 — 서버 값이 맞다(재검수 2)
           const staleOld = isStaleOnDisk(uid, d.id) && overlayOf(uid, d.id) === undefined;
@@ -716,6 +785,11 @@ const store = {
               result[d.id] = merged;
               writeLocalMirror(uid, d.id, merged, { quiet: true }); // 대기열은 남긴다 — 다음 재전송이 합친 값을 보낸다
               return;
+            }
+            if (MERGEABLE_KEYS.has(d.id) && isReplace(uid, d.id) && replaceKnownOf(uid, d.id)) {
+              const kept = keepNewRemote(d.id, localNow[d.id], val, replaceKnownOf(uid, d.id));
+              if (kept !== localNow[d.id]) writeLocalMirror(uid, d.id, kept, { quiet: true });
+              result[d.id] = kept; return;
             }
             result[d.id] = localNow[d.id]; return;
           }

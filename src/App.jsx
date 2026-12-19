@@ -273,7 +273,16 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const syncImportsRef = useRef(null);
   const resyncAll = useCallback(async () => {
     try { await store.flushPendingSync?.(); } catch { /* flush 실패는 동기화를 막지 않음 — 큐에 남아 재시도 */ }
+    const mark = store.writeMark?.();
     const [remote, sf, se] = await Promise.all([store.getAllData(), getSharedFoods(), getSharedExercises()]);
+    // 조회하는 동안 화면이 저장한 키는 폰 값으로 — 서버 값으로 되돌리면 방금 적은 끼니가 화면에서 사라지고
+    // 다음 저장이 서버에서도 지웠다(#131 Codex 3). 공용 목록을 기다리는 사이의 저장도 여기서 잡는다.
+    if (mark && remote) {
+      let local = null;
+      for (const k of Object.keys(remote)) {
+        if (store.writtenSince?.(mark, k)) { local = local || store.getLocalAll(); if (local[k] !== undefined) remote[k] = local[k]; }
+      }
+    }
     if (sf) setSharedFoods(sf);
     if (se) setSharedExercises(se);
     if (remote && Object.keys(remote).length > 0) {
@@ -454,6 +463,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const base = Array.isArray(local["bodylog"]) ? local["bodylog"] : bodyLog;
     const nl = [...base.filter(b => b.date !== d), entry].sort((a, b) => a.date.localeCompare(b.date));
     setBodyLog(nl); await store.set("bodylog", nl);
+    // 확정본이 폰에도 서버에도 남지 않았으면 초안을 지우지 않는다 — 지우면 다시 켰을 때 둘 다 없었다(#131 Codex 2)
+    if (store.isDurable?.("bodylog") === false) return;
     const nd = { ...drafts }; delete nd[d];
     setBodyDrafts(nd); await store.set("body-drafts", nd);
   };
@@ -667,8 +678,14 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       `복원 직전, 현재 데이터가 안전본(JSON)으로 자동 다운로드됩니다.`
     );
     if (!ok) return;
-    // 1) 현재 상태 안전본 — 실수로 옛 백업을 넣어도 되돌릴 길을 남긴다
-    const safety = buildBackup({ allDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
+    // 1) 현재 상태 안전본 — 실수로 옛 백업을 넣어도 되돌릴 길을 남긴다.
+    // 지울 날은 화면과 폰을 모두 보고 정하므로, 안전본도 폰에만 있는 날을 담는다(#132 Codex 1 — 워치 운동이
+    // 들어오는 중에 복원하면 폰에만 있던 날이 안전본 없이 지워졌다). 같은 날은 화면 값이 이긴다.
+    const localNow = store.getLocalAll?.() || {};
+    const localDayObjs = {};
+    for (const k of Object.keys(localNow)) if (k.startsWith("day:") && localNow[k] && typeof localNow[k] === "object") localDayObjs[k.slice(4)] = localNow[k];
+    const safetyDays = { ...localDayObjs, ...allDays };
+    const safety = buildBackup({ allDays: safetyDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
     downloadFile(JSON.stringify(safety), `daniel_safety_${today()}.json`, "application/json");
     // 2) 적용 — 상태 즉시 교체 후 store 반영(로컬 우선이라 즉시 안전)
     const d = obj.data;
@@ -676,7 +693,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const sortedLog = [...d.bodylog].sort((a, b) => a.date.localeCompare(b.date));
     // 지울 날 = 백업에 없는 날. 화면 상태뿐 아니라 폰에 실제로 남은 날도 본다 — 앞 복원에서 지우기가 실패한
     // 날은 화면 목록에서는 이미 빠져 있어, 같은 백업을 다시 넣으면 0건으로 세고 "완료"라고 했다(#132 검수 3)
-    const localDays = Object.keys(store.getLocalAll?.() || {}).filter((k) => k.startsWith("day:")).map((k) => k.slice(4));
+    const localDays = Object.keys(localNow).filter((k) => k.startsWith("day:")).map((k) => k.slice(4));
     const staleDays = [...new Set([...Object.keys(allDays), ...localDays])].filter((k) => !newDays[k]);
     setAllDays(newDays);
     setBodyLog(sortedLog);
@@ -704,7 +721,13 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     let localFail = 0;
     // 체성분·초안은 "통째 교체"로 표시한다 — 중간에 끊겨 재전송될 때 서버 값과 합치면 백업에 없어 지워야 할
     // 기록이 되살아났다(#132 검수 2)
-    for (const [k, v] of writes) { if (store.stage && store.stage(k, v, { replace: true }) === false) localFail++; }
+    // 복원할 때 알던 날짜(화면·폰·백업) — 복원이 끊긴 뒤 다른 기기에서 새로 잰 날짜는 재전송이 지우지 않는다(#132 Codex 2)
+    const datesOf = (v) => (Array.isArray(v) ? v.filter((r) => r && typeof r.date === "string").map((r) => r.date) : (v && typeof v === "object" ? Object.keys(v) : []));
+    const knownOf = {
+      bodylog: [...new Set([...datesOf(bodyLog), ...datesOf(localNow.bodylog), ...datesOf(sortedLog)])],
+      "body-drafts": [...new Set([...datesOf(bodyDrafts), ...datesOf(localNow["body-drafts"]), ...datesOf(d.bodyDrafts || {})])],
+    };
+    for (const [k, v] of writes) { if (store.stage && store.stage(k, v, { replace: true, known: knownOf[k] }) === false) localFail++; }
     // 복원 시작 시점의 쓰기 순번 — 보내기 전에 사용자가 새로 적은 키는 백업 값으로 덮지 않는다(#132 검수 1)
     const seqOf = (k) => (typeof store.writeSeq === "function" ? store.writeSeq(k) : undefined);
     const sendWrites = writes.map(([k, v]) => [k, v, seqOf(k)]);
@@ -727,8 +750,11 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         `복원이 다 끝나지 않았어요 — ${parts.join(" · ")} 실패.\n\n` +
         // 폰에도 못 적었으면 "자동으로 다시 보낸다"는 거짓이다(#132 검수 4)
         (localFail
-          ? "폰 저장 공간이 부족해 일부는 지금 앱 안에만 있어요. 앱을 닫으면 사라져요 — 공간을 비우고 같은 백업으로 다시 복원해 주세요.\n"
-          : ((r.setFail || r.unsent) ? "서버에 못 보낸 기록은 폰에 적혀 있고, 온라인에서 앱을 다시 열면 자동으로 다시 보냅니다.\n" : "")) +
+          ? ((r.setFail || r.unsent)
+            ? "폰 저장 공간이 부족해 일부는 지금 앱 안에만 있어요. 앱을 닫으면 사라져요 — 공간을 비우고 같은 백업으로 다시 복원해 주세요.\n"
+            // 서버에는 다 보냈다 — 폰에만 못 적은 것(#132 Codex 6)
+            : "서버에는 모두 저장됐어요. 폰 저장 공간이 부족해 폰에는 일부를 못 적었어요 — 앱을 다시 열면 서버에서 받아 옵니다.\n")
+          : ((r.setFail || r.unsent) ? "서버에 못 보낸 기록은 폰에 적혀 있고, 온라인에서 앱을 다시 열면 자동으로 다시 보냅니다. 다시 연 뒤에도 복원 전 기록이 보이면 같은 백업으로 한 번 더 복원해 주세요.\n" : "")) +
         (r.delFail ? "지우지 못한 날은 다음에 앱을 열 때 다시 보일 수 있어요 — 같은 백업으로 한 번 더 복원해 주세요.\n" : "") +
         "직전 상태는 방금 내려받은 안전본(JSON)에 있어요."
       );
