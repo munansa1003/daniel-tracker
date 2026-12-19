@@ -288,7 +288,9 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     { idx: 3, label: "6개월", days: 180, hint: "장기 패턴" },
   ];
 
+  const insightOpen = statsTab === "insight";
   const patternAnalysis = useMemo(() => {
+    if (!insightOpen) return null; // 인사이트 탭을 열 때만 계산(코드 검수 — 통계 숨은 계산)
     if (bodyLog.length < 4) return null;
     const period = periodOptions[analysisPeriodIdx];
     const sorted = [...bodyLog].sort((a, b) => a.date.localeCompare(b.date));
@@ -425,10 +427,11 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       goodCount: goodWeeks.length,
       badCount: badWeeks.length,
     };
-  }, [bodyLog, allDays, analysisPeriodIdx]);
+  }, [bodyLog, allDays, analysisPeriodIdx, insightOpen]);
 
   // ═══ 인사이트 데이터 ═══
   const insights = useMemo(() => {
+    if (!insightOpen) return null; // 위와 같음
     // 1. 황금 패턴: 체지방 감소 기간의 공통 행동
     let golden = null;
     if (bodyLog.length >= 4) {
@@ -528,7 +531,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     if (!actions.length) actions.push("데이터를 더 쌓으면 맞춤 액션이 생성됩니다");
 
     return { golden, anomalies: anomalies.slice(0, 4), correlations, actions };
-  }, [allDays, bodyLog, targets, targetsByMode, weeklyReport, appAdjust, tdeeHistory]);
+  }, [allDays, bodyLog, targets, targetsByMode, weeklyReport, appAdjust, tdeeHistory, insightOpen]);
 
   // 스파크라인 SVG 생성
   const sparklinePath = (entries, key, w = 60, h = 22) => {
@@ -778,7 +781,9 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     </div>
   );
 
-  const insightSection = (<>
+  // 인사이트 탭을 열 때만 그린다 — 예전에는 안 보는 동안에도 아래 두 계산(패턴 분석·인사이트)이
+  // 기록이 바뀔 때마다 돌았다(코드 검수 — 통계 숨은 계산).
+  const insightSection = () => (<>
     {/* 분석 기간 — 버튼 4개(문서 §3-1: 슬라이더 대신) */}
     <div style={{ display: "flex", justifyContent: "space-between", fontSize: UI.fs.sm, color: UI.sub, margin: "0 4px 8px" }}>
       <span>분석 기간</span>
@@ -1067,7 +1072,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         <Seg label="통계 보기" value={statsTab} onPick={setStatsTab} items={[["report", "주간 성적표"], ["insight", "나의 인사이트"], ["community", "커뮤니티"]]} />
       </div>
       {statsTab === "report" && reportSection}
-      {statsTab === "insight" && insightSection}
+      {statsTab === "insight" && insightSection()}
       {statsTab === "community" && communitySection}
     </>
   );
