@@ -190,13 +190,19 @@ export const dayItemId = (m) => (m && m.ts != null ? `${m.n ?? m.name ?? ""}|${m
 export function mergeDayRecords(local, remote, sent = new Set()) {
   if (!remote || typeof remote !== "object" || Array.isArray(remote)) return local;
   if (!local || typeof local !== "object" || Array.isArray(local)) return remote;
+  // 같은 이름·시각의 항목이 여러 개일 수 있다(예전 "어제 전체 가져오기") — 개수까지 센다(#131 재검수 4차 2):
+  // 서버에 그 항목이 이 기기보다 많을 때만 모자란 만큼 더한다.
   const unionList = (l, r, field) => {
     const out = Array.isArray(l) ? [...l] : [];
-    const seen = new Set(out.map(dayItemId));
+    const mine = new Map();
+    for (const x of out) { const id = dayItemId(x); mine.set(id, (mine.get(id) || 0) + 1); }
+    const theirs = new Map();
     for (const x of Array.isArray(r) ? r : []) {
       const id = dayItemId(x);
-      if (seen.has(id) || sent.has(field + "|" + id)) continue;
-      seen.add(id); out.push(x);
+      const n = (theirs.get(id) || 0) + 1;
+      theirs.set(id, n);
+      if (n <= (mine.get(id) || 0) || sent.has(field + "|" + id)) continue;
+      out.push(x);
     }
     return out;
   };
@@ -205,6 +211,8 @@ export function mergeDayRecords(local, remote, sent = new Set()) {
 // 옛 바탕 기간에 화면이 저장한 하루 기록 항목(메모리) — 이 기기에서 지운 항목을 서버 값이 되살리지 않게.
 // 저장(set)에서만 적는다: 재전송 값은 서버에서 더해 온 항목이 섞여 있어, 적으면 그 항목을 "지운 것"으로 오해한다.
 const _rebaseSent = new Map(); // uid|key → Set<"meals|id">
+// 마지막 전체 조회에서 서버가 실제로 돌려준 키(uid|key) — settleRebase 가 이것만 푼다
+const _serverKeysSeen = new Set();
 function noteRebaseSent(uid, key, value) {
   if (!key.startsWith("day:") || !value || typeof value !== "object") return;
   const k = seqKey(uid, key);
@@ -243,7 +251,7 @@ export function isDurable(key, uid = getCurrentUserId()) {
   return !(isLocalStale(key, uid) && getPending(uid).includes(key));
 }
 // 시험 전용 — 메모리 덧씌움·순번 비우기
-export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); _memRebase.clear(); _rebaseSent.clear(); _resetPendingMemoryForTests(); }
+export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
 // 폰 값(JSON 문자열) 대신 쓸 덧씌움 값 — 없으면 undefined
 function overlayOf(uid, key) {
   const k = seqKey(uid, key);
@@ -461,7 +469,14 @@ const store = {
   isDurable(key) { return isDurable(key); },
   // 화면이 전체 조회 값을 받은 **뒤에** 부른다 — 그때부터 그 키의 저장은 평소처럼(합치지 않고) 보낸다.
   // 예전에는 전체 조회 안에서 지워, 화면 갱신 전의 저장이 서버 항목을 지웠다(#131 재검수 3차 3).
-  settleRebase(keys) { const uid = getCurrentUserId(); if (uid) for (const k of keys || []) clearRebase(uid, k); },
+  // 서버 조회가 **성공해서** 받은 키만 푼다 — 조회가 실패해 폰 값을 대신 돌려준 때도 풀면, 온라인이 된 뒤
+  // 저장이 합치지 않고 서버 기록을 지웠다(#131 재검수 4차 1).
+  settleRebase(keys) {
+    const uid = getCurrentUserId();
+    if (!uid) return;
+    for (const k of keys || []) if (_serverKeysSeen.has(uid + "|" + k)) clearRebase(uid, k);
+    _serverKeysSeen.clear();
+  },
 
   async get(key) {
     const uid = getCurrentUserId();
@@ -673,6 +688,7 @@ const store = {
       const colRef = collection(db, "users", uid, "data");
       const snap = await getDocs(colRef);
       const result = {};
+      _serverKeysSeen.clear();
       // 아직 서버에 못 보낸(재전송 대기) 키는 서버 값으로 폰을 덮지 않고 폰 값을 쓴다 —
       // 재전송은 실패하고 전체 조회만 성공하면 서버의 옛 값이 오프라인 수정을 지웠다(교차 검수 #131 H).
       const pending = new Set(getPending(uid));
@@ -682,6 +698,10 @@ const store = {
         if (val !== undefined) {
           // 낡음 표시만 있고 이번 세션 최신 값이 없는 키 — 서버 값이 맞다(재검수 2)
           const staleOld = isStaleOnDisk(uid, d.id) && overlayOf(uid, d.id) === undefined;
+          _serverKeysSeen.add(uid + "|" + d.id);
+          // 낡은 폰 값은 여기서 서버 값으로 바뀌지만 화면은 아직 옛 값이다 — 화면 갱신 전의 저장도 합치도록
+          // 옛 바탕 표시를 걸어 두고, 화면 갱신 뒤 settleRebase 가 함께 푼다(#131 재검수 4차 3)
+          if (isStaleOnDisk(uid, d.id) && needsRebaseMerge(d.id)) markRebase(uid, d.id);
           if (staleOld) { removePending(uid, d.id); clearReplace(uid, d.id); }
           if (!staleOld && pending.has(d.id) && localNow[d.id] !== undefined) {
             // 집합 키(체성분·초안)는 폰 값만 쓰면 다른 기기에서 적은 날이 빠지고, 다음 저장 때 서버에서도
@@ -707,7 +727,8 @@ const store = {
       return result;
     } catch (e) {
       console.error("getAllData error:", e);
-      // Firestore 실패 시 localStorage 폴백
+      // Firestore 실패 시 localStorage 폴백 — 서버에서 받은 키가 없으니 옛 바탕 표시도 풀지 않는다(4차 1)
+      _serverKeysSeen.clear();
       return this.getLocalAll();
     }
   },
