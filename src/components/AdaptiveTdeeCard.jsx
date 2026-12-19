@@ -1,9 +1,26 @@
 // 적응형 유지칼로리 카드 (설정 › 목표 탭) — 실측 TDEE 표시 + 보정 제안(적용) + 되돌리기.
 // 되돌리기 2단계: ① 토글 OFF = 공식 복귀 ② '공식으로 되돌리기' = 오늘부터 보정 0(과거 보존).
-export function AdaptiveTdeeCard({ estimate, adaptiveOn, currentAdjust, proposal, onToggle, onApply, onRevert }) {
+import { useState } from "react";
+import { pressable } from "./ui/pressable.js";
+
+// "나중에"로 숨긴 제안과 비슷한가 — 같은 방향이고 50kcal 안쪽이면 같은 제안으로 본다(#134 교차 검수 4:
+// 정확히 같을 때만 숨기면 하루 사이 −55 → −54 로만 바뀌어도 다시 떴다)
+export const SNOOZE_SIMILAR_KCAL = 50;
+// 두 값의 차이만 본다 — 방향을 따로 보면 0 근처(+2 → −1)에서 다시 떴고(#134 재검수 2차 13),
+// "둘 다 50 안쪽"으로 묶으면 −45 를 미뤘을 때 반대인 +45 까지 숨었다(3차 9)
+export function isSimilarDelta(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+  return Math.abs(a - b) < SNOOZE_SIMILAR_KCAL;
+}
+
+// onSnooze(delta): "나중에" — 이 제안을 한동안 숨긴다(코드 검수 #15: 예전 "나중에"는 onToggle(true)라
+// 이미 켜진 상태에서 아무 일도 안 일어났다). 없으면 이 화면에서만 숨긴다.
+export function AdaptiveTdeeCard({ estimate, adaptiveOn, currentAdjust, proposal: proposalProp, onToggle, onApply, onRevert, onSnooze }) {
+  const [hiddenDelta, setHiddenDelta] = useState(null);
+  const proposal = proposalProp && hiddenDelta !== null && isSimilarDelta(proposalProp.delta, hiddenDelta) ? null : proposalProp;
   const card = { background: "#211f1c", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12, boxShadow: "0 4px 24px rgba(0,0,0,0.4), 0 1px 6px rgba(0,0,0,0.2)" };
   const Toggle = () => (
-    <div onClick={() => onToggle(!adaptiveOn)} style={{ width: 42, height: 24, borderRadius: 12, background: adaptiveOn ? "#d4af37" : "#4a453d", position: "relative", cursor: "pointer", flexShrink: 0, transition: "background .15s" }}>
+    <div {...pressable(() => onToggle(!adaptiveOn), { role: "switch", checked: adaptiveOn })} style={{ width: 42, height: 24, borderRadius: 12, background: adaptiveOn ? "#d4af37" : "#4a453d", position: "relative", cursor: "pointer", flexShrink: 0, transition: "background .15s" }}>
       <div style={{ position: "absolute", top: 3, width: 18, height: 18, borderRadius: "50%", background: "#efe9de", left: adaptiveOn ? 21 : 3, transition: "left .15s" }} />
     </div>
   );
@@ -68,7 +85,7 @@ export function AdaptiveTdeeCard({ estimate, adaptiveOn, currentAdjust, proposal
               </div>
               <div style={{ display: "flex", gap: 8, marginTop: 11 }}>
                 <button onClick={() => onApply(proposal.delta)} style={{ flex: 1, padding: 9, background: "#d4af37", border: "none", borderRadius: 8, color: "#161513", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>적용</button>
-                <button onClick={() => onToggle(true)} style={{ flex: 1, padding: 9, background: "#2e2b27", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "#b0a99b", fontSize: 12, cursor: "pointer" }}>나중에</button>
+                <button onClick={() => { setHiddenDelta(proposal.delta); if (onSnooze) onSnooze(proposal.delta); }} style={{ flex: 1, padding: 9, background: "#2e2b27", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "#b0a99b", fontSize: 12, cursor: "pointer" }}>나중에</button>
               </div>
             </div>
           )}
@@ -76,7 +93,7 @@ export function AdaptiveTdeeCard({ estimate, adaptiveOn, currentAdjust, proposal
           {currentAdjust !== 0 && (
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12, fontSize: 11 }}>
               <span style={{ color: "#857f73", fontVariantNumeric: "tabular-nums" }}>보정 {currentAdjust > 0 ? "+" : ""}{currentAdjust}kcal 적용 중</span>
-              <span onClick={onRevert} style={{ color: "#e5484d", cursor: "pointer", textDecoration: "underline" }}>공식으로 되돌리기</span>
+              <span {...pressable(onRevert)} style={{ color: "#e5484d", cursor: "pointer", textDecoration: "underline" }}>공식으로 되돌리기</span>
             </div>
           )}
         </>

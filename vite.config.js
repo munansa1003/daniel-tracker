@@ -39,6 +39,12 @@ export default defineConfig({
           urlPattern: /^https:\/\/fonts/,
           handler: 'CacheFirst',
           options: { cacheName: 'google-fonts', expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 } }
+        }, {
+          // 실제로 쓰는 글꼴(Pretendard, jsDelivr)은 위 규칙(fonts.*)에 안 걸려 오프라인에서 글꼴이 빠졌다
+          // (코드 검수 — 글꼴). 버전이 박힌 주소(@v1.3.9)라 오래 캐시해도 안전.
+          urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/gh\/orioncactus\/pretendard@/,
+          handler: 'CacheFirst',
+          options: { cacheName: 'pretendard', expiration: { maxEntries: 120, maxAgeSeconds: 60 * 60 * 24 * 365 }, cacheableResponse: { statuses: [0, 200] } }
         }]
       }
     })

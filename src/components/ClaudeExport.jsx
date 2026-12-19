@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { PERIODS, resolvePeriod, buildAnalysisPackage, packageMeta, sharePrivacyNotice, shiftDays } from "../analysisExport.js";
 import { TTL_CHOICES, shareUrlOf, remainingText, isExpired, createShareLink, revokeShareLink } from "../shareLink.js";
+import { pressable } from "./ui/pressable.js";
 
 // 클로드 분석용 내보내기 — 데이터 탭 행 + 펼침 패널(기간 선택 → 복사/공유/.md).
 // 패널을 열 때 onResync로 Firestore 최신본을 강제로 당겨온다 — 앱은 localStorage-first라
@@ -130,7 +131,7 @@ export function ClaudeExport({ state, todayStr, onResync, shareLink, onShareLink
 
   return (
     <>
-      <div onClick={toggleOpen} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer", background: open ? "rgba(212,175,55,0.06)" : "transparent" }}>
+      <div {...pressable(toggleOpen)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer", background: open ? "rgba(212,175,55,0.06)" : "transparent" }}>
         <div>
           <div style={{ fontSize: 12, color: open ? "#d4af37" : "#efe9de", fontWeight: open ? 600 : 400 }}>클로드 분석용 내보내기</div>
           <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>기간 요약+분석 프롬프트를 한 번에 — 붙여넣으면 끝</div>
@@ -246,7 +247,7 @@ export function ClaudeExport({ state, todayStr, onResync, shareLink, onShareLink
                   <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#d4af37", display: "inline-block" }} />
                   활성 · {remainingText(activeLink.expiresAt) || "곧 만료"}
                 </span>
-                <span onClick={dropLink} style={{ fontSize: 11, color: "#e5484d", textDecoration: "underline", cursor: busyLink ? "default" : "pointer" }}>
+                <span {...pressable(dropLink)} style={{ fontSize: 11, color: "#e5484d", textDecoration: "underline", cursor: busyLink ? "default" : "pointer" }}>
                   {busyLink ? "처리 중…" : "링크 폐기"}
                 </span>
               </div>
