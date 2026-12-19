@@ -1,0 +1,113 @@
+// @vitest-environment happy-dom
+// 교차 검수 #131 재검수 2차(ea0621e) 지적 — 낡은 폰 값 위 두 번째 저장(1) · 대기열도 못 적은 키의
+// 안전 판단(2) · 식단·운동 날의 낡은 폰 값(3)
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { setDocMock, getDocMock, getDocsMock, deleteDocMock } = vi.hoisted(() => ({
+  setDocMock: vi.fn(), getDocMock: vi.fn(), getDocsMock: vi.fn(), deleteDocMock: vi.fn(),
+}));
+vi.mock("../firebase.js", () => ({ db: {} }));
+vi.mock("firebase/firestore", () => ({
+  doc: (_db, ...path) => path.join("/"),
+  getDoc: (...a) => getDocMock(...a),
+  setDoc: (...a) => setDocMock(...a),
+  deleteDoc: (...a) => deleteDocMock(...a),
+  collection: vi.fn(),
+  getDocs: (...a) => getDocsMock(...a),
+}));
+
+import store, { setUserId, _resetStoreMemoryForTests, mergeDayRecords } from "../store.js";
+import { getPending } from "../syncQueue.js";
+
+const docs = (obj) => ({ forEach: (fn) => { for (const [id, value] of Object.entries(obj)) fn({ id, data: () => ({ value }) }); } });
+const remoteIs = (v) => getDocMock.mockResolvedValue({ exists: () => true, data: () => ({ value: v }) });
+const d = (date) => ({ date, weight: 73 });
+const dates = (call) => call[1].value.map((r) => r.date);
+
+beforeEach(() => {
+  localStorage.clear();
+  _resetStoreMemoryForTests();
+  setUserId("t1");
+  for (const m of [setDocMock, getDocMock, getDocsMock, deleteDocMock]) m.mockReset();
+  setDocMock.mockResolvedValue();
+  deleteDocMock.mockResolvedValue();
+  getDocMock.mockResolvedValue({ exists: () => false });
+});
+
+describe("2차 1 — 낡은 체성분 위의 두 번째 저장도 서버에만 있던 날을 지우지 않는다", () => {
+  it("폰 [월](낡음) · 서버 [월, 화] → 수 저장 → 목 저장(화면은 화를 모름) → 서버 [월, 화, 수, 목]", async () => {
+    localStorage.setItem("dt_t1_bodylog", JSON.stringify([d("2026-12-14")]));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["bodylog"]));
+    remoteIs([d("2026-12-14"), d("2026-12-15")]);
+    await store.set("bodylog", [d("2026-12-14"), d("2026-12-16")]);
+    expect(dates(setDocMock.mock.calls.at(-1))).toEqual(["2026-12-14", "2026-12-15", "2026-12-16"]);
+    remoteIs(setDocMock.mock.calls.at(-1)[1].value);
+    await store.set("bodylog", [d("2026-12-14"), d("2026-12-16"), d("2026-12-17")]); // 예전: 화가 사라짐
+    expect(dates(setDocMock.mock.calls.at(-1))).toEqual(["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"]);
+  });
+
+  it("전체 조회가 서버 값을 화면에 넣은 뒤로는 평소처럼(서버를 다시 읽지 않고) 보낸다", async () => {
+    localStorage.setItem("dt_t1_bodylog", JSON.stringify([d("2026-12-14")]));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["bodylog"]));
+    remoteIs([d("2026-12-14"), d("2026-12-15")]);
+    await store.set("bodylog", [d("2026-12-14"), d("2026-12-16")]);
+    getDocsMock.mockResolvedValueOnce(docs({ bodylog: setDocMock.mock.calls.at(-1)[1].value }));
+    await store.getAllData();
+    getDocMock.mockClear();
+    await store.set("bodylog", [d("2026-12-14"), d("2026-12-15"), d("2026-12-16"), d("2026-12-17")]);
+    expect(getDocMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("2차 3 — 식단·운동 날도 낡은 폰 값 위의 새 기록이 서버 항목을 지우지 않는다", () => {
+  it("폰 [A](낡음) · 서버 [A, B] → C 추가 → 서버 [A, C, B]", async () => {
+    const A = { name: "밥", ts: 1 }, B = { name: "국", ts: 2 }, C = { name: "김치", ts: 3 };
+    localStorage.setItem("dt_t1_day:2026-12-17", JSON.stringify({ meals: [A], exercises: [] }));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["day:2026-12-17"]));
+    remoteIs({ meals: [A, B], exercises: [{ name: "걷기", ts: 5 }], mode: "cut" });
+    await store.set("day:2026-12-17", { meals: [A, C], exercises: [] });
+    const sent = setDocMock.mock.calls.at(-1)[1].value;
+    expect(sent.meals).toEqual([A, C, B]);
+    expect(sent.exercises).toEqual([{ name: "걷기", ts: 5 }]);
+  });
+
+  it("오프라인이라 서버를 못 읽으면 보내지 않고, 온라인 재전송이 합쳐서 보낸다", async () => {
+    const A = { name: "밥", ts: 1 }, B = { name: "국", ts: 2 }, C = { name: "김치", ts: 3 };
+    localStorage.setItem("dt_t1_day:2026-12-17", JSON.stringify({ meals: [A] }));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["day:2026-12-17"]));
+    getDocMock.mockRejectedValueOnce(new Error("offline"));
+    expect(await store.set("day:2026-12-17", { meals: [A, C] })).toBe(false);
+    expect(setDocMock).not.toHaveBeenCalled();
+    remoteIs({ meals: [A, B] });
+    await store.flushPendingSync();
+    expect(setDocMock.mock.calls.at(-1)[1].value.meals).toEqual([A, C, B]);
+  });
+
+  it("낡음 표시가 없는 평소의 하루 저장은 서버를 읽지 않고 그대로 보낸다", async () => {
+    await store.set("day:2026-12-17", { meals: [{ name: "밥", ts: 1 }] });
+    expect(getDocMock).not.toHaveBeenCalled();
+    expect(setDocMock.mock.calls.at(-1)[1].value).toEqual({ meals: [{ name: "밥", ts: 1 }] });
+  });
+
+  it("mergeDayRecords: 같은 내용은 한 번만, 그 외 칸은 이 기기 값", () => {
+    const m = { name: "밥", ts: 1 };
+    expect(mergeDayRecords({ meals: [m], mode: "bulk" }, { meals: [m], exercises: [], mode: "cut", dayType: "rest" }))
+      .toEqual({ meals: [m], exercises: [], mode: "bulk", dayType: "rest" });
+  });
+});
+
+describe("2차 2 — 폰이 꽉 차 대기열도 못 적고 서버도 실패하면 '안전'이 아니다", () => {
+  it("모든 폰 쓰기 실패 + 서버 실패 → isDurable false, 같은 세션 재전송이 보낸다", async () => {
+    const orig = localStorage.setItem.bind(localStorage);
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    setDocMock.mockRejectedValueOnce(new Error("offline"));
+    try {
+      expect(await store.set("day:2026-12-17", { meals: [{ name: "밥", ts: 1 }] })).toBe(false);
+      expect(store.isDurable("day:2026-12-17")).toBe(false); // 예전: true → 수신함 원본 삭제
+      expect(getPending("t1")).toEqual(["day:2026-12-17"]);
+    } finally { spy.mockRestore(); void orig; }
+    await store.flushPendingSync();
+    expect(setDocMock.mock.calls.at(-1)[1].value).toEqual({ meals: [{ name: "밥", ts: 1 }] });
+    expect(store.isDurable("day:2026-12-17")).toBe(true);
+  });
+});
