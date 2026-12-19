@@ -1,7 +1,7 @@
 // Firebase Firestore 기반 저장소 (다중 사용자 지원)
 import { db } from "./firebase.js";
 import { doc, getDoc, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
-import { getPending, addPending, removePending, getTombstoneIds } from "./syncQueue.js";
+import { getPending, addPending, removePending, getTombstoneIds, _resetPendingMemoryForTests } from "./syncQueue.js";
 import { earliestRuleApplies, prefersMeasurement } from "./bodyDraft.js";
 
 /* 재전송 전용 병합 (2026-08 감사 R-02) ─────────────────────────────────
@@ -151,6 +151,53 @@ function clearReplace(uid, key) {
 }
 const isReplace = (uid, key) => readReplace(uid).includes(key);
 
+/* "옛 바탕 위의 새 기록" 표시 — 교차 검수 #131 재검수 2차 1·3.
+   낡은 폰 값 위에서 체성분·초안·하루(식단·운동) 기록을 새로 저장하면, 화면이 가진 목록에는
+   서버에만 있던 날·항목이 빠져 있다. 첫 저장만 서버와 합치면, 화면은 여전히 빠진 목록을 들고 있어
+   두 번째 저장이 서버에서 그 항목을 지웠다. 그래서 전체 조회가 서버 값을 화면에 넣어 줄 때까지
+   이 키의 저장·재전송은 매번 서버 값과 합친다. 폰에 못 적어도 이번 세션 메모리로 지킨다. */
+const rebaseKeyOf = (uid) => "dt_rebase_" + uid;
+const _memRebase = new Set(); // uid|key
+const needsRebaseMerge = (key) => MERGEABLE_KEYS.has(key) || key.startsWith("day:");
+function readRebase(uid) {
+  try { const a = JSON.parse(localStorage.getItem(rebaseKeyOf(uid)) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+function markRebase(uid, key) {
+  _memRebase.add(uid + "|" + key);
+  const list = readRebase(uid);
+  if (list.includes(key)) return;
+  try { localStorage.setItem(rebaseKeyOf(uid), JSON.stringify([...list, key])); } catch { /* 메모리 표시로 이번 세션은 지킨다 */ }
+}
+function clearRebase(uid, key) {
+  _memRebase.delete(uid + "|" + key);
+  const list = readRebase(uid);
+  if (!list.includes(key)) return;
+  try { localStorage.setItem(rebaseKeyOf(uid), JSON.stringify(list.filter((k) => k !== key))); } catch { /* 다음 기회 */ }
+}
+const isRebase = (uid, key) => _memRebase.has(uid + "|" + key) || readRebase(uid).includes(key);
+
+// 하루 기록(식단·운동) 합치기 — 옛 바탕 위의 새 기록을 보낼 때만 쓴다.
+// 항목 단위로 합친다: 이 기기 항목은 모두 두고, 서버에만 있는 항목(내용이 같은 것이 없으면)을 더한다.
+// 그 외 칸(mode·dayType)은 이 기기 값. 옛 바탕에서 지운 항목은 되살아날 수 있다 — 기록이 사라지는 것보다
+// 되돌리기 쉬운 쪽(다시 지우면 됨)이라 그렇게 둔다(DECISIONS.md).
+export function mergeDayRecords(local, remote) {
+  if (!remote || typeof remote !== "object" || Array.isArray(remote)) return local;
+  if (!local || typeof local !== "object" || Array.isArray(local)) return remote;
+  const unionList = (l, r) => {
+    const out = Array.isArray(l) ? [...l] : [];
+    const seen = new Set(out.map((x) => JSON.stringify(x)));
+    for (const x of Array.isArray(r) ? r : []) { const k = JSON.stringify(x); if (!seen.has(k)) { seen.add(k); out.push(x); } }
+    return out;
+  };
+  return { ...remote, ...local, meals: unionList(local.meals, remote.meals), exercises: unionList(local.exercises, remote.exercises) };
+}
+// 옛 바탕 위의 새 값과 서버 값 합치기(키 종류별)
+function mergeWithRemote(uid, key, local, remote) {
+  if (MERGEABLE_KEYS.has(key)) return mergeForFlush(key, local, remote, getTombstoneIds(uid, key));
+  if (key.startsWith("day:")) return mergeDayRecords(local, remote);
+  return local;
+}
+
 function writeLocalMirror(uid, key, value, { quiet = false } = {}) {
   try {
     localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(value));
@@ -175,7 +222,7 @@ export function isDurable(key, uid = getCurrentUserId()) {
   return !(isLocalStale(key, uid) && getPending(uid).includes(key));
 }
 // 시험 전용 — 메모리 덧씌움·순번 비우기
-export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); }
+export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); _memRebase.clear(); _resetPendingMemoryForTests(); }
 // 폰 값(JSON 문자열) 대신 쓸 덧씌움 값 — 없으면 undefined
 function overlayOf(uid, key) {
   const k = seqKey(uid, key);
@@ -441,14 +488,17 @@ const store = {
     // 다시 켠 뒤 폰 값이 낡은 상태에서 체성분·초안을 새로 쓰면, 그 새 값은 낡은 목록 위에 쌓인 것이다
     // (서버에만 있던 날이 빠져 있음). 서버 값과 합쳐서 보낸다(재검수 3). 서버를 못 읽으면 보내지 않고 대기열에 둔다
     // — 재전송도 합쳐서 보낸다.
-    const mergeFirst = MERGEABLE_KEYS.has(key) && isStaleOnDisk(uid, key) && overlayOf(uid, key) === undefined && !isReplace(uid, key);
+    // 그 뒤의 저장도 전체 조회가 화면을 서버 값으로 맞출 때까지 매번 합친다(재검수 2차 1). 식단·운동 날도 같다(2차 3).
+    // 복원(통째 교체)은 합치지 않는다 — 백업에 없는 기록을 지우려는 것이다.
+    if (needsRebaseMerge(key) && isStaleOnDisk(uid, key) && overlayOf(uid, key) === undefined && !isReplace(uid, key)) markRebase(uid, key);
+    const mergeFirst = needsRebaseMerge(key) && isRebase(uid, key) && !isReplace(uid, key);
     const mySeq = bumpWriteSeq(uid, key);
     writeLocalMirror(uid, key, value);
     addPending(uid, key);
     try {
       if (mergeFirst) {
         const snap = await withTimeout(getDoc(doc(db, "users", uid, "data", key)), 15000);
-        if (snap.exists()) value = mergeForFlush(key, value, snap.data().value, getTombstoneIds(uid, key));
+        if (snap.exists()) value = mergeWithRemote(uid, key, value, snap.data().value);
         if (!isLatestWrite(uid, key, mySeq)) return true; // 그 사이 새 쓰기가 있음 — 그쪽이 보낸다
         writeLocalMirror(uid, key, value, { quiet: true });
       }
@@ -474,6 +524,7 @@ const store = {
     const ok = writeLocalMirror(uid, key, value);
     addPending(uid, key);
     if (opts.replace && MERGEABLE_KEYS.has(key)) markReplace(uid, key);
+    if (opts.replace) clearRebase(uid, key); // 복원 값이 새 바탕이다
     return ok;
   },
   // 그 키의 쓰기 순번 — 복원이 "보내기 전에 누가 새로 썼는지" 보는 데 쓴다(#132 검수 1)
@@ -494,18 +545,19 @@ const store = {
         const ov = overlayOf(uid, key); // 폰에 못 적은 최신 값이 있으면 그것이 진실(#4)
         // 앞 세션에서 폰에 못 적은 키 — 폰 값은 옛것이라 보내면 서버의 새 값을 되덮는다(재검수 2).
         // 보낼 수 있는 최신 값이 없으니 대기열만 정리하고, 전체 조회가 서버 값으로 폰을 맞춘다.
-        if (ov === undefined && isStaleOnDisk(uid, key)) { removePending(uid, key); continue; }
+        // 통째 교체 표시도 함께 지운다 — 남으면 며칠 뒤 평범한 저장의 재전송이 합치지 않고 다른 기기 기록을 지웠다(#132 재검수 2차 4)
+        if (ov === undefined && isStaleOnDisk(uid, key)) { removePending(uid, key); clearReplace(uid, key); continue; }
         const raw = ov !== undefined ? null : localStorage.getItem("dt_" + uid + "_" + key);
-        if (ov === undefined && raw === null) { removePending(uid, key); continue; } // 로컬 값이 사라졌으면 대기열만 정리
+        if (ov === undefined && raw === null) { removePending(uid, key); clearReplace(uid, key); continue; } // 로컬 값이 사라졌으면 대기열만 정리
         const seqAtRead = currentWriteSeq(uid, key);
         try {
           let value = ov !== undefined ? ov : JSON.parse(raw);
           // 집합 성격 문서(bodylog·body-drafts)는 덮어쓰지 않고 원격과 합쳐 보낸다(감사 R-02).
           // 원격 조회가 실패하면 이번 회차를 통째로 건너뛴다 — 못 읽은 채 덮으면 유실이 그대로 난다.
-          if (MERGEABLE_KEYS.has(key) && !isReplace(uid, key)) {
+          if ((MERGEABLE_KEYS.has(key) || (needsRebaseMerge(key) && isRebase(uid, key))) && !isReplace(uid, key)) {
             const snap = await getDoc(doc(db, "users", uid, "data", key));
             if (snap.exists()) {
-              value = mergeForFlush(key, value, snap.data().value, getTombstoneIds(uid, key));
+              value = mergeWithRemote(uid, key, value, snap.data().value);
               // 원격을 읽는 동안 이 키에 새 쓰기가 있었으면 합친 값으로 로컬을 덮지 않는다(새 값 보존)
               if (isLatestWrite(uid, key, seqAtRead)) writeLocalMirror(uid, key, value, { quiet: true });
             }
@@ -536,6 +588,8 @@ const store = {
       _memOverlay.delete(seqKey(uid, key));
       removePending(uid, key);
       clearStale(uid, key);
+      clearRebase(uid, key);
+      clearReplace(uid, key);
       localStorage.removeItem("dt_" + uid + "_" + key);
       return true;
     } catch { return false; }
@@ -600,18 +654,21 @@ const store = {
         if (val !== undefined) {
           // 낡음 표시만 있고 이번 세션 최신 값이 없는 키 — 서버 값이 맞다(재검수 2)
           const staleOld = isStaleOnDisk(uid, d.id) && overlayOf(uid, d.id) === undefined;
-          if (staleOld) removePending(uid, d.id);
+          if (staleOld) { removePending(uid, d.id); clearReplace(uid, d.id); }
           if (!staleOld && pending.has(d.id) && localNow[d.id] !== undefined) {
             // 집합 키(체성분·초안)는 폰 값만 쓰면 다른 기기에서 적은 날이 빠지고, 다음 저장 때 서버에서도
             // 사라진다(재검수 4). 재전송과 같은 규칙으로 서버 값과 합친다(지운 것은 흔적으로 제외).
-            if (MERGEABLE_KEYS.has(d.id) && !isReplace(uid, d.id)) {
-              const merged = mergeForFlush(d.id, localNow[d.id], val, getTombstoneIds(uid, d.id));
+            if ((MERGEABLE_KEYS.has(d.id) || (needsRebaseMerge(d.id) && isRebase(uid, d.id))) && !isReplace(uid, d.id)) {
+              const merged = mergeWithRemote(uid, d.id, localNow[d.id], val);
               result[d.id] = merged;
               writeLocalMirror(uid, d.id, merged, { quiet: true }); // 대기열은 남긴다 — 다음 재전송이 합친 값을 보낸다
+              clearRebase(uid, d.id); // 화면이 서버 항목을 포함한 값을 받는다 — 이후 저장은 평소처럼
               return;
             }
             result[d.id] = localNow[d.id]; return;
           }
+          clearRebase(uid, d.id); // 서버 값이 화면으로 간다
+          if (!pending.has(d.id)) clearReplace(uid, d.id); // 보낼 것이 없는 통째 교체 표시는 남기지 않는다(#132 재검수 2차 4)
           result[d.id] = val;
           writeLocalMirror(uid, d.id, val, { quiet: true }); // localStorage 캐시도 갱신(못 적으면 메모리 덧씌움)
         }
