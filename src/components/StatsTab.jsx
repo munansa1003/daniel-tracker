@@ -15,7 +15,9 @@ import { useOrientation } from "../hooks/useOrientation.js";
    빈 주(n=0)의 색만 쓰임새별로 달라 인자로 받는다. */
 export function weekGrade(w, emptyColor = "#4a4a4a") {
   if (!w || !w.n) return { letter: "—", color: emptyColor };
-  const s = (w.pDays / w.n) * 40 + (w.dDays / w.n) * 30 + Math.min(w.eDays / 4, 1) * 30;
+  // 단백질·칼로리는 식단을 적은 날만 센다 — 운동만 적은 날이 "섭취 미달"로 세어졌다(#133 Codex 4). nMeal 이 없으면 예전처럼 n
+  const nm = w.nMeal ?? w.n;
+  const s = (nm ? (w.pDays / nm) * 40 + (w.dDays / nm) * 30 : 0) + Math.min(w.eDays / 4, 1) * 30;
   if (s >= 90) return { letter: "A+", color: "#5a9e6f" };
   if (s >= 80) return { letter: "A", color: "#5a9e6f" };
   if (s >= 70) return { letter: "B+", color: "#5a9e6f" };
@@ -176,7 +178,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
   // R5(화면 다듬기)에서 weeklyReport 메모 안에 있던 것을 그대로 꺼냈다. 계산·판정은 한 글자도 안 바꿈.
   const analyzeWeek = (dates, todayStr = today()) => {
     const dayLabels = ["월", "화", "수", "목", "금", "토", "일"];
-    let pDays = 0, dDays = 0, eDays = 0, totP = 0, totK = 0, totEx = 0, n = 0;
+    let pDays = 0, dDays = 0, eDays = 0, totP = 0, totK = 0, totEx = 0, n = 0, nMeal = 0;
     const daily = dates.map((ds, i) => {
       const isToday = ds === todayStr;
       const dd = allDays[ds];
@@ -186,16 +188,19 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       // 판정은 화면 표시값(반올림) 기준 — 표시가 목표와 같으면 달성으로 직관 일치
       // 칼로리 판정은 '그 날의 유효 모드' 기준(휴식일 도장이면 고정 1,675). 단백질은 모드 무관.
       const dM = effectiveDayMode(dd, a.ex, dd.mode || "cut");
-      const ph = Math.round(a.p) >= targets.p, dh = isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM), eh = (dd.exercises || []).length > 0;
+      // 단백질 판정도 그 날짜의 목표(그 달 체중) — 칼로리·주간 푸시와 같은 기준(코드 검수 #10)
+      const ph = Math.round(a.p) >= dayTargets(dM, ds).p, dh = a.k > 0 && isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM), eh = (dd.exercises || []).length > 0;
       const lateEat = (dd.meals || []).some(m => (m.hour || 0) >= 22);
       // 오늘은 미완성이므로 평균/카운트에서 제외 (시각화에는 isToday 플래그로 별도 표시)
       if (!isToday) {
-        n++; totP += a.p; totK += a.k; totEx += a.ex;
+        n++; totEx += a.ex;
+        // 섭취 평균은 식단을 적은 날만 — 운동만 들어온 날이 0kcal 로 평균을 끌어내렸다(코드 검수 #11)
+        if ((dd.meals || []).length) { nMeal++; totP += a.p; totK += a.k; }
         if (ph) pDays++; if (dh) dDays++; if (eh) eDays++;
       }
-      return { date: ds, label: dayLabels[i], has: true, pHit: ph, dHit: dh, eHit: eh, p: Math.round(a.p), k: Math.round(a.k), ex: Math.round(a.ex), lateEat, isToday };
+      return { date: ds, label: dayLabels[i], has: true, hasMeal: (dd.meals || []).length > 0, pHit: ph, dHit: dh, eHit: eh, p: Math.round(a.p), k: Math.round(a.k), ex: Math.round(a.ex), lateEat, isToday };
     });
-    return { daily, n, pDays, dDays, eDays, avgP: n ? Math.round(totP / n) : 0, avgK: n ? Math.round(totK / n) : 0, avgEx: n ? Math.round(totEx / n) : 0 };
+    return { daily, n, nMeal, pDays, dDays, eDays, avgP: nMeal ? Math.round(totP / nMeal) : 0, avgK: nMeal ? Math.round(totK / nMeal) : 0, avgEx: n ? Math.round(totEx / n) : 0 };
   };
 
   // ═══ 주간 리포트 데이터 ═══
@@ -223,9 +228,10 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       const pts = [];
       if (tw.avgP >= targets.p) pts.push(`단백질 평균 ${tw.avgP}g으로 목표 달성 중!`);
       else pts.push(`단백질이 목표보다 일평균 ${targets.p - tw.avgP}g 부족합니다. 닭가슴살 1팩(~30g)을 추가해보세요.`);
-      const wkendFails = tw.daily.filter((d, i) => i >= 5 && d.has && !d.dHit).length;
+      // 식단을 적은 날만(k > 0) — 운동만 적은 주말은 0kcal 이라 "초과"가 아니다(#133 재검수 2차 8)
+      const wkendFails = tw.daily.filter((d, i) => i >= 5 && d.has && d.k > 0 && !d.dHit).length;
       const calWord = mode === "maintain" ? "목표 유지" : "적자 유지";
-      if (tw.dDays >= Math.ceil(tw.n * 0.7)) pts.push(`칼로리 ${calWord}율 좋습니다!`);
+      if (tw.nMeal > 0 && tw.dDays >= Math.ceil(tw.nMeal * 0.7)) pts.push(`칼로리 ${calWord}율 좋습니다!`);
       else if (wkendFails > 0) pts.push("주말 칼로리 초과 경향 → 토요일 식단을 미리 계획해보세요.");
       else pts.push(`칼로리 ${calWord}를 더 신경 써보세요.`);
       if (tw.eDays >= 4) pts.push("운동 빈도 훌륭합니다!");
@@ -239,7 +245,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     }
 
     return { tw, lw, tg: grade(tw), lg: grade(lw), isComplete, dayIdx, showMid, showFinal, coaching, weekLabel: thisWeekDates[0].slice(5) + " ~ " + thisWeekDates[6].slice(5) };
-  }, [allDays, targets, targetsByMode, mode, getWeekDates, weekOffset, appAdjust, tdeeHistory]);
+  }, [allDays, targets, targetsByMode, mode, getWeekDates, weekOffset, appAdjust, tdeeHistory, dayTargetsProp]);
 
   // ═══ 최근 8주 등급 트렌드 (점 인디케이터용) ═══
   const weekHistory = useMemo(() => {
@@ -251,7 +257,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     return Array.from({ length: 8 }, (_, i) => {
       const offset = i - 7; // -7 ~ 0
       const dates = getWeekDates(todayStr, offset);
-      let pDays = 0, dDays = 0, eDays = 0, n = 0;
+      let pDays = 0, dDays = 0, eDays = 0, n = 0, nMeal = 0;
       dates.forEach(ds => {
         // 오늘은 미완성이므로 grade 계산에서 제외 (방어적 — UI는 isInProgress로 가려져 있지만 grade 객체 정확도 확보)
         if (!isCompletedDay(ds)) return;
@@ -260,20 +266,22 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         const a = aggregateDay(dd);
         const dM = effectiveDayMode(dd, a.ex, dd.mode || "cut");
         n++;
-        if (Math.round(a.p) >= targets.p) pDays++;
-        if (isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM)) dDays++;
+        if ((dd.meals || []).length) nMeal++;
+        if (Math.round(a.p) >= dayTargets(dM, ds).p) pDays++; // 그 날짜 목표(코드 검수 #10)
+        // 운동만 한 날(섭취 0)은 칼로리 달성으로 세지 않는다 — 주간 푸시(App weekReport)와 같은 규칙(#133 검수 1)
+        if (a.k > 0 && isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM)) dDays++;
         if ((dd.exercises || []).length > 0) eDays++;
       });
       const isCurrent = offset === 0;
       const isInProgress = isCurrent; // 이번 주는 항상 진행 중 (월요일에 자동으로 지난 주로 밀려남)
-      const g = grade({ n, pDays, dDays, eDays });
+      const g = grade({ n, nMeal, pDays, dDays, eDays });
       return { offset, grade: g, hasData: n > 0, isInProgress, dateRange: dates[0].slice(5) + "~" + dates[6].slice(5) };
     });
-  }, [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory]);
+  }, [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory, dayTargetsProp]);
 
   // ═══ 맨 위 성적 도장용 — 지난 주(월~일) 하루하루. 주간 성적표와 같은 analyzeWeek ═══
   const heroWeek = useMemo(() => analyzeWeek(getWeekDates(today(), -1)),
-    [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory]); // weeklyReport와 같은 의존 목록
+    [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory, dayTargetsProp]); // weeklyReport와 같은 의존 목록
 
   // ═══ 패턴 분석 (Phase 3++) ═══
   const [analysisPeriodIdx, setAnalysisPeriodIdx] = useState(1); // 0:2주, 1:1개월, 2:3개월, 3:6개월
@@ -436,19 +444,31 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         // 오늘 체성분을 측정한 경우 curr.date===오늘 → today partial 데이터가 평균을 왜곡하므로 제외
         const entries = Object.entries(allDays).filter(([d]) => d >= prev.date && d <= curr.date && isCompletedDay(d));
         if (entries.length < 3) continue;
-        let tP = 0, tK = 0, tTk = 0, eD = 0, latD = 0;
-        entries.forEach(([ds, data]) => { const a = aggregateDay(data); tP += a.p; tK += a.k; tTk += dayTargetK(effectiveDayMode(data, a.ex, data.mode || "cut"), ds); if ((data.exercises || []).length > 0) eD++; if ((data.meals || []).some(m => (m.hour || 0) >= 22)) latD++; });
+        let tP = 0, tK = 0, tTk = 0, eD = 0, latD = 0, mD = 0;
+        // 섭취·야식 비율은 식단을 적은 날만(코드 검수 #11). 운동 빈도는 예전처럼 전체 날
+        entries.forEach(([ds, data]) => { const a = aggregateDay(data); if ((data.meals || []).length) { mD++; tP += a.p; tK += a.k; tTk += dayTargetK(effectiveDayMode(data, a.ex, data.mode || "cut"), ds); if ((data.meals || []).some(m => (m.hour || 0) >= 22)) latD++; } if ((data.exercises || []).length > 0) eD++; });
         const d = entries.length;
-        const p = { avgP: Math.round(tP / d), avgK: Math.round(tK / d), avgTk: Math.round(tTk / d), weeklyEx: Math.round(eD / d * 7 * 10) / 10, lateRate: Math.round(latD / d * 100) };
+        // 식단이 없는 구간도 운동 빈도에는 넣는다 — 예전에는 구간을 통째로 건너뛰었다(#133 검수 4).
+        // 섭취 값은 비워 두고(null) 아래 평균에서 뺀다.
+        const p = mD
+          ? { avgP: Math.round(tP / mD), avgK: Math.round(tK / mD), avgTk: Math.round(tTk / mD), weeklyEx: Math.round(eD / d * 7 * 10) / 10, lateRate: Math.round(latD / mD * 100) }
+          : { avgP: null, avgK: null, avgTk: null, weeklyEx: Math.round(eD / d * 7 * 10) / 10, lateRate: null };
         if (curr.fatPct < prev.fatPct) good.push(p); else if (curr.fatPct > prev.fatPct) bad.push(p);
       }
       if (good.length >= 2) {
-        const avg = { avgP: Math.round(good.reduce((s, p) => s + p.avgP, 0) / good.length), avgK: Math.round(good.reduce((s, p) => s + p.avgK, 0) / good.length), avgTk: Math.round(good.reduce((s, p) => s + p.avgTk, 0) / good.length), weeklyEx: Math.round(good.reduce((s, p) => s + p.weeklyEx, 0) / good.length * 10) / 10, lateRate: Math.round(good.reduce((s, p) => s + p.lateRate, 0) / good.length) };
+        // 섭취 값은 식단이 있는 구간끼리만 평균(없으면 null)
+        const meanOf = (f, digits = 0) => {
+          const xs = good.map((p) => p[f]).filter((v) => v !== null && v !== undefined);
+          if (!xs.length) return null;
+          const m = xs.reduce((a, b) => a + b, 0) / xs.length;
+          return digits ? Math.round(m * 10 ** digits) / 10 ** digits : Math.round(m);
+        };
+        const avg = { avgP: meanOf("avgP"), avgK: meanOf("avgK"), avgTk: meanOf("avgTk"), weeklyEx: meanOf("weeklyEx", 1), lateRate: meanOf("lateRate") };
         const pats = [];
-        if (avg.avgP >= targets.p * 0.9) pats.push(`단백질 ${avg.avgP}g+`);
+        if (avg.avgP !== null && avg.avgP >= targets.p * 0.9) pats.push(`단백질 ${avg.avgP}g+`);
         if (avg.weeklyEx >= 3.5) pats.push(`운동 주 ${Math.round(avg.weeklyEx)}회+`);
-        if (avg.lateRate < 15) pats.push("야식 없음");
-        if (avg.avgK <= avg.avgTk * 1.05) pats.push(`칼로리 ${avg.avgK} 이하`);
+        if (avg.lateRate !== null && avg.lateRate < 15) pats.push("야식 없음");
+        if (avg.avgK !== null && avg.avgK <= avg.avgTk * 1.05) pats.push(`칼로리 ${avg.avgK} 이하`);
         golden = { patterns: pats, good: avg, count: good.length, total: good.length + bad.length };
       }
     }
@@ -456,18 +476,22 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     // 2. 이상치 감지 (이번 주)
     // 오늘은 미완성 데이터(아침만 먹은 상태 등)이므로 이상치 검사에서 제외
     const anomalies = [];
+    // 식단 이상치(단백질·칼로리)는 식단을 적은 날끼리만 비교한다 — 운동만 들어온 날이
+    // "단백질 0g · 평소 대비 100% 부족"으로 잡히고 평소 평균도 낮아졌다(코드 검수 #11).
+    // 운동 이상치는 예전처럼 완료된 모든 날 기준.
     const recentEntries = Object.entries(allDays).filter(([d]) => isCompletedDay(d)).sort(([a], [b]) => a.localeCompare(b));
     if (recentEntries.length >= 7) {
       const last14 = recentEntries.slice(-14);
-      let sumP = 0, sumK = 0, sumEx = 0, cnt = 0;
-      last14.forEach(([, d]) => { const a = aggregateDay(d); sumP += a.p; sumK += a.k; sumEx += a.ex; cnt++; });
-      const avgP = cnt ? sumP / cnt : 0, avgK = cnt ? sumK / cnt : 0, avgEx = cnt ? sumEx / cnt : 0;
+      const hasMeal = (d) => !!(d && (d.meals || []).length);
+      let sumP = 0, sumK = 0, sumEx = 0, cnt = 0, mCnt = 0;
+      last14.forEach(([, d]) => { const a = aggregateDay(d); sumEx += a.ex; cnt++; if (hasMeal(d)) { sumP += a.p; sumK += a.k; mCnt++; } });
+      const avgP = mCnt ? sumP / mCnt : 0, avgK = mCnt ? sumK / mCnt : 0, avgEx = cnt ? sumEx / cnt : 0;
 
       const last7 = recentEntries.slice(-7);
       last7.forEach(([date, d]) => {
         const a = aggregateDay(d);
-        if (avgP > 0 && a.p < avgP * 0.6) anomalies.push({ type: "warn", title: `${date.slice(5)} 단백질 ${Math.round(a.p)}g`, desc: `평소(${Math.round(avgP)}g) 대비 ${Math.round((1 - a.p / avgP) * 100)}% 부족` });
-        if (avgK > 0 && a.k > avgK * 1.4) anomalies.push({ type: "warn", title: `${date.slice(5)} 칼로리 ${Math.round(a.k)}kcal`, desc: `평소(${Math.round(avgK)}) 대비 ${Math.round((a.k / avgK - 1) * 100)}% 초과` });
+        if (hasMeal(d) && avgP > 0 && a.p < avgP * 0.6) anomalies.push({ type: "warn", title: `${date.slice(5)} 단백질 ${Math.round(a.p)}g`, desc: `평소(${Math.round(avgP)}g) 대비 ${Math.round((1 - a.p / avgP) * 100)}% 부족` });
+        if (hasMeal(d) && avgK > 0 && a.k > avgK * 1.4) anomalies.push({ type: "warn", title: `${date.slice(5)} 칼로리 ${Math.round(a.k)}kcal`, desc: `평소(${Math.round(avgK)}) 대비 ${Math.round((a.k / avgK - 1) * 100)}% 초과` });
         if (a.ex > 0 && avgEx > 0 && a.ex > avgEx * 1.5) anomalies.push({ type: "good", title: `${date.slice(5)} 운동 소모 ${Math.round(a.ex)}kcal`, desc: `평소(${Math.round(avgEx)}) 대비 ${Math.round((a.ex / avgEx - 1) * 100)}% 초과 달성!` });
       });
     }
@@ -481,14 +505,17 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         const prev = sorted[i - 1], curr = sorted[i];
         const entries = Object.entries(allDays).filter(([d]) => d >= prev.date && d < curr.date);
         if (entries.length < 2) continue;
-        let tP = 0; let eCount = 0, lateCount = 0;
-        entries.forEach(([, d]) => { tP += aggregateDay(d).p; if ((d.exercises || []).length > 0) eCount++; if ((d.meals || []).some(m => (m.hour || 0) >= 22)) lateCount++; });
-        const avgP2 = tP / entries.length;
+        let tP = 0, mCount = 0; let eCount = 0, lateCount = 0;
+        // 단백질 평균은 식단을 적은 날만(#133 검수 2 — 운동만 한 날이 평균을 끌어내렸다)
+        entries.forEach(([, d]) => { if ((d.meals || []).length) { tP += aggregateDay(d).p; mCount++; } if ((d.exercises || []).length > 0) eCount++; if ((d.meals || []).some(m => (m.hour || 0) >= 22)) lateCount++; });
+        const avgP2 = mCount ? tP / mCount : 0;
         const dMuscle = curr.muscle - prev.muscle;
         const dWeight = curr.weight - prev.weight;
-        if (avgP2 >= targets.p) hiP.push(dMuscle); else loP.push(dMuscle);
+        // 식단이 하루도 없는 구간은 단백질 표본에서 뺀다 — 0g 으로 "부족"에 들어갔다(#133 재검수 2차 9)
+        if (mCount > 0) { if (avgP2 >= targets.p) hiP.push(dMuscle); else loP.push(dMuscle); }
         if (eCount >= entries.length * 0.5) exD.push(dMuscle); else noExD.push(dMuscle);
-        if (lateCount > 0) lateD.push(dWeight); else noLateD.push(dWeight);
+        // 식단이 없는 구간은 '야식 없을 때' 표본에도 넣지 않는다(#133 재검수 3차 8)
+        if (lateCount > 0) lateD.push(dWeight); else if (mCount > 0) noLateD.push(dWeight);
       }
       const avg = arr => arr.length ? Math.round(arr.reduce((s, v) => s + v, 0) / arr.length * 10) / 10 : 0;
       if (hiP.length >= 2 && loP.length >= 1) {
@@ -510,7 +537,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     const { tw } = weeklyReport;
     if (tw.n > 0) {
       if (tw.avgP < targets.p) actions.push(`단백질 일평균 ${targets.p - tw.avgP}g 부족 → 매 끼 단백질 보충`);
-      const wkendOver = tw.daily.filter((d, i) => i >= 5 && d.has && !d.dHit).length;
+      const wkendOver = tw.daily.filter((d, i) => i >= 5 && d.has && d.k > 0 && !d.dHit).length; // 재검수 2차 8
       if (wkendOver > 0) actions.push("주말 칼로리 초과 → 토요일 식단 미리 입력");
       if (tw.eDays < 4) actions.push(`운동 ${tw.eDays}회 → 주 4회 이상 목표`);
       const lateDays = tw.daily.filter(d => d.has && d.lateEat).length;
@@ -519,7 +546,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     if (!actions.length) actions.push("데이터를 더 쌓으면 맞춤 액션이 생성됩니다");
 
     return { golden, anomalies: anomalies.slice(0, 4), correlations, actions };
-  }, [allDays, bodyLog, targets, targetsByMode, weeklyReport, appAdjust, tdeeHistory]);
+  }, [allDays, bodyLog, targets, targetsByMode, weeklyReport, appAdjust, tdeeHistory, dayTargetsProp]);
 
   // 스파크라인 SVG 생성
   const sparklinePath = (entries, key, w = 60, h = 22) => {
@@ -635,17 +662,22 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
           <span style={{ width: 52, fontSize: UI.fs.xs, color: UI.muted }}>{weekName(weekOffset)}</span>
           {weeklyReport.tw.daily.map((d, i) => {
             // 오늘 점은 미완성 — 점선 테두리로 "진행 중"
-            const st = d.isToday && d.has ? { border: `2px dashed ${UI.gold}` } : d.has ? (d[field] ? { background: UI.gold } : { border: `2px solid ${UI.fill}` }) : { border: `2px dashed ${UI.chip}` };
+            // 섭취 줄에서 운동만 적은 날은 "기록 없음"으로 보인다(#133 Codex 4)
+            const has = d.has && (field === "eHit" || d.hasMeal !== false);
+            const st = d.isToday && has ? { border: `2px dashed ${UI.gold}` } : has ? (d[field] ? { background: UI.gold } : { border: `2px solid ${UI.fill}` }) : { border: `2px dashed ${UI.chip}` };
             return <span key={i} style={{ flex: 1, display: "flex", justifyContent: "center" }}><span style={{ width: 18, height: 18, borderRadius: 9, boxSizing: "border-box", ...st }} /></span>;
           })}
         </div>
         <div style={{ display: "flex", alignItems: "center", marginTop: 6 }}>
           <span style={{ width: 52, fontSize: UI.fs.xs, color: UI.muted }}>{prevWeekName(weekOffset)}</span>
-          {weeklyReport.lw.daily.map((d, i) => (
+          {weeklyReport.lw.daily.map((d, i) => {
+            const has = d.has && (field === "eHit" || d.hasMeal !== false);
+            return (
             <span key={i} style={{ flex: 1, display: "flex", justifyContent: "center" }}>
-              <span style={{ width: 10, height: 10, borderRadius: 5, background: d.has ? (d[field] ? "rgba(212,175,55,0.5)" : UI.fill) : "transparent", border: d.has ? "none" : `1.5px dashed ${UI.chip}`, boxSizing: "border-box" }} />
+              <span style={{ width: 10, height: 10, borderRadius: 5, background: has ? (d[field] ? "rgba(212,175,55,0.5)" : UI.fill) : "transparent", border: has ? "none" : `1.5px dashed ${UI.chip}`, boxSizing: "border-box" }} />
             </span>
-          ))}
+            );
+          })}
         </div>
         <div style={{ textAlign: "right", fontSize: UI.fs.xs, color: UI.muted, marginTop: 4, ...NUM }}>{prevWeekName(weekOffset)} <span>{lastDays}/{lastN}</span></div>
       </div>
@@ -712,9 +744,9 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     <SectionHeader style={{ marginTop: 24 }} right={`${weekName(weekOffset)} · ${prevWeekName(weekOffset)} 비교`}>핵심 지표 달성률</SectionHeader>
     <Tile style={{ padding: "4px 20px 12px" }}>
       <div style={{ display: "flex", paddingLeft: 52, paddingTop: 12 }}>{["월", "화", "수", "목", "금", "토", "일"].map(l => <span key={l} style={{ flex: 1, textAlign: "center", fontSize: UI.fs.xs, color: UI.muted }}>{l}</span>)}</div>
-      <MatrixRow label={`단백질 목표 (${targets.p}g+)`} field="pHit" thisDays={weeklyReport.tw.pDays} lastDays={weeklyReport.lw.pDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
+      <MatrixRow label="단백질 목표 (그날 기준)" field="pHit" thisDays={weeklyReport.tw.pDays} lastDays={weeklyReport.lw.pDays} thisN={weeklyReport.tw.nMeal} lastN={weeklyReport.lw.nMeal} />
       <div style={{ height: 1, background: UI.line }} />
-      <MatrixRow label={mode === "maintain" ? `섭취 목표 달성 (${targets.k}kcal + 운동100%)` : `섭취 목표 달성 (그날 기준 · 휴식일 ${REST_K.toLocaleString()})`} field="dHit" thisDays={weeklyReport.tw.dDays} lastDays={weeklyReport.lw.dDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
+      <MatrixRow label={mode === "maintain" ? `섭취 목표 달성 (${targets.k}kcal + 운동100%)` : `섭취 목표 달성 (그날 기준 · 휴식일 ${REST_K.toLocaleString()})`} field="dHit" thisDays={weeklyReport.tw.dDays} lastDays={weeklyReport.lw.dDays} thisN={weeklyReport.tw.nMeal} lastN={weeklyReport.lw.nMeal} />
       <div style={{ height: 1, background: UI.line }} />
       <MatrixRow label="운동 실행 (주 4회+ 목표)" field="eHit" thisDays={weeklyReport.tw.eDays} lastDays={weeklyReport.lw.eDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
       <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 4 }}>금색 = 달성 · 빈 원 = 미달 · 점선 = 기록 없음·진행 중</div>
@@ -930,7 +962,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       if (!isCompletedDay(ds)) return false;
       const dd = allDays[ds]; if (!dd || !dd.meals || !dd.meals.length) return false;
       const p = (dd.meals || []).reduce((s, ml) => s + ml.p * ml.serving, 0);
-      return p >= targets.p;
+      return Math.round(p) >= dayTargets("cut", ds).p; // 그 날짜 목표 · 성적표와 같은 반올림(코드 검수 #10, #133 검수 3)
     }).length;
     const recorded = thisWeekDates.filter(ds => isCompletedDay(ds) && allDays[ds] && allDays[ds].meals && allDays[ds].meals.length > 0).length;
     const pct = recorded > 0 ? Math.round(pHits / recorded * 100) : 0;
@@ -957,7 +989,8 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       const fatPos = Math.max(5, Math.min(95, 100 - ((fatPct - 10) / 25 * 100)));
       const weekP = (() => {
         // 오늘은 미완성이므로 평균에서 제외 → 완성된 최근 7일만
-        const last7 = Object.entries(allDays).filter(([d]) => isCompletedDay(d)).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7);
+        // 식단을 적은 날만(#133 검수 2)
+        const last7 = Object.entries(allDays).filter(([d, dd]) => isCompletedDay(d) && dd && (dd.meals || []).length).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7);
         if (last7.length === 0) return 0;
         const total = last7.reduce((s, [, d]) => s + (d.meals || []).reduce((ms, ml) => ms + ml.p * ml.serving, 0), 0);
         return Math.round(total / last7.length);

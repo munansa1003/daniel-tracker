@@ -430,13 +430,14 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       }
       if (byMonth.size <= 1) return;
       L.push("## 월별 집계");
-      L.push("(평균 = 그달 기록일(식단·운동 중 하나라도 적은 날) 전체로 나눈 값)");
+      L.push("(평균 = 그달 식단을 적은 날로 나눈 값. 운동만 한 날은 운동 회수에만 셈)");
       L.push("월        평균kcal  평균P  평균C  평균F  적정일  운동회수  체중변화");
       for (const [m, dsList] of [...byMonth.entries()].sort()) {
-        let k = 0, p = 0, c = 0, f = 0, ok = 0, judged = 0, exCnt = 0;
+        let k = 0, p = 0, c = 0, f = 0, ok = 0, judged = 0, exCnt = 0, mealDays = 0;
         for (const ds of dsList) {
           const a = aggregateDay(allDays[ds]);
-          k += a.k; p += a.p; c += a.c; f += a.f;
+          // 섭취 평균은 식단을 적은 날만 — 화면 통계와 같은 규칙(코드 검수 #11, #133 검수 2)
+          if ((allDays[ds].meals || []).length) { k += a.k; p += a.p; c += a.c; f += a.f; mealDays++; }
           if ((allDays[ds].exercises || []).length) exCnt++;
           if (ds !== todayStr && a.k > 0) {
             judged++;
@@ -446,7 +447,7 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
         }
         const mw = weighs.filter((b) => b.date.startsWith(m));
         const wd = mw.length >= 2 ? Math.round((mw[mw.length - 1].weight - mw[0].weight) * 10) / 10 : null;
-        const n = dsList.length;
+        const n = mealDays || 1;
         L.push(`${m}   ${String(Math.round(k / n)).padStart(6)}  ${String(Math.round(p / n)).padStart(4)}  ${String(Math.round(c / n)).padStart(4)}  ${String(Math.round(f / n)).padStart(4)}  ${String(ok).padStart(3)}/${judged}  ${String(exCnt).padStart(5)}   ${wd === null ? "  —" : (wd > 0 ? "+" : "") + wd + "kg"}`);
       }
       L.push("");
