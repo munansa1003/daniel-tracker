@@ -537,14 +537,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 어제 전체 복사 — 각 항목의 어제 원래 시간 유지
   const copyAllMealsFromYesterday = () => {
     const fallback = parseInt(mealHour) || nowHour();
-    const newMeals = yesterdayData.meals.map(m => ({ ...m, ts: Date.now(), hour: m.hour ?? fallback }));
+    // 한꺼번에 넣는 항목은 시각(ts)을 1씩 다르게 — 같은 이름·같은 시각이면 동기화 합치기가 한 항목으로 본다(#131 재검수 4차 2)
+    const newMeals = yesterdayData.meals.map((m, i) => ({ ...m, ts: Date.now() + i, hour: m.hour ?? fallback }));
     const nm = sortByHour([...meals, ...newMeals]);
     setMeals(nm); saveDay(date, nm, exercises);
   };
 
   const copyAllExFromYesterday = () => {
     const fallback = parseInt(exHour) || nowHour();
-    const newEx = yesterdayData.exercises.map(e => ({ ...e, ts: Date.now(), hour: e.hour ?? fallback }));
+    const newEx = yesterdayData.exercises.map((e, i) => ({ ...e, ts: Date.now() + i, hour: e.hour ?? fallback }));
     const ne = sortByHour([...exercises, ...newEx]);
     setExercises(ne); saveDay(date, meals, ne);
   };
@@ -561,7 +562,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
   const addMealsBatch = (items, preserveTime) => {
     const fallback = parseInt(mealHour) || nowHour();
-    const add = items.map(({ _idx, ...m }) => ({ ...m, ts: Date.now(), hour: preserveTime ? (m.hour ?? fallback) : fallback }));
+    const add = items.map(({ _idx, ...m }, i) => ({ ...m, ts: Date.now() + i, hour: preserveTime ? (m.hour ?? fallback) : fallback }));
     const dup = copyDupCount(meals, items, "diet");
     const nm = sortByHour([...meals, ...add]);
     setMeals(nm); saveDay(date, nm, exercises);
@@ -569,7 +570,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
   const addExBatch = (items, preserveTime) => {
     const fallback = parseInt(exHour) || nowHour();
-    const add = items.map(({ _idx, ...e }) => ({ ...e, ts: Date.now(), hour: preserveTime ? (e.hour ?? fallback) : fallback }));
+    const add = items.map(({ _idx, ...e }, i) => ({ ...e, ts: Date.now() + i, hour: preserveTime ? (e.hour ?? fallback) : fallback }));
     const dup = copyDupCount(exercises, items, "exercise");
     const ne = sortByHour([...exercises, ...add]);
     setExercises(ne); saveDay(date, meals, ne);
