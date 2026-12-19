@@ -273,7 +273,16 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const syncImportsRef = useRef(null);
   const resyncAll = useCallback(async () => {
     try { await store.flushPendingSync?.(); } catch { /* flush 실패는 동기화를 막지 않음 — 큐에 남아 재시도 */ }
+    const mark = store.writeMark?.();
     const [remote, sf, se] = await Promise.all([store.getAllData(), getSharedFoods(), getSharedExercises()]);
+    // 조회하는 동안 화면이 저장한 키는 폰 값으로 — 서버 값으로 되돌리면 방금 적은 끼니가 화면에서 사라지고
+    // 다음 저장이 서버에서도 지웠다(#131 Codex 3). 공용 목록을 기다리는 사이의 저장도 여기서 잡는다.
+    if (mark && remote) {
+      let local = null;
+      for (const k of Object.keys(remote)) {
+        if (store.writtenSince?.(mark, k)) { local = local || store.getLocalAll(); if (local[k] !== undefined) remote[k] = local[k]; }
+      }
+    }
     if (sf) setSharedFoods(sf);
     if (se) setSharedExercises(se);
     if (remote && Object.keys(remote).length > 0) {
@@ -454,6 +463,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const base = Array.isArray(local["bodylog"]) ? local["bodylog"] : bodyLog;
     const nl = [...base.filter(b => b.date !== d), entry].sort((a, b) => a.date.localeCompare(b.date));
     setBodyLog(nl); await store.set("bodylog", nl);
+    // 확정본이 폰에도 서버에도 남지 않았으면 초안을 지우지 않는다 — 지우면 다시 켰을 때 둘 다 없었다(#131 Codex 2)
+    if (store.isDurable?.("bodylog") === false) return;
     const nd = { ...drafts }; delete nd[d];
     setBodyDrafts(nd); await store.set("body-drafts", nd);
   };
