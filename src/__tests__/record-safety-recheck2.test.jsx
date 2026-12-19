@@ -174,3 +174,36 @@ describe("#131 재검수 4차", () => {
     expect(getDocMock).not.toHaveBeenCalled();
   });
 });
+
+describe("#131 재검수 5차", () => {
+  it("1 폰이 꽉 찬 채 이 세션에서 지운 음식은 전체 조회 뒤에도 되살아나지 않는다", async () => {
+    const A = { n: "밥", ts: 1 }, B = { n: "국", ts: 2 };
+    localStorage.setItem("dt_t1_day:2026-12-17", JSON.stringify({ meals: [A, B] }));
+    const orig = localStorage.setItem.bind(localStorage);
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementation((k, v) => {
+      if (k === "dt_t1_day:2026-12-17") throw new DOMException("full", "QuotaExceededError");
+      return orig(k, v);
+    });
+    try {
+      setDocMock.mockRejectedValueOnce(new Error("offline"));
+      await store.set("day:2026-12-17", { meals: [A] }); // B 지움 — 메모리에만
+      getDocsMock.mockResolvedValueOnce(docs({ "day:2026-12-17": { meals: [A, B] } }));
+      const all = await store.getAllData();
+      expect(all["day:2026-12-17"].meals).toEqual([A]); // 예전: [A, B]
+    } finally { spy.mockRestore(); }
+  });
+
+  it("3 조회 뒤 화면 갱신 전 저장이 실패하면 표시를 풀지 않아, 재전송이 서버 B를 지키며 합친다", async () => {
+    const A = { n: "밥", ts: 1 }, B = { n: "국", ts: 2 }, C = { n: "김치", ts: 3 };
+    localStorage.setItem("dt_t1_day:2026-12-17", JSON.stringify({ meals: [A] }));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["day:2026-12-17"]));
+    getDocsMock.mockResolvedValueOnce(docs({ "day:2026-12-17": { meals: [A, B] } }));
+    const all = await store.getAllData();
+    getDocMock.mockRejectedValueOnce(new Error("offline"));
+    await store.set("day:2026-12-17", { meals: [A, C] }); // 화면은 아직 [A], 실패
+    store.settleRebase(Object.keys(all));
+    remoteIs({ meals: [A, B] });
+    await store.flushPendingSync();
+    expect(setDocMock.mock.calls.at(-1)[1].value.meals).toEqual([A, C, B]);
+  });
+});
