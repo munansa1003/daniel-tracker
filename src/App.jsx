@@ -940,6 +940,16 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 음식 한 줄을 고쳐도 서버로 보냈다(코드 검수 — 알림 상태 중복 전송). 앱을 켠 뒤 첫 번은 늘 보낸다
   // (구독 정보 재등록 목적, push.js syncPushState 주석).
   const lastPushSync = useRef(null);
+  // 실패한 알림 상태는 온라인 복귀·화면 복귀 때 다시 보낸다 — 예전에는 다음 기록이 생겨야 다시 보내,
+  // 오프라인에서 그날 마지막 기록을 하면 밤 8시에 잘못된 알림이 갈 수 있었다(#134 재검수 2차 12).
+  // 보낸 내용이 같으면 아래 비교가 막으므로 성공한 뒤에는 다시 보내지 않는다.
+  const [pushRetry, setPushRetry] = useState(0);
+  useEffect(() => {
+    const retry = () => { if (document.visibilityState !== "hidden") setPushRetry((n) => n + 1); };
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", retry);
+    return () => { window.removeEventListener("online", retry); document.removeEventListener("visibilitychange", retry); };
+  }, []);
   useEffect(() => {
     const sig = JSON.stringify([pushState, goals.reminders || null]);
     if (sig === lastPushSync.current) return;
@@ -948,7 +958,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     Promise.resolve(syncPushState({ state: pushState, reminders: goals.reminders }))
       .then((ok) => { if (ok === true) lastPushSync.current = sig; })
       .catch(() => {});
-  }, [pushState, goals.reminders]);
+  }, [pushState, goals.reminders, pushRetry]);
 
   // ── 워치 자동 가져오기(사서함): pull → 기존 saveDay 경로로 병합 → ack ──
   // 서버(검문소)는 검증·중복 차단·보관까지만. day 문서를 쓰는 주체는 앱 하나로 유지돼
