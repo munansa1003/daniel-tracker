@@ -37,3 +37,12 @@ describe("#134 검수 4 — '나중에' 뒤 비슷한 제안은 다시 뜨지 �
     expect(isSimilarDelta(null, -54)).toBe(false);
   });
 });
+
+describe("#134 재검수 2차 13 — 0 근처 제안은 방향이 바뀌어도 '나중에'가 유지된다", () => {
+  it("+2 를 미룸 → −1 은 같은 제안, −60 은 다른 제안", async () => {
+    const { isSimilarDelta } = await import("../components/AdaptiveTdeeCard.jsx");
+    expect(isSimilarDelta(-1, 2)).toBe(true);
+    expect(isSimilarDelta(-60, 2)).toBe(false);
+    expect(isSimilarDelta(-55, -54)).toBe(true);
+  });
+});

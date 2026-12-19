@@ -41,6 +41,12 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   // 고치는 기록은 **날짜**로 기억한다 — 예전에는 목록 위치(번호)로 기억해, 고치는 사이 새 기록이 동기화되면
   // 번호가 밀려 다른 날짜 기록을 덮었다(#133 교차 검수 9)
   const [editDate, setEditDate] = useState(null);
+  // 고치던 기록이 동기화로 지워지면 창이 말없이 닫혔다 — 알리고 닫는다(#133 재검수 2차 10)
+  useEffect(() => {
+    if (editDate === null || bodyLog.some(b => b.date === editDate)) return;
+    setEditDate(null);
+    try { window.alert?.("고치던 기록이 다른 기기에서 지워졌어요. 다시 확인해 주세요."); } catch { /* 알림 창 없음 */ }
+  }, [bodyLog, editDate]);
   const [ew, setEw] = useState("");
   const [em, setEm] = useState("");
   const [efp, setEfp] = useState("");

@@ -226,7 +226,8 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       const pts = [];
       if (tw.avgP >= targets.p) pts.push(`단백질 평균 ${tw.avgP}g으로 목표 달성 중!`);
       else pts.push(`단백질이 목표보다 일평균 ${targets.p - tw.avgP}g 부족합니다. 닭가슴살 1팩(~30g)을 추가해보세요.`);
-      const wkendFails = tw.daily.filter((d, i) => i >= 5 && d.has && !d.dHit).length;
+      // 식단을 적은 날만(k > 0) — 운동만 적은 주말은 0kcal 이라 "초과"가 아니다(#133 재검수 2차 8)
+      const wkendFails = tw.daily.filter((d, i) => i >= 5 && d.has && d.k > 0 && !d.dHit).length;
       const calWord = mode === "maintain" ? "목표 유지" : "적자 유지";
       if (tw.dDays >= Math.ceil(tw.n * 0.7)) pts.push(`칼로리 ${calWord}율 좋습니다!`);
       else if (wkendFails > 0) pts.push("주말 칼로리 초과 경향 → 토요일 식단을 미리 계획해보세요.");
@@ -510,7 +511,8 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         const avgP2 = mCount ? tP / mCount : 0;
         const dMuscle = curr.muscle - prev.muscle;
         const dWeight = curr.weight - prev.weight;
-        if (avgP2 >= targets.p) hiP.push(dMuscle); else loP.push(dMuscle);
+        // 식단이 하루도 없는 구간은 단백질 표본에서 뺀다 — 0g 으로 "부족"에 들어갔다(#133 재검수 2차 9)
+        if (mCount > 0) { if (avgP2 >= targets.p) hiP.push(dMuscle); else loP.push(dMuscle); }
         if (eCount >= entries.length * 0.5) exD.push(dMuscle); else noExD.push(dMuscle);
         if (lateCount > 0) lateD.push(dWeight); else noLateD.push(dWeight);
       }
@@ -534,7 +536,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     const { tw } = weeklyReport;
     if (tw.n > 0) {
       if (tw.avgP < targets.p) actions.push(`단백질 일평균 ${targets.p - tw.avgP}g 부족 → 매 끼 단백질 보충`);
-      const wkendOver = tw.daily.filter((d, i) => i >= 5 && d.has && !d.dHit).length;
+      const wkendOver = tw.daily.filter((d, i) => i >= 5 && d.has && d.k > 0 && !d.dHit).length; // 재검수 2차 8
       if (wkendOver > 0) actions.push("주말 칼로리 초과 → 토요일 식단 미리 입력");
       if (tw.eDays < 4) actions.push(`운동 ${tw.eDays}회 → 주 4회 이상 목표`);
       const lateDays = tw.daily.filter(d => d.has && d.lateEat).length;

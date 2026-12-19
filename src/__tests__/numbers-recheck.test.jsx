@@ -77,3 +77,18 @@ describe("#133 검수 9 — 고치는 사이 새 기록이 들어와도 고치�
     expect(onEditBody.mock.calls[0][0]).toBe(1); // 예전: 2(12-03)를 덮음
   });
 });
+
+describe("#133 재검수 2차 8 — 주말에 운동만 적은 날은 '주말 칼로리 초과'가 아니다", () => {
+  it("이번 주 평일 식단 + 토요일 운동만 → 어느 화면에도 '주말 칼로리 초과'가 없다", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 11, 20, 21)); // 일요일 밤
+    const days = {};
+    for (const d of ["14", "15", "16", "17", "18"]) days[`2026-12-${d}`] = { meals: [meal(1500, 180)], exercises: [] };
+    days["2026-12-19"] = { meals: [], exercises: [{ n: "걷기", kcal: 200, duration: 30, hour: 7 }] };
+    const div = await mountStats(days);
+    let seen = div.textContent;
+    for (const b of [...div.querySelectorAll("button, [role=tab]")]) {
+      if (/나의 인사이트|주간 성적표/.test(b.textContent)) { await click(b); seen += div.textContent; }
+    }
+    expect(seen).not.toContain("주말 칼로리 초과");
+  });
+});
