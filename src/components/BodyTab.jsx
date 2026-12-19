@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import store, { getCurrentUserId } from "../store.js";
 import { postAI } from "../aiApi.js";
 import { isCompletedDay, today } from "../utils.js";
@@ -26,6 +26,15 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const [fp, setFp] = useState("");
   const [sc, setSc] = useState("");
   const [showForm, setShowForm] = useState(false);
+  // 보는 날짜가 바뀌면(자정 넘김 자동 이동 포함) 열어 둔 입력·수정 창을 닫는다 — 그대로 두면 연 날의 값이
+  // 새 날에 저장되고, 빈 칸은 새 날에 기존 값이 없어 0이 됐다(교차 검수 #131 재검수 10·13).
+  const formDateRef = useRef(date);
+  useEffect(() => {
+    if (formDateRef.current === date) return;
+    formDateRef.current = date;
+    setShowForm(false); setEditIdx(null);
+    setW(""); setM(""); setFp(""); setSc("");
+  }, [date]);
   const [draftIn, setDraftIn] = useState({}); // 초안별 확정 입력 {date: {m, sc}} — 프리필 주입 없음(열린 폼 덮어쓰기 금지)
   const [editIdx, setEditIdx] = useState(null);
   const [ew, setEw] = useState("");

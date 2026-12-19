@@ -933,15 +933,18 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       const { updatedDays, ackKeys } = mergeImports(days, entries, { weight: monthWeight, todayStr: today(), mode });
       // 서버에도 폰에도 못 남긴 날이 있으면(폰 공간 부족 + 서버 거절) 수신함 원본을 지우지 않는다 —
       // 지우면 그 운동은 메모리에만 남았다가 앱을 닫을 때 사라진다(교차 검수 #131 G). 다음 확인 때 다시 받는다.
-      let kept = true;
-      for (const d of Object.keys(updatedDays)) {
-        const ok = await store.set(`day:${d}`, updatedDays[d]);
-        if (ok === false && store.isLocalStale?.(`day:${d}`)) kept = false;
-      }
+      // 재검수 1: "이미 반영됨"으로 건너뛴 항목도 같은 규칙 — 반영된 날이 메모리에만 있으면(폰 공간 부족 +
+      // 서버 미전송) 지우지 않는다. 항목마다 그 날이 폰이나 서버에 확실히 남았는지(store.isDurable) 본다.
+      for (const d of Object.keys(updatedDays)) await store.set(`day:${d}`, updatedDays[d]);
       if (Object.keys(updatedDays).length > 0) setAllDays(prev => ({ ...prev, ...updatedDays }));
-      if (ackKeys.length && kept) {
+      const dateOf = new Map(entries.filter(e => e && typeof e.importKey === "string").map(e => [e.importKey, e.date]));
+      const safeAck = ackKeys.filter(k => {
+        const d = dateOf.get(k);
+        return !(typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) || store.isDurable?.(`day:${d}`) !== false;
+      });
+      if (safeAck.length) {
         try {
-          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: ackKeys }) });
+          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: safeAck }) });
         } catch { /* ack 실패 → 사서함에 남아 다음 pull에서 멱등 재처리 */ }
       }
     }
@@ -958,10 +961,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // 자동 확정(A안): 클라우드 직수신으로 4종 실측이 완비되고 LBM 가드를 통과한 초안은
       // 사용자 입력 없이 확정. 가드 보류분은 초안으로 남아 기존 카드(수동 확정)로 폴백.
       const ac = autoConfirmDrafts(bd.drafts, curLog);
-      let bodyKept = true; // 위 운동과 같은 규칙(#131 G)
-      const keep = (ok, key) => { if (ok === false && store.isLocalStale?.(key)) bodyKept = false; };
-      if (ac.changed) { setBodyLog(ac.bodyLog); keep(await store.set("bodylog", ac.bodyLog), "bodylog"); }
-      if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); keep(await store.set("body-drafts", ac.drafts), "body-drafts"); }
+      if (ac.changed) { setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); }
+      if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); await store.set("body-drafts", ac.drafts); }
+      // 위 운동과 같은 규칙(#131 G·재검수 1) — 체성분·초안이 폰이나 서버에 확실히 남았을 때만 지운다
+      const bodyKept = store.isDurable?.("bodylog") !== false && store.isDurable?.("body-drafts") !== false;
       if (bd.ackKeys.length && bodyKept) {
         try {
           await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", bodyKeys: bd.ackKeys }) });
