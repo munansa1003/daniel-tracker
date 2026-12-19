@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, BarChart, Bar, ComposedChart, Legend, ReferenceLine } from "recharts";
+import { keepLocalWritten } from "./resyncLocal.js";
 import store, { getCurrentUserId, setUserId, logout, getMembership, joinWithInvite, getMigratedMark, getSharedFoods, addSharedFood, getSharedExercises, addSharedExercise } from "./store.js";
+import { copyKey, removeCopied, buildBodyEntry, rolloverDate } from "./recordSafety.js";
 import { addTombstone, getTombstoneIds } from "./syncQueue.js";
 import { watchAuth, signInWithGoogle, signOutUser, isOwnerEmail, getIdToken } from "./auth.js";
 import { postAI } from "./aiApi.js";
@@ -198,7 +200,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [yesterdayData, setYesterdayData] = useState({ meals: [], exercises: [] });
   const [dateCopyType, setDateCopyType] = useState(null); // null | "diet" | "exercise"
   const [dateCopySrc, setDateCopySrc] = useState(null);   // 복사 소스 날짜
-  const [copyUndo, setCopyUndo] = useState(null);         // { kind, prev, text } — 되돌리기 스낵바
+  const [copyUndo, setCopyUndo] = useState(null);         // { kind, date, keys, text } — 되돌리기 스낵바
   // 레거시(프로필 선택 시절) 데이터 가져오기 — 운영자 전용 (경로 B 전환 후 1회성)
   const [showMigrate, setShowMigrate] = useState(false);
   const [migrateId, setMigrateId] = useState("daniel");
@@ -270,7 +272,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const syncImportsRef = useRef(null);
   const resyncAll = useCallback(async () => {
     try { await store.flushPendingSync?.(); } catch { /* flush 실패는 동기화를 막지 않음 — 큐에 남아 재시도 */ }
+    const mark = store.writeMark?.();
     const [remote, sf, se] = await Promise.all([store.getAllData(), getSharedFoods(), getSharedExercises()]);
+    // 조회하는 동안 화면이 저장한 키는 폰 값으로(공용 목록을 기다리는 사이 포함, 서버에 없던 새 날도) — #131 Codex 3
+    if (mark && remote && store.writtenSince) keepLocalWritten(remote, store.getLocalAll(), (k) => store.writtenSince(mark, k));
     if (sf) setSharedFoods(sf);
     if (se) setSharedExercises(se);
     if (remote && Object.keys(remote).length > 0) {
@@ -283,6 +288,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       const remoteDays = {};
       for (const k in remote) { if (k.startsWith("day:")) remoteDays[k.slice(4)] = remote[k]; }
       if (Object.keys(remoteDays).length > 0) setAllDays(remoteDays);
+      // 화면에 서버 값을 넣은 뒤에야 "옛 바탕" 표시를 푼다(#131 재검수 3차 3)
+      try { store.settleRebase?.(Object.keys(remote)); } catch { /* 다음 동기화에 */ }
     }
     try { await syncImportsRef.current?.(); } catch { /* 오프라인 등 — 다음 시작에 재시도 */ }
   }, []);
@@ -292,6 +299,53 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const onOnline = () => { Promise.resolve().then(() => store.flushPendingSync?.()).catch(() => {}); };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  // 코드 검수 #5 — 앱을 닫지 않고 밤을 넘기면 선택 날짜가 어제에 머물렀다. 화면이 다시 보일 때와
+  // 1분마다 오늘을 확인해, "어제의 오늘"을 보고 있었으면 새 오늘로 옮기고 입력 시각도 지금으로 맞춘다.
+  // 일부러 지난 날을 열어 둔 경우는 건드리지 않는다(rolloverDate).
+  const lastTodayRef = useRef(today());
+  const closeEditorsRef = useRef(null);
+  useEffect(() => {
+    closeEditorsRef.current = () => {
+      setEditMealIdx(null); setEditExIdx(null);
+      lpMeal.clear(); lpEx.clear();
+    };
+  });
+  const dateRef = useRef(date);
+  useEffect(() => { dateRef.current = date; }, [date]);
+  useEffect(() => {
+    const check = () => {
+      const t = today();
+      const last = lastTodayRef.current;
+      if (t === last) return;
+      lastTodayRef.current = t;
+      const prev = dateRef.current;
+      const next = rolloverDate(prev, last, t);
+      if (next !== prev) {
+        // 열린 수정 창·길게 누르기 선택은 "어제 목록의 몇 번째"를 가리킨다 — 날짜를 넘기면 오늘 목록의
+        // 같은 번째가 고쳐지거나 지워졌다(교차 검수 #131 C). 넘기기 전에 모두 닫는다.
+        closeEditorsRef.current?.();
+        setDate(next); setMealHour(nowHour()); setExHour(nowHour());
+      }
+    };
+    const onVis = () => { if (document.visibilityState !== "hidden") check(); };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", check);
+    const iv = setInterval(check, 60000);
+    return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("focus", check); clearInterval(iv); };
+  }, []);
+
+  // 코드 검수 #4 — 폰 저장 공간이 차서 기록을 폰에 못 적으면 한 번 알린다(서버 저장은 계속 시도).
+  useEffect(() => {
+    let warned = false;
+    const onWarn = (ev) => {
+      if (!ev || !ev.detail || ev.detail.kind !== "local-full" || warned) return;
+      warned = true;
+      alert("폰 저장 공간이 부족해 기록을 폰에 저장하지 못했어요.\n서버 저장은 계속 시도하지만, 통신이 끊긴 상태라면 이 기록이 사라질 수 있어요.\n저장 공간을 비우거나 JSON 백업을 해 두세요.");
+    };
+    window.addEventListener("dt-store-warning", onWarn);
+    return () => window.removeEventListener("dt-store-warning", onWarn);
   }, []);
 
   // 날짜 변경 시 allDays에서 해당 날 데이터 추출 (Firestore 호출 없음)
@@ -364,7 +418,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
 
   const addBody = async (w, muscle, fatPct, score) => {
-    const entry = { date, weight: parseFloat(w), muscle: parseFloat(muscle) || 0, fatPct: parseFloat(fatPct) || 0, score: parseInt(score) || 0 };
+    // 같은 날 기록이 있으면 빈 칸은 그 값을 유지한다(코드 검수 #3 — 체중만 다시 적으면 골격근·체지방이 0 이 되던 것)
+    const entry = buildBodyEntry(date, bodyLog.find(b => b.date === date), w, muscle, fatPct, score);
     const nl = [...bodyLog.filter(b => b.date !== date), entry].sort((a, b) => a.date.localeCompare(b.date));
     setBodyLog(nl); await store.set("bodylog", nl);
   };
@@ -401,6 +456,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const base = Array.isArray(local["bodylog"]) ? local["bodylog"] : bodyLog;
     const nl = [...base.filter(b => b.date !== d), entry].sort((a, b) => a.date.localeCompare(b.date));
     setBodyLog(nl); await store.set("bodylog", nl);
+    // 확정본이 폰에도 서버에도 남지 않았으면 초안을 지우지 않는다 — 지우면 다시 켰을 때 둘 다 없었다(#131 Codex 2)
+    if (store.isDurable?.("bodylog") === false) return;
     const nd = { ...drafts }; delete nd[d];
     setBodyDrafts(nd); await store.set("body-drafts", nd);
   };
@@ -484,14 +541,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 어제 전체 복사 — 각 항목의 어제 원래 시간 유지
   const copyAllMealsFromYesterday = () => {
     const fallback = parseInt(mealHour) || nowHour();
-    const newMeals = yesterdayData.meals.map(m => ({ ...m, ts: Date.now(), hour: m.hour ?? fallback }));
+    // 한꺼번에 넣는 항목은 시각(ts)을 1씩 다르게 — 같은 이름·같은 시각이면 동기화 합치기가 한 항목으로 본다(#131 재검수 4차 2)
+    const newMeals = yesterdayData.meals.map((m, i) => ({ ...m, ts: Date.now() + i, hour: m.hour ?? fallback }));
     const nm = sortByHour([...meals, ...newMeals]);
     setMeals(nm); saveDay(date, nm, exercises);
   };
 
   const copyAllExFromYesterday = () => {
     const fallback = parseInt(exHour) || nowHour();
-    const newEx = yesterdayData.exercises.map(e => ({ ...e, ts: Date.now(), hour: e.hour ?? fallback }));
+    const newEx = yesterdayData.exercises.map((e, i) => ({ ...e, ts: Date.now() + i, hour: e.hour ?? fallback }));
     const ne = sortByHour([...exercises, ...newEx]);
     setExercises(ne); saveDay(date, meals, ne);
   };
@@ -508,28 +566,40 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
   const addMealsBatch = (items, preserveTime) => {
     const fallback = parseInt(mealHour) || nowHour();
-    const add = items.map(({ _idx, ...m }) => ({ ...m, ts: Date.now(), hour: preserveTime ? (m.hour ?? fallback) : fallback }));
+    const add = items.map(({ _idx, ...m }, i) => ({ ...m, ts: Date.now() + i, hour: preserveTime ? (m.hour ?? fallback) : fallback }));
     const dup = copyDupCount(meals, items, "diet");
-    const prev = meals;
     const nm = sortByHour([...meals, ...add]);
     setMeals(nm); saveDay(date, nm, exercises);
-    setCopyUndo({ kind: "diet", prev, text: copyToastText(items, dup) });
+    setCopyUndo({ kind: "diet", date, keys: add.map(copyKey), text: copyToastText(items, dup) });
   };
   const addExBatch = (items, preserveTime) => {
     const fallback = parseInt(exHour) || nowHour();
-    const add = items.map(({ _idx, ...e }) => ({ ...e, ts: Date.now(), hour: preserveTime ? (e.hour ?? fallback) : fallback }));
+    const add = items.map(({ _idx, ...e }, i) => ({ ...e, ts: Date.now() + i, hour: preserveTime ? (e.hour ?? fallback) : fallback }));
     const dup = copyDupCount(exercises, items, "exercise");
-    const prev = exercises;
     const ne = sortByHour([...exercises, ...add]);
     setExercises(ne); saveDay(date, meals, ne);
-    setCopyUndo({ kind: "exercise", prev, text: copyToastText(items, dup) });
+    setCopyUndo({ kind: "exercise", date, keys: add.map(copyKey), text: copyToastText(items, dup) });
   };
   const copyDateItem = (it) => (dateCopyType === "diet" ? addMealsBatch([it], false) : addExBatch([it], false));
   const copyDateGroup = (its) => (dateCopyType === "diet" ? addMealsBatch(its, true) : addExBatch(its, true));
   const undoCopy = () => {
     if (!copyUndo) return;
-    if (copyUndo.kind === "diet") { setMeals(copyUndo.prev); saveDay(date, copyUndo.prev, exercises); }
-    else { setExercises(copyUndo.prev); saveDay(date, meals, copyUndo.prev); }
+    // 코드 검수 #2 — 복사한 **그 날짜**에서 복사로 넣은 항목만 뺀다. 지금 보는 날짜가 달라도
+    // 그 날을 덮지 않는다. 보고 있는 날이면 화면 목록(meals·exercises)이 가장 최신이다.
+    const d = copyUndo.date || date;
+    const onScreen = d === date;
+    const cur = allDays[d] || {};
+    const dm = onScreen ? meals : (cur.meals || []);
+    const de = onScreen ? exercises : (cur.exercises || []);
+    if (copyUndo.kind === "diet") {
+      const nm = removeCopied(dm, copyUndo.keys);
+      if (onScreen) setMeals(nm);
+      saveDay(d, nm, de);
+    } else {
+      const ne = removeCopied(de, copyUndo.keys);
+      if (onScreen) setExercises(ne);
+      saveDay(d, dm, ne);
+    }
     setCopyUndo(null);
   };
   // 되돌리기 스낵바 6초 후 자동 사라짐
@@ -870,11 +940,20 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       const days = {};
       for (const k in local) { if (k.startsWith("day:")) days[k.slice(4)] = local[k]; }
       const { updatedDays, ackKeys } = mergeImports(days, entries, { weight: monthWeight, todayStr: today(), mode });
+      // 서버에도 폰에도 못 남긴 날이 있으면(폰 공간 부족 + 서버 거절) 수신함 원본을 지우지 않는다 —
+      // 지우면 그 운동은 메모리에만 남았다가 앱을 닫을 때 사라진다(교차 검수 #131 G). 다음 확인 때 다시 받는다.
+      // 재검수 1: "이미 반영됨"으로 건너뛴 항목도 같은 규칙 — 반영된 날이 메모리에만 있으면(폰 공간 부족 +
+      // 서버 미전송) 지우지 않는다. 항목마다 그 날이 폰이나 서버에 확실히 남았는지(store.isDurable) 본다.
       for (const d of Object.keys(updatedDays)) await store.set(`day:${d}`, updatedDays[d]);
       if (Object.keys(updatedDays).length > 0) setAllDays(prev => ({ ...prev, ...updatedDays }));
-      if (ackKeys.length) {
+      const dateOf = new Map(entries.filter(e => e && typeof e.importKey === "string").map(e => [e.importKey, e.date]));
+      const safeAck = ackKeys.filter(k => {
+        const d = dateOf.get(k);
+        return !(typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) || store.isDurable?.(`day:${d}`) !== false;
+      });
+      if (safeAck.length) {
         try {
-          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: ackKeys }) });
+          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: safeAck }) });
         } catch { /* ack 실패 → 사서함에 남아 다음 pull에서 멱등 재처리 */ }
       }
     }
@@ -893,7 +972,9 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       const ac = autoConfirmDrafts(bd.drafts, curLog);
       if (ac.changed) { setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); }
       if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); await store.set("body-drafts", ac.drafts); }
-      if (bd.ackKeys.length) {
+      // 위 운동과 같은 규칙(#131 G·재검수 1) — 체성분·초안이 폰이나 서버에 확실히 남았을 때만 지운다
+      const bodyKept = store.isDurable?.("bodylog") !== false && store.isDurable?.("body-drafts") !== false;
+      if (bd.ackKeys.length && bodyKept) {
         try {
           await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", bodyKeys: bd.ackKeys }) });
         } catch { /* ack 실패 → 다음 pull에서 멱등 재처리 */ }
