@@ -257,6 +257,19 @@ function noteRebaseSent(uid, key, value) {
   if (!set) { set = new Set(); _rebaseSent.set(k, set); }
   for (const f of ["meals", "exercises"]) for (const x of Array.isArray(value[f]) ? value[f] : []) set.add(f + "|" + dayItemId(x));
 }
+// 낡은 폰 값(재시작 뒤 대기열에 남은 것)과 서버 값 합치기 — 같은 항목·날짜는 **서버가 이기고**, 폰에만 있는
+// 항목·날짜만 더한다(#131 Codex 1, 재확인 1: 체성분도 낡은 폰 값이 서버의 새 값을 덮지 않게)
+function mergeStaleOverRemote(key, disk, remote) {
+  if (key.startsWith("day:")) return mergeDayRecords(remote, disk);
+  if (key === "bodylog") {
+    if (!Array.isArray(disk) || !Array.isArray(remote)) return remote ?? disk;
+    const have = new Set(remote.filter((r) => r && typeof r.date === "string").map((r) => r.date));
+    const add = disk.filter((r) => r && typeof r.date === "string" && !have.has(r.date));
+    return add.length ? [...remote, ...add].sort((a, b) => a.date.localeCompare(b.date)) : remote;
+  }
+  if (!remote || typeof remote !== "object" || Array.isArray(remote) || !disk || typeof disk !== "object" || Array.isArray(disk)) return remote ?? disk;
+  return { ...disk, ...remote };
+}
 // 옛 바탕 위의 새 값과 서버 값 합치기(키 종류별)
 function mergeWithRemote(uid, key, local, remote) {
   if (MERGEABLE_KEYS.has(key)) return mergeForFlush(key, local, remote, getTombstoneIds(uid, key));
@@ -715,8 +728,7 @@ const store = {
             const snap = await getDoc(doc(db, "users", uid, "data", key));
             if (snap.exists()) {
               // 낡은 폰 값의 하루 기록은 서버 쪽이 이긴다(같은 항목·칸은 서버 값) — 폰에만 있는 항목만 더한다
-              value = staleDisk && key.startsWith("day:")
-                ? mergeDayRecords(snap.data().value, value)
+              value = staleDisk ? mergeStaleOverRemote(key, value, snap.data().value)
                 : mergeWithRemote(uid, key, value, snap.data().value);
               // 원격을 읽는 동안 이 키에 새 쓰기가 있었으면 합친 값으로 로컬을 덮지 않는다(새 값 보존)
               if (isLatestWrite(uid, key, seqAtRead)) writeLocalMirror(uid, key, value, { quiet: true });

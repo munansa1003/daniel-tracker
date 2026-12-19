@@ -280,3 +280,26 @@ describe("#131 Codex 검수", () => {
     expect(store.writtenSince(mark, "day:2026-12-16")).toBe(false);
   });
 });
+
+import { keepLocalWritten } from "../resyncLocal.js";
+describe("#131 Codex 재확인", () => {
+  it("3 조회 중(공용 목록 기다리는 사이) 서버에 없던 오늘의 첫 끼니도 화면 목록에 남는다", () => {
+    const remote = { "day:2026-12-18": { meals: [{ n: "밥", ts: 1 }] } };
+    const local = { ...remote, "day:2026-12-19": { meals: [{ n: "국", ts: 2 }] } };
+    const out = keepLocalWritten(remote, local, (k) => k === "day:2026-12-19");
+    expect(Object.keys(out).sort()).toEqual(["day:2026-12-18", "day:2026-12-19"]); // 예전: 오늘이 빠짐
+    expect(out["day:2026-12-19"].meals[0].n).toBe("국");
+  });
+  it("조회 뒤 저장 안 한 키는 서버 값 그대로", () => {
+    const out = keepLocalWritten({ a: 1 }, { a: 2, b: 3 }, () => false);
+    expect(out).toEqual({ a: 1 });
+  });
+  it("1 재시작 뒤 낡은 폰 체성분은 서버의 새 값을 덮지 않고, 폰에만 있는 날만 더한다", async () => {
+    localStorage.setItem("dt_t1_bodylog", JSON.stringify([{ date: "2026-12-15", weight: 70 }, { date: "2026-12-16", weight: 70.2 }]));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["bodylog"]));
+    localStorage.setItem("dt_pendingSync_t1", JSON.stringify(["bodylog"]));
+    remoteIs([{ date: "2026-12-15", weight: 71 }]);
+    await store.flushPendingSync();
+    expect(setDocMock.mock.calls.at(-1)[1].value).toEqual([{ date: "2026-12-15", weight: 71 }, { date: "2026-12-16", weight: 70.2 }]);
+  });
+});
