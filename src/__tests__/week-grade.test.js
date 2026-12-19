@@ -36,3 +36,16 @@ describe("weekGrade — 경계값", () => {
     expect(weekGrade(null).letter).toBe("—");
   });
 });
+
+describe("#133 Codex 4 — 운동만 적은 날은 섭취 미달로 세지 않는다", () => {
+  it("식단 1일(단백질·칼로리 달성) + 운동만 1일 → 섭취 쪽은 1/1 로 본다", () => {
+    const withMeal = weekGrade({ n: 2, nMeal: 1, pDays: 1, dDays: 1, eDays: 4 });
+    expect(withMeal.letter).toBe("A+"); // 예전(n 기준): 1/2 → 35+30 = 65 → B
+  });
+  it("nMeal 이 없으면 예전처럼 n 으로 나눈다", () => {
+    expect(weekGrade({ n: 2, pDays: 1, dDays: 1, eDays: 4 }).letter).toBe("B");
+  });
+  it("운동만 한 주는 섭취 점수 0(예전과 같음)", () => {
+    expect(weekGrade({ n: 3, nMeal: 0, pDays: 0, dDays: 0, eDays: 3 }).letter).toBe(weekGrade({ n: 3, pDays: 0, dDays: 0, eDays: 3 }).letter);
+  });
+});
