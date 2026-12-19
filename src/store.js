@@ -145,11 +145,48 @@ function markReplace(uid, key) {
   try { localStorage.setItem(replaceKeyOf(uid), JSON.stringify(list)); } catch { /* 공간 부족 — 합치기로 돌아간다 */ }
 }
 function clearReplace(uid, key) {
+  clearReplaceKnown(uid, key);
   const list = readReplace(uid);
   if (!list.includes(key)) return;
   try { localStorage.setItem(replaceKeyOf(uid), JSON.stringify(list.filter((k) => k !== key))); } catch { /* 다음 기회 */ }
 }
 const isReplace = (uid, key) => readReplace(uid).includes(key);
+/* 복원할 때 "알던 날짜" — 화면·폰·백업에 있던 날짜(#132 Codex 2). 복원이 끊긴 뒤 다른 기기에서 새로 잰
+   체성분은 이 목록에 없는 날짜라, 통째로 보낼 때도 서버에서 지우지 않고 남긴다. 알던 날짜는 백업 값이 이긴다. */
+const replaceKnownKeyOf = (uid) => "dt_replaceKnown_" + uid;
+function readReplaceKnownAll(uid) {
+  try { const o = JSON.parse(localStorage.getItem(replaceKnownKeyOf(uid)) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch { return {}; }
+}
+function setReplaceKnown(uid, key, ids) {
+  const all = readReplaceKnownAll(uid);
+  all[key] = ids;
+  try { localStorage.setItem(replaceKnownKeyOf(uid), JSON.stringify(all)); } catch { /* 못 적으면 예전처럼 통째로 보낸다 */ }
+}
+function clearReplaceKnown(uid, key) {
+  const all = readReplaceKnownAll(uid);
+  if (!(key in all)) return;
+  delete all[key];
+  try { localStorage.setItem(replaceKnownKeyOf(uid), JSON.stringify(all)); } catch { /* 다음 기회 */ }
+}
+const replaceKnownOf = (uid, key) => { const a = readReplaceKnownAll(uid)[key]; return Array.isArray(a) ? new Set(a) : null; };
+// 통째 교체 값에 "복원 뒤 서버에 새로 생긴 날짜"만 더한다
+export function keepNewRemote(key, local, remote, known) {
+  if (!known) return local;
+  if (key === "bodylog") {
+    if (!Array.isArray(local) || !Array.isArray(remote)) return local;
+    const have = new Set(local.filter((r) => r && typeof r.date === "string").map((r) => r.date));
+    const add = remote.filter((r) => r && typeof r.date === "string" && !known.has(r.date) && !have.has(r.date));
+    return add.length ? [...local, ...add].sort((a, b) => a.date.localeCompare(b.date)) : local;
+  }
+  if (!local || typeof local !== "object" || Array.isArray(local) || !remote || typeof remote !== "object" || Array.isArray(remote)) return local;
+  let out = local;
+  for (const [date, rec] of Object.entries(remote)) {
+    if (known.has(date) || date in out) continue;
+    if (out === local) out = { ...local };
+    out[date] = rec;
+  }
+  return out;
+}
 
 /* "옛 바탕 위의 새 기록" 표시 — 교차 검수 #131 재검수 2차 1·3.
    낡은 폰 값 위에서 체성분·초안·하루(식단·운동) 기록을 새로 저장하면, 화면이 가진 목록에는
@@ -577,7 +614,10 @@ const store = {
     bumpWriteSeq(uid, key);
     const ok = writeLocalMirror(uid, key, value);
     addPending(uid, key);
-    if (opts.replace && MERGEABLE_KEYS.has(key)) markReplace(uid, key);
+    if (opts.replace && MERGEABLE_KEYS.has(key)) {
+      markReplace(uid, key);
+      if (Array.isArray(opts.known)) setReplaceKnown(uid, key, opts.known); else clearReplaceKnown(uid, key);
+    }
     if (opts.replace) clearRebase(uid, key); // 복원 값이 새 바탕이다
     return ok;
   },
@@ -620,6 +660,13 @@ const store = {
                 ? mergeDayRecords(snap.data().value, value)
                 : mergeWithRemote(uid, key, value, snap.data().value);
               // 원격을 읽는 동안 이 키에 새 쓰기가 있었으면 합친 값으로 로컬을 덮지 않는다(새 값 보존)
+              if (isLatestWrite(uid, key, seqAtRead)) writeLocalMirror(uid, key, value, { quiet: true });
+            }
+          } else if (MERGEABLE_KEYS.has(key) && isReplace(uid, key) && replaceKnownOf(uid, key)) {
+            // 끊긴 복원 — 통째로 보내되, 복원 뒤 다른 기기에서 새로 생긴 날짜는 남긴다(#132 Codex 2)
+            const snap = await getDoc(doc(db, "users", uid, "data", key));
+            if (snap.exists()) {
+              value = keepNewRemote(key, value, snap.data().value, replaceKnownOf(uid, key));
               if (isLatestWrite(uid, key, seqAtRead)) writeLocalMirror(uid, key, value, { quiet: true });
             }
           }
@@ -738,6 +785,11 @@ const store = {
               result[d.id] = merged;
               writeLocalMirror(uid, d.id, merged, { quiet: true }); // 대기열은 남긴다 — 다음 재전송이 합친 값을 보낸다
               return;
+            }
+            if (MERGEABLE_KEYS.has(d.id) && isReplace(uid, d.id) && replaceKnownOf(uid, d.id)) {
+              const kept = keepNewRemote(d.id, localNow[d.id], val, replaceKnownOf(uid, d.id));
+              if (kept !== localNow[d.id]) writeLocalMirror(uid, d.id, kept, { quiet: true });
+              result[d.id] = kept; return;
             }
             result[d.id] = localNow[d.id]; return;
           }
