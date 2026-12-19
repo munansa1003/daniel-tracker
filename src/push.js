@@ -72,8 +72,9 @@ export async function syncPushState({ state, reminders }) {
     if (!reg) return;
     const sub = await reg.pushManager.getSubscription();
     if (!sub) return;
-    await post({ uid, subscription: sub.toJSON(), state, reminders });
-  } catch { /* 무시 */ }
+    const r = await post({ uid, subscription: sub.toJSON(), state, reminders });
+    return !!(r && r.ok); // 보냈는지 돌려준다 — 호출측이 "보낸 내용"을 성공했을 때만 기억한다(#134 검수 1)
+  } catch { return false; }
 }
 
 // 구독 해제 + 서버에서 제거.

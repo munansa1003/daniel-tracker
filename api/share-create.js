@@ -18,13 +18,13 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "Not configured" });
   }
 
-  const { idToken, pkg, ttl, prevToken } = req.body || {};
+  const { idToken, pkg, ttl, prevToken, appCheckToken } = req.body || {};
 
   // 본인 확인 — 남의 토큰으로 발급/저장 불가
   const uid = await verifyIdToken(idToken);
   if (!uid) return res.status(401).json({ error: "auth required" });
   // 초대받은 계정만 (코드 검수 #20) — 확실히 멤버가 아닐 때만 막는다(확인 실패는 통과, membership.js 참고)
-  if ((await isMember(uid, idToken)) === false) {
+  if ((await isMember(uid, idToken, appCheckToken)) === false) {
     return res.status(403).json({ error: "not a member", code: "not_member" });
   }
 

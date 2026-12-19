@@ -3,11 +3,19 @@
 import { useState } from "react";
 import { pressable } from "./ui/pressable.js";
 
+// "나중에"로 숨긴 제안과 비슷한가 — 같은 방향이고 50kcal 안쪽이면 같은 제안으로 본다(#134 교차 검수 4:
+// 정확히 같을 때만 숨기면 하루 사이 −55 → −54 로만 바뀌어도 다시 떴다)
+export const SNOOZE_SIMILAR_KCAL = 50;
+export function isSimilarDelta(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+  return Math.sign(a) === Math.sign(b) && Math.abs(a - b) < SNOOZE_SIMILAR_KCAL;
+}
+
 // onSnooze(delta): "나중에" — 이 제안을 한동안 숨긴다(코드 검수 #15: 예전 "나중에"는 onToggle(true)라
 // 이미 켜진 상태에서 아무 일도 안 일어났다). 없으면 이 화면에서만 숨긴다.
 export function AdaptiveTdeeCard({ estimate, adaptiveOn, currentAdjust, proposal: proposalProp, onToggle, onApply, onRevert, onSnooze }) {
   const [hiddenDelta, setHiddenDelta] = useState(null);
-  const proposal = proposalProp && proposalProp.delta === hiddenDelta ? null : proposalProp;
+  const proposal = proposalProp && hiddenDelta !== null && isSimilarDelta(proposalProp.delta, hiddenDelta) ? null : proposalProp;
   const card = { background: "#211f1c", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12, boxShadow: "0 4px 24px rgba(0,0,0,0.4), 0 1px 6px rgba(0,0,0,0.2)" };
   const Toggle = () => (
     <div {...pressable(() => onToggle(!adaptiveOn), { role: "switch", checked: adaptiveOn })} style={{ width: 42, height: 24, borderRadius: 12, background: adaptiveOn ? "#d4af37" : "#4a453d", position: "relative", cursor: "pointer", flexShrink: 0, transition: "background .15s" }}>

@@ -10,18 +10,24 @@
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "daniel-tracker-cb781";
 const TIMEOUT_MS = 5000;
 
+// appCheckToken: 앱이 보낸 App Check 토큰. 보안 규칙의 signedIn()이 request.app != null 을 요구해서, 이 토큰
+// 없이 읽으면 늘 403(→ "모름" → 통과)이었다(#135 교차 검수 3). 헤더 X-Firebase-AppCheck 로 함께 보낸다
+// (Firebase SDK가 Firestore에 보내는 것과 같은 헤더). 토큰이 없으면 예전처럼 "모름"이 될 수 있다.
 // 반환: true(멤버) | false(확실히 아님) | null(확인 못 함)
-export async function isMember(uid, idToken) {
+export async function isMember(uid, idToken, appCheckToken) {
   if (!uid || typeof uid !== "string" || !idToken || typeof idToken !== "string") return null;
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return null;
   const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/members/${uid}`;
   const ctrl = typeof AbortController === "function" ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : null;
   try {
-    const r = await fetch(url, { headers: { Authorization: `Bearer ${idToken}` }, ...(ctrl ? { signal: ctrl.signal } : {}) });
+    const headers = { Authorization: `Bearer ${idToken}` };
+    if (typeof appCheckToken === "string" && appCheckToken && appCheckToken.length < 4096) headers["X-Firebase-AppCheck"] = appCheckToken;
+    const r = await fetch(url, { headers, ...(ctrl ? { signal: ctrl.signal } : {}) });
     if (r.status === 200) return true;
     if (r.status === 404) return false;
-    console.error("[membership] 확인 못 함 — status", r.status);
+    // 운영 로그에서 확인할 수 있게 상태와 App Check 토큰 유무를 남긴다(토큰 값은 남기지 않음)
+    console.error("[membership] 확인 못 함 — status", r.status, "appCheck", !!headers["X-Firebase-AppCheck"]);
     return null;
   } catch (e) {
     console.error("[membership] 확인 오류:", e?.name || e);

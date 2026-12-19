@@ -16,7 +16,7 @@ vi.mock("../auth.js", () => ({
   isOwnerEmail: () => false, getIdToken: async () => "tok",
 }));
 vi.mock("../push.js", () => ({
-  pushConfigured: () => false, enablePush: async () => {}, disablePush: async () => { h.calls.push("disablePush"); }, syncPushState: async () => {},
+  pushConfigured: () => false, enablePush: async () => {}, disablePush: async () => { h.calls.push("disablePush"); if (h.onDisable) h.onDisable(); }, syncPushState: async () => {},
 }));
 const LOCAL = {
   profile: { name: "Tester", height: 178, age: 42, targetFat: 15 },
@@ -60,7 +60,7 @@ const mount = async () => {
 
 beforeEach(() => {
   document.body.innerHTML = "";
-  h.uid = "uid-1"; h.member = { owner: true }; h.stored.clear(); h.calls.length = 0; h.unsent = 0;
+  h.uid = "uid-1"; h.member = { owner: true }; h.stored.clear(); h.calls.length = 0; h.unsent = 0; h.onDisable = null;
   h.signOut.mockReset(); h.signOut.mockImplementation(async () => {});
   vi.unstubAllGlobals();
 });
@@ -137,5 +137,18 @@ describe("#21 로그아웃 순서", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await signOutFromInvite();
     expect(h.calls).toEqual(["flush", "disablePush", "signOut"]);
+  });
+  it("#135 검수 1 — 확인한 뒤(알림 끄기를 기다리는 사이) 새 대기분이 생기면 기기 기록을 지우지 않는다", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    h.onDisable = () => { h.unsent = 1; };
+    await signOutFromInvite();
+    expect(h.calls).toEqual(["flush", "disablePush", "signOut"]);
+  });
+
+  it("#135 검수 4 — 기다리는 사이 다른 계정으로 바뀌면 그 계정을 로그아웃시키지 않는다", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    h.onDisable = () => { h.uid = "uid-2"; };
+    await signOutFromInvite();
+    expect(h.calls).toEqual(["flush", "disablePush"]);
   });
 });

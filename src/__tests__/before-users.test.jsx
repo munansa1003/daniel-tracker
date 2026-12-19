@@ -137,3 +137,40 @@ describe("#23 서비스워커가 준비되지 않아도 알림 끄기(로그아�
     delete navigator.serviceWorker;
   });
 });
+
+describe("#135 교차 검수 — 로그아웃 정리 보완", () => {
+  beforeEach(() => { localStorage.clear(); _resetStoreMemoryForTests(); setUserId("u1"); });
+
+  it("검수 6 — 폰에만 못 적고 서버에는 간 값은 '못 올린 기록'으로 세지 않는다", async () => {
+    const orig = localStorage.setItem.bind(localStorage);
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementation((k, v) => { if (k === "dt_u1_goals") throw new DOMException("full", "QuotaExceededError"); return orig(k, v); });
+    try { expect(await store.set("goals", { a: 1 })).toBe(true); } finally { spy.mockRestore(); }
+    expect(unsentCount("u1")).toBe(0);
+  });
+
+  it("검수 2 — 지운 뒤 늦게 끝난 서버 조회가 폰에 기록을 다시 적지 않는다(다시 로그인하면 풀림)", async () => {
+    localStorage.setItem("dt_u1_bodylog", "[1]");
+    clearLocalUserData("u1");
+    // 늦게 도착한 응답이 쓰는 길(writeLocalMirror)을 단건 조회로 흉내 낸다
+    const { getDoc } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockResolvedValueOnce({ exists: () => true, data: () => ({ value: [9] }) });
+    await store.get("bodylog");
+    expect(localStorage.getItem("dt_u1_bodylog")).toBe(null);
+    setUserId("u1");
+    vi.mocked(getDoc).mockResolvedValueOnce({ exists: () => true, data: () => ({ value: [9] }) });
+    await store.get("bodylog");
+    expect(localStorage.getItem("dt_u1_bodylog")).toBe("[9]");
+  });
+});
+
+describe("#135 검수 3 — 초대 확인에 App Check 토큰을 함께 보낸다", () => {
+  it("토큰이 있으면 X-Firebase-AppCheck 헤더, 없으면 헤더 없음", async () => {
+    const fetchMock = vi.fn(async () => ({ status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { isMember } = await import("../../api/_lib/membership.js");
+    expect(await isMember("u1", "tok", "ac-token")).toBe(false);
+    expect(fetchMock.mock.calls[0][1].headers["X-Firebase-AppCheck"]).toBe("ac-token");
+    await isMember("u1", "tok");
+    expect(fetchMock.mock.calls[1][1].headers["X-Firebase-AppCheck"]).toBeUndefined();
+  });
+});

@@ -11,7 +11,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 describe("#7 restoreSend — 실패·시간 초과를 센다", () => {
   it("모두 성공이면 0, 0", async () => {
     const store = { set: vi.fn(async () => true), delete: vi.fn(async () => true) };
-    expect(await restoreSend(store, [["a", 1], ["b", 2]], ["2026-01-01"])).toEqual({ setFail: 0, delFail: 0 });
+    expect(await restoreSend(store, [["a", 1], ["b", 2]], ["2026-01-01"])).toMatchObject({ setFail: 0, delFail: 0, skipped: 0, unsent: 0 });
     expect(store.set).toHaveBeenCalledTimes(2);
     expect(store.delete).toHaveBeenCalledWith("day:2026-01-01");
   });
@@ -21,11 +21,11 @@ describe("#7 restoreSend — 실패·시간 초과를 센다", () => {
       delete: vi.fn(async () => false),
     };
     const r = await restoreSend(store, [["a"], ["b"], ["c"], ["d"]], ["2026-01-01", "2026-01-02"], { timeoutMs: 30 });
-    expect(r).toEqual({ setFail: 3, delFail: 2 });
+    expect(r).toMatchObject({ setFail: 3, delFail: 2 });
   });
   it("가짜 store 처럼 아무것도 돌려주지 않아도 성공", async () => {
     const store = { set: async () => {}, delete: async () => {} };
-    expect(await restoreSend(store, [["a"]], [])).toEqual({ setFail: 0, delFail: 0 });
+    expect(await restoreSend(store, [["a"]], [])).toMatchObject({ setFail: 0, delFail: 0 });
   });
 });
 

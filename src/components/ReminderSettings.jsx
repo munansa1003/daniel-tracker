@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { REMINDER_DEFAULTS, IMPORT_SILENCE_DAYS } from "../reminders.js";
 import { pressable } from "./ui/pressable.js";
 
@@ -28,15 +28,20 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
   const [subError, setSubError] = useState(""); // 권한은 승인됐는데 서버 구독 저장이 실패한 경우
   // 푸시 구독 유무 — null 은 "모름"(확인 전·미지원). 모를 때는 예전처럼 권한만으로 판단한다.
   const [subscribed, setSubscribed] = useState(null);
+  // 켜기·끄기를 누른 뒤에 도착한 처음 확인 답은 버린다 — 늦게 온 "구독 있음"이 방금 끈 화면을
+  // 다시 "켜짐"으로 바꿨다(#132 검수 7). 누를 때마다 번호를 올려 확인 시작 때 번호와 비교한다.
+  const actionGen = useRef(0);
   useEffect(() => {
     if (!pushReady || !checkSubscribed) return;
     let alive = true;
-    Promise.resolve().then(checkSubscribed).then((v) => { if (alive && (v === true || v === false)) setSubscribed(v); }).catch(() => {});
+    const gen = actionGen.current;
+    Promise.resolve().then(checkSubscribed).then((v) => { if (alive && gen === actionGen.current && (v === true || v === false)) setSubscribed(v); }).catch(() => {});
     return () => { alive = false; };
   }, [pushReady, checkSubscribed]);
 
   const requestPerm = async () => {
     if (!supported) return;
+    actionGen.current++;
     setBusy(true); setSubError("");
     try {
       if (pushReady && onEnablePush) {
@@ -47,6 +52,9 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
         // 영영 안 오는 침묵 실패가 됨 — 명시적으로 알린다
         if (!ok && window.Notification.permission === "granted") {
           setSubError("알림 서버 등록에 실패했어요 — 잠시 후 '알림 끄기' 후 다시 켜주세요");
+        } else if (!ok && window.Notification.permission === "default") {
+          // 서비스워커가 준비되지 않아 켜기가 시간 초과로 끝난 경우 등 — 예전에는 아무 말이 없었다(#135 검수 7)
+          setSubError("알림을 켜지 못했어요 — 앱을 새로 고친 뒤 다시 시도해 주세요");
         }
       } else {
         setPerm(await window.Notification.requestPermission());
@@ -55,6 +63,7 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
     setBusy(false);
   };
   const turnOff = async () => {
+    actionGen.current++;
     setBusy(true);
     try { if (onDisablePush) await onDisablePush(); } catch { /* 무시 */ }
     setPerm(supported ? window.Notification.permission : "unsupported");

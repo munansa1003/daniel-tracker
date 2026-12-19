@@ -40,7 +40,7 @@ import { ExerciseRhythm } from "./components/ExerciseRhythm.jsx";
 import { CalorieBandChart } from "./components/CalorieBandChart.jsx";
 import { WeekdayRadar } from "./components/WeekdayRadar.jsx";
 import { DateCopySheet, recentCopyDays, copyDupCount } from "./components/DateCopySheet.jsx";
-import { AdaptiveTdeeCard } from "./components/AdaptiveTdeeCard.jsx";
+import { AdaptiveTdeeCard, isSimilarDelta } from "./components/AdaptiveTdeeCard.jsx";
 import { ReminderSettings } from "./components/ReminderSettings.jsx";
 import { HealthEvents } from "./components/HealthEvents.jsx";
 import { AddFoodForm } from "./components/AddFoodForm.jsx";
@@ -142,10 +142,14 @@ export default function App() {
   //  ① 못 올린 기록을 한 번 더 올려 보고(최대 8초) ② 그래도 남으면 사라진다고 묻고(취소 가능)
   //  ③ 로그아웃이 끝난 뒤 이 기기의 내 기록(dt_<uid>_* 등)을 지운다. 서버 기록은 그대로다.
   // #23: 각 단계에 시간 제한 — 서비스워커가 없는 브라우저에서 버튼이 멈추지 않는다.
+  // #135 교차 검수 1·4: 로그아웃을 기다리는 동안 화면을 덮어 새 기록을 못 적게 하고(기다리는 사이 적은 기록이
+  // 경고 없이 지워졌다), 그래도 늘어난 대기분이 있으면 지우지 않는다. 기다리는 사이 계정이 바뀌면 멈춘다.
   const logoutBusy = useRef(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const handleLogout = async () => {
     if (logoutBusy.current) return;
     logoutBusy.current = true;
+    setLoggingOut(true);
     const uid = getCurrentUserId();
     const within = (p, ms) => Promise.race([Promise.resolve().then(() => p).catch(() => {}), new Promise(r => setTimeout(r, ms))]);
     try {
@@ -153,15 +157,20 @@ export default function App() {
       const left = uid ? (store.unsentCount?.(uid) || 0) : 0;
       if (left > 0 && !window.confirm(`아직 서버에 못 올린 기록이 ${left}건 있어요.\n지금 로그아웃하면 이 기록은 사라져요.\n\n그래도 로그아웃할까요? (취소하고 인터넷에 연결되면 다시 해 보세요)`)) return;
       await within(disablePush(), 6000);
+      if (getCurrentUserId() !== uid) return; // 기다리는 사이 다른 계정으로 바뀜 — 그 계정을 로그아웃시키지 않는다
       try { await signOutUser(); } // watchAuth가 signedout 전환
       catch (e) { console.error("signOut error:", e); return; } // 로그아웃 실패 — 기록은 지우지 않는다
-      if (uid) store.clearLocalUserData?.(uid);
-    } finally { logoutBusy.current = false; }
+      // 확인한 뒤에 늘어난 대기분(자동 수신 등)이 있으면 지우지 않는다 — 사용자가 동의한 건 그때 본 건수다
+      if (uid && (store.unsentCount?.(uid) || 0) <= left) store.clearLocalUserData?.(uid);
+    } finally { logoutBusy.current = false; setLoggingOut(false); }
   };
+  const logoutCover = loggingOut && (
+    <div role="alertdialog" aria-label="로그아웃 중" style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", color: THEME.text, fontSize: 14 }}>로그아웃하는 중…</div>
+  );
 
   if (phase === "checking") return <><GlobalStyles /><div style={{ background: THEME.bg, color: THEME.sub, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>로딩 중...</div></>;
   if (phase === "signedout") return <><GlobalStyles /><LoginScreen onGoogle={signInWithGoogle} externalError={loginError} /></>;
-  if (phase === "invite") return <><GlobalStyles /><InviteGate email={account?.email} onSubmit={handleInvite} onSignOut={handleLogout} /></>;
+  if (phase === "invite") return <><GlobalStyles /><InviteGate email={account?.email} onSubmit={handleInvite} onSignOut={handleLogout} />{logoutCover}</>;
   if (phase === "onboarding") return <><GlobalStyles />
     <div style={{ background: THEME.bg, minHeight: "100vh", maxWidth: 480, margin: "0 auto", padding: "26px 24px 60px" }}>
       {/* 로그인·초대 화면과 공통 모티프 (G+C 확정안) — 좌상단 브랜드 도트 */}
@@ -175,7 +184,7 @@ export default function App() {
   const user = { ...profile, uid: account?.uid, email: account?.email, isOwner: isOwnerEmail(account?.email) };
   // profile은 저장된 원본(name·height·age·targetFat) — user와 달리 uid·email이 섞이지 않는다.
   // 백업 파일은 클라우드·메일로 옮겨지므로 계정 식별자가 실리면 안 된다(감사 R-07·R-43).
-  return <><GlobalStyles /><MainApp user={user} profile={profile} onProfileRestore={setProfile} onLogout={handleLogout} /></>;
+  return <><GlobalStyles /><MainApp user={user} profile={profile} onProfileRestore={setProfile} onLogout={handleLogout} />{logoutCover}</>;
 }
 
 // 메인 앱
@@ -645,7 +654,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     bodyLog.forEach(b => rows.push([b.date, b.weight, b.muscle, b.fatPct, b.score ?? "", b.auto ? "자동확정" : b.source === "import" ? "자동수신" : "손입력"]));
     const csv = "\uFEFF" + rows.map(r => r.map(v => { const s = String(v ?? ""); return s.includes(",") || s.includes('"') ? `"${s.replace(/"/g,'""')}"` : s; }).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `daniel_tracker_${today()}.csv`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+    const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `bodyplan_${today()}.csv`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
 
     // 코드 검수 #9 — CSV 는 열람용이라 복원할 수 없다. 예전에는 CSV 만 내려받아도 "백업함"으로 쳐서
     // 15일 백업 알림이 미뤄졌다(복원되는 JSON 은 오래된 채). 이제 백업 날짜는 JSON 백업만 기록한다.
@@ -661,7 +670,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // JSON 전체 백업 — 복원 가능한 유일한 형태 (CSV는 열람용)
   const exportJson = async () => {
     const backup = buildBackup({ allDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
-    downloadFile(JSON.stringify(backup, null, 2), `daniel_backup_${today()}.json`, "application/json");
+    downloadFile(JSON.stringify(backup, null, 2), `bodyplan_backup_${today()}.json`, "application/json");
     const now = today();
     setLastBackup(now); setJustBacked(true);
     await store.set("lastBackup", now);
@@ -689,12 +698,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     if (!ok) return;
     // 1) 현재 상태 안전본 — 실수로 옛 백업을 넣어도 되돌릴 길을 남긴다
     const safety = buildBackup({ allDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
-    downloadFile(JSON.stringify(safety), `daniel_safety_${today()}.json`, "application/json");
+    downloadFile(JSON.stringify(safety), `bodyplan_safety_${today()}.json`, "application/json");
     // 2) 적용 — 상태 즉시 교체 후 store 반영(로컬 우선이라 즉시 안전)
     const d = obj.data;
     const newDays = d.days || {};
     const sortedLog = [...d.bodylog].sort((a, b) => a.date.localeCompare(b.date));
-    const staleDays = Object.keys(allDays).filter((k) => !newDays[k]);
+    // 지울 날 = 백업에 없는 날. 화면 상태뿐 아니라 폰에 실제로 남은 날도 본다 — 앞 복원에서 지우기가 실패한
+    // 날은 화면 목록에서는 이미 빠져 있어, 같은 백업을 다시 넣으면 0건으로 세고 "완료"라고 했다(#132 검수 3)
+    const localDays = Object.keys(store.getLocalAll?.() || {}).filter((k) => k.startsWith("day:")).map((k) => k.slice(4));
+    const staleDays = [...new Set([...Object.keys(allDays), ...localDays])].filter((k) => !newDays[k]);
     setAllDays(newDays);
     setBodyLog(sortedLog);
     setBodyDrafts(d.bodyDrafts || {});
@@ -719,23 +731,39 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     ];
     if (d.profile && typeof d.profile === "object") onProfileRestore(d.profile);
     let localFail = 0;
-    for (const [k, v] of writes) { if (store.stage && store.stage(k, v) === false) localFail++; }
-    const r = await restoreSend(store, writes, staleDays);
-    if (!r.setFail && !r.delFail && !localFail) {
-      alert(`복원 완료 — ${s.days}일 · 체성분 ${s.bodyLog}건`);
+    // 체성분·초안은 "통째 교체"로 표시한다 — 중간에 끊겨 재전송될 때 서버 값과 합치면 백업에 없어 지워야 할
+    // 기록이 되살아났다(#132 검수 2)
+    for (const [k, v] of writes) { if (store.stage && store.stage(k, v, { replace: true }) === false) localFail++; }
+    // 복원 시작 시점의 쓰기 순번 — 보내기 전에 사용자가 새로 적은 키는 백업 값으로 덮지 않는다(#132 검수 1)
+    const seqOf = (k) => (typeof store.writeSeq === "function" ? store.writeSeq(k) : undefined);
+    const sendWrites = writes.map(([k, v]) => [k, v, seqOf(k)]);
+    const sendStale = staleDays.map((d) => [d, seqOf(`day:${d}`)]);
+    setRestoring({ done: 0, total: sendWrites.length + sendStale.length });
+    let r;
+    try {
+      r = await restoreSend(store, sendWrites, sendStale, { onProgress: (done, total) => setRestoring({ done, total }) });
+    } finally { setRestoring(null); }
+    if (!r.setFail && !r.delFail && !localFail && !r.unsent) {
+      alert(`복원 완료 — ${s.days}일 · 체성분 ${s.bodyLog}건` + (r.skipped ? `\n(복원 중에 새로 적은 ${r.skipped}건은 그대로 두었어요)` : ""));
     } else {
       const parts = [];
       if (r.setFail) parts.push(`서버 저장 ${r.setFail}건`);
       if (r.delFail) parts.push(`백업에 없는 날 지우기 ${r.delFail}건`);
+      if (r.unsent) parts.push(`통신이 끊겨 못 보낸 ${r.unsent}건`);
       if (localFail) parts.push(`폰 저장 ${localFail}건`);
       alert(
         `복원이 다 끝나지 않았어요 — ${parts.join(" · ")} 실패.\n\n` +
-        (r.setFail ? "서버에 못 보낸 기록은 폰에 적혀 있고, 온라인에서 앱을 다시 열면 자동으로 다시 보냅니다.\n" : "") +
+        // 폰에도 못 적었으면 "자동으로 다시 보낸다"는 거짓이다(#132 검수 4)
+        (localFail
+          ? "폰 저장 공간이 부족해 일부는 지금 앱 안에만 있어요. 앱을 닫으면 사라져요 — 공간을 비우고 같은 백업으로 다시 복원해 주세요.\n"
+          : ((r.setFail || r.unsent) ? "서버에 못 보낸 기록은 폰에 적혀 있고, 온라인에서 앱을 다시 열면 자동으로 다시 보냅니다.\n" : "")) +
         (r.delFail ? "지우지 못한 날은 다음에 앱을 열 때 다시 보일 수 있어요 — 같은 백업으로 한 번 더 복원해 주세요.\n" : "") +
         "직전 상태는 방금 내려받은 안전본(JSON)에 있어요."
       );
     }
   };
+  // 복원 진행 표시 — 보내는 동안 화면을 덮어 입력을 막는다(#132 검수 1·6)
+  const [restoring, setRestoring] = useState(null); // null | { done, total }
 
   // ── 자동 유입분 기간 일괄 삭제 (감사 R-19) ──────────────────────────
   // 단축어 오설정·계정 혼선으로 몇 주치가 잘못 들어오면, 되돌릴 방법이 "1건씩" 아니면
@@ -756,7 +784,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
     // 안전본 먼저 — 지우기 전 상태 그대로. 되돌리려면 이 파일을 복원하면 된다.
     const safety = buildBackup({ allDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
-    downloadFile(JSON.stringify(safety), `daniel_safety_${today()}.json`, "application/json");
+    downloadFile(JSON.stringify(safety), `bodyplan_safety_${today()}.json`, "application/json");
 
     const uid = getCurrentUserId();
     for (const d of bulkPlan.bodyDates) addTombstone(uid, "bodylog", d);
@@ -886,7 +914,9 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 보정 제안: 켜짐 + 신뢰도 높음 + 현재 보정과 40kcal↑ 벌어질 때만
   const adaptiveProposal = useMemo(() => {
     if (!adaptiveOn || !tdeeEstimate.valid || !tdeeEstimate.confident) return null;
-    if (tdeeSnooze && tdeeSnooze.delta === tdeeEstimate.delta && today() < tdeeSnooze.until) return null;
+    // "나중에"는 **비슷한 제안**(같은 방향, 50kcal 안쪽)까지 7일 숨긴다 — 정확히 같을 때만 숨기면
+    // 하루 사이 −55 → −54 로만 바뀌어도 다시 떴다(#134 교차 검수 4)
+    if (tdeeSnooze && today() < tdeeSnooze.until && isSimilarDelta(tdeeSnooze.delta, tdeeEstimate.delta)) return null;
     if (Math.abs(tdeeEstimate.delta - appAdjust) < 40) return null;
     const h = user.height || 175, a = user.age || 35;
     return { delta: tdeeEstimate.delta, current: targetsByMode[mode], proposed: calcTargets(monthWeight, h, a, mode, tdeeEstimate.delta) };
@@ -944,8 +974,11 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   useEffect(() => {
     const sig = JSON.stringify([pushState, goals.reminders || null]);
     if (sig === lastPushSync.current) return;
-    lastPushSync.current = sig;
-    syncPushState({ state: pushState, reminders: goals.reminders });
+    // 보내기에 **성공했을 때만** 기억한다 — 먼저 적어 두면 첫 전송이 실패한 내용은 앱을 다시 켤 때까지
+    // 안 보내, 기록했는데도 밤 8시 "아직 기록 전" 알림이 올 수 있었다(#134 교차 검수 1)
+    Promise.resolve(syncPushState({ state: pushState, reminders: goals.reminders }))
+      .then((ok) => { if (ok === true) lastPushSync.current = sig; })
+      .catch(() => {});
   }, [pushState, goals.reminders]);
 
   // ── 워치 자동 가져오기(사서함): pull → 기존 saveDay 경로로 병합 → ack ──
@@ -991,17 +1024,23 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       const { updatedDays, ackKeys } = mergeImports(days, entries, { weight: monthWeight, todayStr: today(), mode });
       // 서버에도 폰에도 못 남긴 날이 있으면(폰 공간 부족 + 서버 거절) 수신함 원본을 지우지 않는다 —
       // 지우면 그 운동은 메모리에만 남았다가 앱을 닫을 때 사라진다(교차 검수 #131 G). 다음 확인 때 다시 받는다.
-      let kept = true;
+      // 재검수 1: "이미 반영됨"으로 건너뛴 항목도 같은 규칙 — 반영된 날이 메모리에만 있으면(폰 공간 부족 +
+      // 서버 미전송) 지우지 않는다. 항목마다 그 날이 폰이나 서버에 확실히 남았는지(store.isDurable) 본다.
       for (const d of Object.keys(updatedDays)) {
         if (!sameUser()) return; // #19
-        const ok = await store.set(`day:${d}`, updatedDays[d]);
-        if (ok === false && store.isLocalStale?.(`day:${d}`)) kept = false;
+        await store.set(`day:${d}`, updatedDays[d]);
       }
-      if (Object.keys(updatedDays).length > 0) setAllDays(prev => ({ ...prev, ...updatedDays }));
+      // #135 검수 5: 화면 반영도 계정 확인 뒤에 — 앞 사람 기록이 화면에 섞이지 않게
       if (!sameUser()) return; // #19 — 남의 저장소에 못 적었으니 수신함도 지우지 않는다
-      if (ackKeys.length && kept) {
+      if (Object.keys(updatedDays).length > 0) setAllDays(prev => ({ ...prev, ...updatedDays }));
+      const dateOf = new Map(entries.filter(e => e && typeof e.importKey === "string").map(e => [e.importKey, e.date]));
+      const safeAck = ackKeys.filter(k => {
+        const d = dateOf.get(k);
+        return !(typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) || store.isDurable?.(`day:${d}`) !== false;
+      });
+      if (safeAck.length) {
         try {
-          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: ackKeys }) });
+          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: safeAck }) });
         } catch { /* ack 실패 → 사서함에 남아 다음 pull에서 멱등 재처리 */ }
       }
     }
@@ -1019,12 +1058,12 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // 자동 확정(A안): 클라우드 직수신으로 4종 실측이 완비되고 LBM 가드를 통과한 초안은
       // 사용자 입력 없이 확정. 가드 보류분은 초안으로 남아 기존 카드(수동 확정)로 폴백.
       const ac = autoConfirmDrafts(bd.drafts, curLog);
-      let bodyKept = true; // 위 운동과 같은 규칙(#131 G)
-      const keep = (ok, key) => { if (ok === false && store.isLocalStale?.(key)) bodyKept = false; };
-      if (ac.changed) { setBodyLog(ac.bodyLog); keep(await store.set("bodylog", ac.bodyLog), "bodylog"); }
+      if (ac.changed) { if (!sameUser()) return; setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); } // #19
       if (!sameUser()) return; // #19
-      if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); keep(await store.set("body-drafts", ac.drafts), "body-drafts"); }
+      if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); await store.set("body-drafts", ac.drafts); }
       if (!sameUser()) return; // #19
+      // 위 운동과 같은 규칙(#131 G·재검수 1) — 체성분·초안이 폰이나 서버에 확실히 남았을 때만 지운다
+      const bodyKept = store.isDurable?.("bodylog") !== false && store.isDurable?.("body-drafts") !== false;
       if (bd.ackKeys.length && bodyKept) {
         try {
           await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", bodyKeys: bd.ackKeys }) });
@@ -1294,6 +1333,11 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
   return (
     <div style={{ background: UI.bg, color: THEME.text, minHeight: "100vh", ...(landscape ? { paddingLeft: 68 } : { maxWidth: 480, margin: "0 auto" }) }}>
+      {restoring && (
+        <div role="alertdialog" aria-live="polite" aria-label="복원 중" style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", color: THEME.text, fontSize: 14, textAlign: "center", lineHeight: 1.7 }}>
+          <div>백업을 복원하고 있어요<br /><span style={{ fontVariantNumeric: "tabular-nums" }}>{restoring.done} / {restoring.total}</span><br /><span style={{ fontSize: 12, color: THEME.sub }}>끝날 때까지 앱을 닫지 말아 주세요</span></div>
+        </div>
+      )}
       {/* 머리줄 — "C 채운 원"(2026-12): 상태 줄 + 큰 날짜 제목. 제목을 누르면 아래에서 달력 창이 올라온다.
           가로모드에선 한 줄로 줄여 세로 공간 절약 */}
       <AppHeader appName={APP_NAME} mode={mode} targetFat={user.targetFat || 15} userName={user.name} date={date} todayStr={today()}

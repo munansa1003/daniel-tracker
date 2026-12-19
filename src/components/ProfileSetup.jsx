@@ -27,7 +27,7 @@ export function ProfileSetup({ onSave, onCancel, defaultName, colorSeed }) {
       </div>
 
       <div style={{ fontSize: 12, color: "#857f73", marginBottom: 4 }}>이름 *</div>
-      <input value={name} onChange={e => setName(e.target.value)} placeholder="예: Daniel" style={is} />
+      <input value={name} onChange={e => setName(e.target.value)} placeholder="예: 민준" style={is} />
 
       <div style={{ fontSize: 12, color: "#857f73", marginBottom: 4 }}>키 (cm) *</div>
       <input type="number" value={height} onChange={e => setHeight(e.target.value)} placeholder="예: 175" style={is} />

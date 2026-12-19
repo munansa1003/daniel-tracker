@@ -187,7 +187,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       // 칼로리 판정은 '그 날의 유효 모드' 기준(휴식일 도장이면 고정 1,675). 단백질은 모드 무관.
       const dM = effectiveDayMode(dd, a.ex, dd.mode || "cut");
       // 단백질 판정도 그 날짜의 목표(그 달 체중) — 칼로리·주간 푸시와 같은 기준(코드 검수 #10)
-      const ph = Math.round(a.p) >= dayTargets(dM, ds).p, dh = isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM), eh = (dd.exercises || []).length > 0;
+      const ph = Math.round(a.p) >= dayTargets(dM, ds).p, dh = a.k > 0 && isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM), eh = (dd.exercises || []).length > 0;
       const lateEat = (dd.meals || []).some(m => (m.hour || 0) >= 22);
       // 오늘은 미완성이므로 평균/카운트에서 제외 (시각화에는 isToday 플래그로 별도 표시)
       if (!isToday) {
@@ -242,7 +242,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     }
 
     return { tw, lw, tg: grade(tw), lg: grade(lw), isComplete, dayIdx, showMid, showFinal, coaching, weekLabel: thisWeekDates[0].slice(5) + " ~ " + thisWeekDates[6].slice(5) };
-  }, [allDays, targets, targetsByMode, mode, getWeekDates, weekOffset, appAdjust, tdeeHistory]);
+  }, [allDays, targets, targetsByMode, mode, getWeekDates, weekOffset, appAdjust, tdeeHistory, dayTargetsProp]);
 
   // ═══ 최근 8주 등급 트렌드 (점 인디케이터용) ═══
   const weekHistory = useMemo(() => {
@@ -264,7 +264,8 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         const dM = effectiveDayMode(dd, a.ex, dd.mode || "cut");
         n++;
         if (Math.round(a.p) >= dayTargets(dM, ds).p) pDays++; // 그 날짜 목표(코드 검수 #10)
-        if (isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM)) dDays++;
+        // 운동만 한 날(섭취 0)은 칼로리 달성으로 세지 않는다 — 주간 푸시(App weekReport)와 같은 규칙(#133 검수 1)
+        if (a.k > 0 && isCalOk(a.k, a.ex, dayTargetK(dM, ds), dM)) dDays++;
         if ((dd.exercises || []).length > 0) eDays++;
       });
       const isCurrent = offset === 0;
@@ -272,11 +273,11 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       const g = grade({ n, pDays, dDays, eDays });
       return { offset, grade: g, hasData: n > 0, isInProgress, dateRange: dates[0].slice(5) + "~" + dates[6].slice(5) };
     });
-  }, [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory]);
+  }, [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory, dayTargetsProp]);
 
   // ═══ 맨 위 성적 도장용 — 지난 주(월~일) 하루하루. 주간 성적표와 같은 analyzeWeek ═══
   const heroWeek = useMemo(() => analyzeWeek(getWeekDates(today(), -1)),
-    [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory]); // weeklyReport와 같은 의존 목록
+    [allDays, targets, targetsByMode, mode, getWeekDates, appAdjust, tdeeHistory, dayTargetsProp]); // weeklyReport와 같은 의존 목록
 
   // ═══ 패턴 분석 (Phase 3++) ═══
   const [analysisPeriodIdx, setAnalysisPeriodIdx] = useState(1); // 0:2주, 1:1개월, 2:3개월, 3:6개월
@@ -446,17 +447,27 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         // 섭취·야식 비율은 식단을 적은 날만(코드 검수 #11). 운동 빈도는 예전처럼 전체 날
         entries.forEach(([ds, data]) => { const a = aggregateDay(data); if ((data.meals || []).length) { mD++; tP += a.p; tK += a.k; tTk += dayTargetK(effectiveDayMode(data, a.ex, data.mode || "cut"), ds); if ((data.meals || []).some(m => (m.hour || 0) >= 22)) latD++; } if ((data.exercises || []).length > 0) eD++; });
         const d = entries.length;
-        if (!mD) continue;
-        const p = { avgP: Math.round(tP / mD), avgK: Math.round(tK / mD), avgTk: Math.round(tTk / mD), weeklyEx: Math.round(eD / d * 7 * 10) / 10, lateRate: Math.round(latD / mD * 100) };
+        // 식단이 없는 구간도 운동 빈도에는 넣는다 — 예전에는 구간을 통째로 건너뛰었다(#133 검수 4).
+        // 섭취 값은 비워 두고(null) 아래 평균에서 뺀다.
+        const p = mD
+          ? { avgP: Math.round(tP / mD), avgK: Math.round(tK / mD), avgTk: Math.round(tTk / mD), weeklyEx: Math.round(eD / d * 7 * 10) / 10, lateRate: Math.round(latD / mD * 100) }
+          : { avgP: null, avgK: null, avgTk: null, weeklyEx: Math.round(eD / d * 7 * 10) / 10, lateRate: null };
         if (curr.fatPct < prev.fatPct) good.push(p); else if (curr.fatPct > prev.fatPct) bad.push(p);
       }
       if (good.length >= 2) {
-        const avg = { avgP: Math.round(good.reduce((s, p) => s + p.avgP, 0) / good.length), avgK: Math.round(good.reduce((s, p) => s + p.avgK, 0) / good.length), avgTk: Math.round(good.reduce((s, p) => s + p.avgTk, 0) / good.length), weeklyEx: Math.round(good.reduce((s, p) => s + p.weeklyEx, 0) / good.length * 10) / 10, lateRate: Math.round(good.reduce((s, p) => s + p.lateRate, 0) / good.length) };
+        // 섭취 값은 식단이 있는 구간끼리만 평균(없으면 null)
+        const meanOf = (f, digits = 0) => {
+          const xs = good.map((p) => p[f]).filter((v) => v !== null && v !== undefined);
+          if (!xs.length) return null;
+          const m = xs.reduce((a, b) => a + b, 0) / xs.length;
+          return digits ? Math.round(m * 10 ** digits) / 10 ** digits : Math.round(m);
+        };
+        const avg = { avgP: meanOf("avgP"), avgK: meanOf("avgK"), avgTk: meanOf("avgTk"), weeklyEx: meanOf("weeklyEx", 1), lateRate: meanOf("lateRate") };
         const pats = [];
-        if (avg.avgP >= targets.p * 0.9) pats.push(`단백질 ${avg.avgP}g+`);
+        if (avg.avgP !== null && avg.avgP >= targets.p * 0.9) pats.push(`단백질 ${avg.avgP}g+`);
         if (avg.weeklyEx >= 3.5) pats.push(`운동 주 ${Math.round(avg.weeklyEx)}회+`);
-        if (avg.lateRate < 15) pats.push("야식 없음");
-        if (avg.avgK <= avg.avgTk * 1.05) pats.push(`칼로리 ${avg.avgK} 이하`);
+        if (avg.lateRate !== null && avg.lateRate < 15) pats.push("야식 없음");
+        if (avg.avgK !== null && avg.avgK <= avg.avgTk * 1.05) pats.push(`칼로리 ${avg.avgK} 이하`);
         golden = { patterns: pats, good: avg, count: good.length, total: good.length + bad.length };
       }
     }
@@ -493,9 +504,10 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         const prev = sorted[i - 1], curr = sorted[i];
         const entries = Object.entries(allDays).filter(([d]) => d >= prev.date && d < curr.date);
         if (entries.length < 2) continue;
-        let tP = 0; let eCount = 0, lateCount = 0;
-        entries.forEach(([, d]) => { tP += aggregateDay(d).p; if ((d.exercises || []).length > 0) eCount++; if ((d.meals || []).some(m => (m.hour || 0) >= 22)) lateCount++; });
-        const avgP2 = tP / entries.length;
+        let tP = 0, mCount = 0; let eCount = 0, lateCount = 0;
+        // 단백질 평균은 식단을 적은 날만(#133 검수 2 — 운동만 한 날이 평균을 끌어내렸다)
+        entries.forEach(([, d]) => { if ((d.meals || []).length) { tP += aggregateDay(d).p; mCount++; } if ((d.exercises || []).length > 0) eCount++; if ((d.meals || []).some(m => (m.hour || 0) >= 22)) lateCount++; });
+        const avgP2 = mCount ? tP / mCount : 0;
         const dMuscle = curr.muscle - prev.muscle;
         const dWeight = curr.weight - prev.weight;
         if (avgP2 >= targets.p) hiP.push(dMuscle); else loP.push(dMuscle);
@@ -531,7 +543,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     if (!actions.length) actions.push("데이터를 더 쌓으면 맞춤 액션이 생성됩니다");
 
     return { golden, anomalies: anomalies.slice(0, 4), correlations, actions };
-  }, [allDays, bodyLog, targets, targetsByMode, weeklyReport, appAdjust, tdeeHistory, insightOpen]);
+  }, [allDays, bodyLog, targets, targetsByMode, weeklyReport, appAdjust, tdeeHistory, insightOpen, dayTargetsProp]);
 
   // 스파크라인 SVG 생성
   const sparklinePath = (entries, key, w = 60, h = 22) => {
@@ -724,7 +736,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     <SectionHeader style={{ marginTop: 24 }} right={`${weekName(weekOffset)} · ${prevWeekName(weekOffset)} 비교`}>핵심 지표 달성률</SectionHeader>
     <Tile style={{ padding: "4px 20px 12px" }}>
       <div style={{ display: "flex", paddingLeft: 52, paddingTop: 12 }}>{["월", "화", "수", "목", "금", "토", "일"].map(l => <span key={l} style={{ flex: 1, textAlign: "center", fontSize: UI.fs.xs, color: UI.muted }}>{l}</span>)}</div>
-      <MatrixRow label={`단백질 목표 (${targets.p}g+)`} field="pHit" thisDays={weeklyReport.tw.pDays} lastDays={weeklyReport.lw.pDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
+      <MatrixRow label="단백질 목표 (그날 기준)" field="pHit" thisDays={weeklyReport.tw.pDays} lastDays={weeklyReport.lw.pDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
       <div style={{ height: 1, background: UI.line }} />
       <MatrixRow label={mode === "maintain" ? `섭취 목표 달성 (${targets.k}kcal + 운동100%)` : `섭취 목표 달성 (그날 기준 · 휴식일 ${REST_K.toLocaleString()})`} field="dHit" thisDays={weeklyReport.tw.dDays} lastDays={weeklyReport.lw.dDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
       <div style={{ height: 1, background: UI.line }} />
@@ -944,7 +956,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       if (!isCompletedDay(ds)) return false;
       const dd = allDays[ds]; if (!dd || !dd.meals || !dd.meals.length) return false;
       const p = (dd.meals || []).reduce((s, ml) => s + ml.p * ml.serving, 0);
-      return p >= dayTargets("cut", ds).p; // 그 날짜 목표(단백질은 모드와 무관, 코드 검수 #10)
+      return Math.round(p) >= dayTargets("cut", ds).p; // 그 날짜 목표 · 성적표와 같은 반올림(코드 검수 #10, #133 검수 3)
     }).length;
     const recorded = thisWeekDates.filter(ds => isCompletedDay(ds) && allDays[ds] && allDays[ds].meals && allDays[ds].meals.length > 0).length;
     const pct = recorded > 0 ? Math.round(pHits / recorded * 100) : 0;
@@ -971,7 +983,8 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       const fatPos = Math.max(5, Math.min(95, 100 - ((fatPct - 10) / 25 * 100)));
       const weekP = (() => {
         // 오늘은 미완성이므로 평균에서 제외 → 완성된 최근 7일만
-        const last7 = Object.entries(allDays).filter(([d]) => isCompletedDay(d)).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7);
+        // 식단을 적은 날만(#133 검수 2)
+        const last7 = Object.entries(allDays).filter(([d, dd]) => isCompletedDay(d) && dd && (dd.meals || []).length).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7);
         if (last7.length === 0) return 0;
         const total = last7.reduce((s, [, d]) => s + (d.meals || []).reduce((ms, ml) => ms + ml.p * ml.serving, 0), 0);
         return Math.round(total / last7.length);

@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import store, { getCurrentUserId } from "../store.js";
 import { postAI } from "../aiApi.js";
 import { isCompletedDay, today } from "../utils.js";
@@ -28,8 +28,19 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const [fp, setFp] = useState("");
   const [sc, setSc] = useState("");
   const [showForm, setShowForm] = useState(false);
+  // 보는 날짜가 바뀌면(자정 넘김 자동 이동 포함) 열어 둔 입력·수정 창을 닫는다 — 그대로 두면 연 날의 값이
+  // 새 날에 저장되고, 빈 칸은 새 날에 기존 값이 없어 0이 됐다(교차 검수 #131 재검수 10·13).
+  const formDateRef = useRef(date);
+  useEffect(() => {
+    if (formDateRef.current === date) return;
+    formDateRef.current = date;
+    setShowForm(false); setEditDate(null);
+    setW(""); setM(""); setFp(""); setSc("");
+  }, [date]);
   const [draftIn, setDraftIn] = useState({}); // 초안별 확정 입력 {date: {m, sc}} — 프리필 주입 없음(열린 폼 덮어쓰기 금지)
-  const [editIdx, setEditIdx] = useState(null);
+  // 고치는 기록은 **날짜**로 기억한다 — 예전에는 목록 위치(번호)로 기억해, 고치는 사이 새 기록이 동기화되면
+  // 번호가 밀려 다른 날짜 기록을 덮었다(#133 교차 검수 9)
+  const [editDate, setEditDate] = useState(null);
   const [ew, setEw] = useState("");
   const [em, setEm] = useState("");
   const [efp, setEfp] = useState("");
@@ -182,12 +193,14 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
 
   const startEdit = (idx) => {
     const b = bodyLog[bodyLog.length - 1 - idx];
-    setEditIdx(idx); setEw(String(b.weight)); setEm(String(b.muscle)); setEfp(String(b.fatPct)); setEsc(String(b.score || ""));
+    if (!b) return;
+    setEditDate(b.date); setEw(String(b.weight)); setEm(String(b.muscle)); setEfp(String(b.fatPct)); setEsc(String(b.score || ""));
   };
   const saveEdit = () => {
-    const realIdx = bodyLog.length - 1 - editIdx;
+    const realIdx = bodyLog.findIndex(b => b.date === editDate);
+    if (realIdx < 0) { alert("고치던 기록이 다른 기기에서 지워졌어요. 다시 확인해 주세요."); setEditDate(null); return; }
     if (onEditBody && ew) onEditBody(realIdx, { weight: parseFloat(ew), muscle: parseFloat(em) || 0, fatPct: parseFloat(efp) || 0, score: parseInt(esc) || 0 });
-    setEditIdx(null);
+    setEditDate(null);
   };
   // 삭제 — 꾹 누르기 액션바와 수정 폼 양쪽에서 부른다. displayIdx는 최신순 표시 인덱스라
   // 실제 인덱스로 되돌린다(displayHistory가 slice(-N).reverse()이므로 length-1-i로 일대일).
@@ -198,8 +211,13 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
     const b = bodyLog[realIdx];
     if (!onDeleteBody || !b) return;
     if (!confirm(`${b.date} 체성분 기록(${b.weight}kg)을 삭제할까요?\n되돌릴 수 없습니다.`)) return;
-    setEditIdx(null);
+    setEditDate(null);
     onDeleteBody(realIdx);
+  };
+  // 수정 창의 삭제 — 날짜로 찾는다(#133 검수 9)
+  const handleDeleteDate = (d) => {
+    const realIdx = bodyLog.findIndex(b => b.date === d);
+    if (realIdx >= 0) handleDelete(bodyLog.length - 1 - realIdx);
   };
 
 
@@ -510,10 +528,10 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const photosCard = <div style={{ marginBottom: 24 }}><ProgressPhotos date={date} bodyLog={bodyLog} /></div>;
 
   // 기록 고치기(시트) — 히스토리 줄을 누르면 열린다
-  const editRow = editIdx !== null ? displayHistory[editIdx] : null;
+  const editRow = editDate !== null ? (displayHistory.find(b => b.date === editDate) || bodyLog.find(b => b.date === editDate) || null) : null;
   const editGuard = editRow ? checkSmmLbm(parseFloat(em), editRow.lbm) : { warn: false };
   const editSheet = (
-    <Sheet open={!!editRow} onClose={() => setEditIdx(null)} title={editRow ? `${editRow.date} 수정` : ""}>
+    <Sheet open={!!editRow} onClose={() => setEditDate(null)} title={editRow ? `${editRow.date} 수정` : ""}>
       {editRow && <>
         {sampleTimeLabel(editRow.sampleTs) && <div style={{ fontSize: UI.fs.sm, color: UI.sub, margin: "-8px 4px 4px", ...NUM }}>측정 시각 {sampleTimeLabel(editRow.sampleTs)}</div>}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -529,8 +547,8 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
         {/* 삭제는 식사(EditMealForm)·운동(EditExForm) 수정 폼과 같은 자리.
             꾹 누르기 액션바에만 있으면 탭→수정 경로로 들어온 사용자가 영영 못 찾는다(실사용 신고). */}
         <div style={{ display: "flex", gap: 8, marginTop: 24 }}>
-          <PillButton tone="soft" onClick={() => handleDelete(editIdx)} style={{ color: UI.warn }}>삭제</PillButton>
-          <PillButton tone="soft" onClick={() => setEditIdx(null)} style={{ flex: 1, color: UI.sub }}>취소</PillButton>
+          <PillButton tone="soft" onClick={() => handleDeleteDate(editDate)} style={{ color: UI.warn }}>삭제</PillButton>
+          <PillButton tone="soft" onClick={() => setEditDate(null)} style={{ flex: 1, color: UI.sub }}>취소</PillButton>
           <PillButton tone="gold" onClick={saveEdit} style={{ flex: 2 }}>저장</PillButton>
         </div>
       </>}
@@ -584,7 +602,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
           </button>
         )}
         {bodyLog.length > 3 && (
-          <button type="button" onClick={() => { setShowAllHistory(!showAllHistory); setHistLimit(HISTORY_PAGE); setEditIdx(null); }}
+          <button type="button" onClick={() => { setShowAllHistory(!showAllHistory); setHistLimit(HISTORY_PAGE); setEditDate(null); lpBody.clear(); /* 길게 누르기 선택도 푼다(#133 검수 8) */ }}
             style={{ width: "100%", minHeight: UI.hit, background: "none", borderTop: `1px solid ${UI.line}`, borderRight: "none", borderBottom: "none", borderLeft: "none", color: UI.sub, fontSize: UI.fs.md, fontFamily: "inherit", cursor: "pointer" }}>
             {showAllHistory ? "접기" : `전체 보기 (${bodyLog.length}건)`}
           </button>
