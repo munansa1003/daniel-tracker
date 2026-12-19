@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { keepLocalWritten } from "./resyncLocal.js";
 import store, { getCurrentUserId, setUserId, logout, getMembership, joinWithInvite, getMigratedMark, getSharedFoods, addSharedFood, getSharedExercises, addSharedExercise } from "./store.js";
 import { copyKey, removeCopied, buildBodyEntry, rolloverDate, asManualCopy } from "./recordSafety.js";
 import { addTombstone, getTombstoneIds } from "./syncQueue.js";
@@ -276,14 +277,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     try { await store.flushPendingSync?.(); } catch { /* flush 실패는 동기화를 막지 않음 — 큐에 남아 재시도 */ }
     const mark = store.writeMark?.();
     const [remote, sf, se] = await Promise.all([store.getAllData(), getSharedFoods(), getSharedExercises()]);
-    // 조회하는 동안 화면이 저장한 키는 폰 값으로 — 서버 값으로 되돌리면 방금 적은 끼니가 화면에서 사라지고
-    // 다음 저장이 서버에서도 지웠다(#131 Codex 3). 공용 목록을 기다리는 사이의 저장도 여기서 잡는다.
-    if (mark && remote) {
-      let local = null;
-      for (const k of Object.keys(remote)) {
-        if (store.writtenSince?.(mark, k)) { local = local || store.getLocalAll(); if (local[k] !== undefined) remote[k] = local[k]; }
-      }
-    }
+    // 조회하는 동안 화면이 저장한 키는 폰 값으로(공용 목록을 기다리는 사이 포함, 서버에 없던 새 날도) — #131 Codex 3
+    if (mark && remote && store.writtenSince) keepLocalWritten(remote, store.getLocalAll(), (k) => store.writtenSince(mark, k));
     if (sf) setSharedFoods(sf);
     if (se) setSharedExercises(se);
     if (remote && Object.keys(remote).length > 0) {
