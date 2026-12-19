@@ -51,8 +51,10 @@ describe("재검수 2 — 다시 켠 뒤 폰의 옛 값을 재전송하지 않�
     restart();
     expect(store.isLocalStale("day:2026-12-17")).toBe(true); // 표시는 재시작 뒤에도 남는다
     setDocMock.mockClear();
+    // #131 Codex 1: 하루 기록은 버리지 않고 서버 값과 합쳐 보낸다 — 서버 쪽이 이기므로 옛 '밥'이 서버를 되덮지 않는다
+    getDocMock.mockResolvedValueOnce({ exists: () => true, data: () => ({ value: { meals: ["밥", "국"] } }) });
     await store.flushPendingSync();
-    expect(setDocMock).not.toHaveBeenCalled();                // 예전: 옛 '밥'이 서버를 되덮음
+    expect(setDocMock.mock.calls.at(-1)[1].value.meals).toEqual(["밥", "국"]); // 예전: 옛 '밥'만 보내 국이 지워짐
     expect(getPending("t1")).toEqual([]);
     getDocsMock.mockResolvedValueOnce(docs({ "day:2026-12-17": { meals: ["밥", "국"] } }));
     const all = await store.getAllData();
