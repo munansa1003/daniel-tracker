@@ -514,7 +514,8 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         // 식단이 하루도 없는 구간은 단백질 표본에서 뺀다 — 0g 으로 "부족"에 들어갔다(#133 재검수 2차 9)
         if (mCount > 0) { if (avgP2 >= targets.p) hiP.push(dMuscle); else loP.push(dMuscle); }
         if (eCount >= entries.length * 0.5) exD.push(dMuscle); else noExD.push(dMuscle);
-        if (lateCount > 0) lateD.push(dWeight); else noLateD.push(dWeight);
+        // 식단이 없는 구간은 '야식 없을 때' 표본에도 넣지 않는다(#133 재검수 3차 8)
+        if (lateCount > 0) lateD.push(dWeight); else if (mCount > 0) noLateD.push(dWeight);
       }
       const avg = arr => arr.length ? Math.round(arr.reduce((s, v) => s + v, 0) / arr.length * 10) / 10 : 0;
       if (hiP.length >= 2 && loP.length >= 1) {

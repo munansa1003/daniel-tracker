@@ -73,3 +73,20 @@ describe("5·6 통신이 끊겨 멈추면", () => {
     expect(r.setFail).toBeLessThanOrEqual(8);
   });
 });
+
+describe("#132 재검수 3차", () => {
+  it("5 남은 교체 표시 + 낡은 폰 값 상태에서 체중 저장 → 합쳐서 보낸다(화요일 유지)", async () => {
+    localStorage.setItem("dt_t1_bodylog", JSON.stringify([mon]));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["bodylog"]));
+    localStorage.setItem("dt_replace_t1", JSON.stringify(["bodylog"]));
+    getDocMock.mockResolvedValue({ exists: () => true, data: () => ({ value: [mon, tue] }) });
+    await store.set("bodylog", [mon, wed]);
+    expect(setDocMock.mock.calls.at(-1)[1].value.map((r) => r.date)).toEqual(["2026-12-15", "2026-12-16", "2026-12-17"]);
+  });
+  it("6 서버에 문서가 없는 키의 남은 교체 표시도 전체 조회가 지운다", async () => {
+    localStorage.setItem("dt_replace_t1", JSON.stringify(["body-drafts"]));
+    getDocsMock.mockResolvedValueOnce({ forEach: () => {} });
+    await store.getAllData();
+    expect(JSON.parse(localStorage.getItem("dt_replace_t1"))).toEqual([]);
+  });
+});

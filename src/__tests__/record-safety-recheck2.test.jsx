@@ -52,7 +52,12 @@ describe("2차 1 — 낡은 체성분 위의 두 번째 저장도 서버에만 �
     remoteIs([d("2026-12-14"), d("2026-12-15")]);
     await store.set("bodylog", [d("2026-12-14"), d("2026-12-16")]);
     getDocsMock.mockResolvedValueOnce(docs({ bodylog: setDocMock.mock.calls.at(-1)[1].value }));
-    await store.getAllData();
+    const all = await store.getAllData();
+    // 조회만으로는 풀지 않는다 — 화면이 값을 받기 전 저장도 합쳐야 한다(3차 3)
+    getDocMock.mockClear();
+    await store.set("bodylog", [d("2026-12-14"), d("2026-12-16")]);
+    expect(getDocMock).toHaveBeenCalled();
+    store.settleRebase(Object.keys(all)); // 화면 갱신 뒤
     getDocMock.mockClear();
     await store.set("bodylog", [d("2026-12-14"), d("2026-12-15"), d("2026-12-16"), d("2026-12-17")]);
     expect(getDocMock).not.toHaveBeenCalled();
@@ -87,6 +92,27 @@ describe("2차 3 — 식단·운동 날도 낡은 폰 값 위의 새 기록이 �
     await store.set("day:2026-12-17", { meals: [{ name: "밥", ts: 1 }] });
     expect(getDocMock).not.toHaveBeenCalled();
     expect(setDocMock.mock.calls.at(-1)[1].value).toEqual({ meals: [{ name: "밥", ts: 1 }] });
+  });
+
+  it("3차 1 — 옛 바탕에서 C 추가 → C 수정 → C 삭제: 서버에 C가 두 개 생기거나 되살아나지 않는다", async () => {
+    const A = { n: "밥", k: 300, ts: 1 }, B = { n: "국", k: 100, ts: 2 };
+    localStorage.setItem("dt_t1_day:2026-12-17", JSON.stringify({ meals: [A] }));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["day:2026-12-17"]));
+    let server = { meals: [A, B] };
+    getDocMock.mockImplementation(async () => ({ exists: () => true, data: () => ({ value: server }) }));
+    setDocMock.mockImplementation(async (_ref, { value }) => { server = value; });
+    await store.set("day:2026-12-17", { meals: [A, { n: "김치", k: 30, ts: 3 }] });
+    await store.set("day:2026-12-17", { meals: [A, { n: "김치", k: 40, ts: 3 }] }); // 고침
+    expect(server.meals.map((m) => `${m.n}${m.k}`)).toEqual(["밥300", "김치40", "국100"]);
+    await store.set("day:2026-12-17", { meals: [A] }); // 이 기기에서 지움
+    expect(server.meals.map((m) => m.n)).toEqual(["밥", "국"]);
+  });
+
+  it("3차 2 — 서버가 칸 순서를 바꿔 저장해도 같은 항목은 한 번만", () => {
+    const local = { meals: [{ n: "밥", k: 300, ts: 1 }] };
+    const remote = { meals: [{ k: 300, n: "밥", ts: 1 }] };
+    expect(mergeDayRecords(local, remote).meals).toHaveLength(1);
+    expect(mergeDayRecords({ meals: [{ a: 1, b: 2 }] }, { meals: [{ b: 2, a: 1 }] }).meals).toHaveLength(1);
   });
 
   it("mergeDayRecords: 같은 내용은 한 번만, 그 외 칸은 이 기기 값", () => {
