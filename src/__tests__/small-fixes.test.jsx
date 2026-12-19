@@ -95,8 +95,13 @@ describe("#17·#18·글꼴·안 쓰는 코드 — 파일 확인", () => {
     const p = pressable(fn);
     expect(p.role).toBe("button"); expect(p.tabIndex).toBe(0);
     p.onKeyDown({ key: "Enter", preventDefault() {} });
-    p.onKeyDown({ key: " ", preventDefault() {} });
+    p.onKeyDown({ key: " ", preventDefault() {} });   // Space 는 떼는 순간(진짜 단추와 같음)
+    p.onKeyUp({ key: " ", preventDefault() {} });
     p.onKeyDown({ key: "a", preventDefault() {} });
+    expect(fn).toHaveBeenCalledTimes(2);
+    // #134 교차 검수 3 — 누르고 있어 반복되는 keydown 은 무시
+    p.onKeyDown({ key: "Enter", repeat: true, preventDefault() {} });
+    p.onKeyDown({ key: "Enter", repeat: true, preventDefault() {} });
     expect(fn).toHaveBeenCalledTimes(2);
     expect(pressable(fn, { role: "switch", checked: true })["aria-checked"]).toBe(true);
   });
