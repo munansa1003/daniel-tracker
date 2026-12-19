@@ -16,8 +16,10 @@ import { today, nowHour, isCompletedDay, calcTargets, sortByHour, periodOf, TIME
 import { estimateTDEE } from "./adaptiveTDEE.js";
 import { pendingReminders } from "./reminders.js";
 import { pushConfigured, enablePush, disablePush, syncPushState } from "./push.js";
+import { hasPushSubscription, showTestNotification } from "./pushStatus.js";
 import { isExcludedDate, activeEvents, eventsForDate, typeMeta } from "./healthEvents.js";
 import { buildBackup, validateBackup, summarizeBackup } from "./backup.js";
+import { restoreSend } from "./restoreSend.js";
 import { useLongPress } from "./hooks/useLongPress.js";
 import { useOrientation } from "./hooks/useOrientation.js";
 import { LongPressActionBar } from "./components/LongPressActionBar.jsx";
@@ -612,7 +614,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const hasDietCopySrc = useMemo(() => recentCopyDays(allDays, "diet", today()).length > 0, [allDays]);
   const hasExCopySrc = useMemo(() => recentCopyDays(allDays, "exercise", today()).length > 0, [allDays]);
 
-  // 백업 (CSV 내보내기 + 날짜 기록)
+  // CSV 내보내기(열람용 — 백업 날짜는 기록하지 않음, 코드 검수 #9)
   const doBackup = async () => {
     // CSV 생성
     const rows = [];
@@ -631,12 +633,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `daniel_tracker_${today()}.csv`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
 
-    // 백업 날짜 기록
-    const now = today();
-    setLastBackup(now);
-    setJustBacked(true);
-    await store.set("lastBackup", now);
-    setTimeout(() => setJustBacked(false), 5000);
+    // 코드 검수 #9 — CSV 는 열람용이라 복원할 수 없다. 예전에는 CSV 만 내려받아도 "백업함"으로 쳐서
+    // 15일 백업 알림이 미뤄졌다(복원되는 JSON 은 오래된 채). 이제 백업 날짜는 JSON 백업만 기록한다.
   };
 
   // 파일 다운로드 공통
@@ -675,14 +673,23 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       `복원 직전, 현재 데이터가 안전본(JSON)으로 자동 다운로드됩니다.`
     );
     if (!ok) return;
-    // 1) 현재 상태 안전본 — 실수로 옛 백업을 넣어도 되돌릴 길을 남긴다
-    const safety = buildBackup({ allDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
+    // 1) 현재 상태 안전본 — 실수로 옛 백업을 넣어도 되돌릴 길을 남긴다.
+    // 지울 날은 화면과 폰을 모두 보고 정하므로, 안전본도 폰에만 있는 날을 담는다(#132 Codex 1 — 워치 운동이
+    // 들어오는 중에 복원하면 폰에만 있던 날이 안전본 없이 지워졌다). 같은 날은 화면 값이 이긴다.
+    const localNow = store.getLocalAll?.() || {};
+    const localDayObjs = {};
+    for (const k of Object.keys(localNow)) if (k.startsWith("day:") && localNow[k] && typeof localNow[k] === "object") localDayObjs[k.slice(4)] = localNow[k];
+    const safetyDays = { ...localDayObjs, ...allDays };
+    const safety = buildBackup({ allDays: safetyDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
     downloadFile(JSON.stringify(safety), `daniel_safety_${today()}.json`, "application/json");
     // 2) 적용 — 상태 즉시 교체 후 store 반영(로컬 우선이라 즉시 안전)
     const d = obj.data;
     const newDays = d.days || {};
     const sortedLog = [...d.bodylog].sort((a, b) => a.date.localeCompare(b.date));
-    const staleDays = Object.keys(allDays).filter((k) => !newDays[k]);
+    // 지울 날 = 백업에 없는 날. 화면 상태뿐 아니라 폰에 실제로 남은 날도 본다 — 앞 복원에서 지우기가 실패한
+    // 날은 화면 목록에서는 이미 빠져 있어, 같은 백업을 다시 넣으면 0건으로 세고 "완료"라고 했다(#132 검수 3)
+    const localDays = Object.keys(localNow).filter((k) => k.startsWith("day:")).map((k) => k.slice(4));
+    const staleDays = [...new Set([...Object.keys(allDays), ...localDays])].filter((k) => !newDays[k]);
     setAllDays(newDays);
     setBodyLog(sortedLog);
     setBodyDrafts(d.bodyDrafts || {});
@@ -692,23 +699,64 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     setGoals(restoredGoals);
     setCustomFoods(d.customFoods || []);
     setCustomEx(d.customExercises || []);
+    // 코드 검수 #7 — 예전에는 store.set 실패(false)를 보지 않아 일부가 서버에 못 가도 "복원 완료"가 떴고,
+    // 하나씩 차례로 보내다 앱이 닫히면 앞쪽만 바뀐 채 남았다. 이제는
+    //  ① 바꿀 값을 모두 폰에 먼저 적고 재전송 목록에 올린다(닫혀도 다음 시작에 마저 보냄)
+    //  ② 서버로 보내며 실패·시간 초과(20초)를 센다  ③ 결과를 있는 그대로 알린다.
+    const writes = [
+      ...Object.entries(newDays).map(([k, rec]) => [`day:${k}`, rec]),
+      ["bodylog", sortedLog],
+      ["body-drafts", d.bodyDrafts || {}],
+      ["goals", restoredGoals],
+      ["custom-foods", d.customFoods || []],
+      ["custom-exercises", d.customExercises || []],
+      ...(d.profile && typeof d.profile === "object" ? [["profile", d.profile]] : []),
+    ];
+    if (d.profile && typeof d.profile === "object") onProfileRestore(d.profile);
+    let localFail = 0;
+    // 체성분·초안은 "통째 교체"로 표시한다 — 중간에 끊겨 재전송될 때 서버 값과 합치면 백업에 없어 지워야 할
+    // 기록이 되살아났다(#132 검수 2)
+    // 복원할 때 알던 날짜(화면·폰·백업) — 복원이 끊긴 뒤 다른 기기에서 새로 잰 날짜는 재전송이 지우지 않는다(#132 Codex 2)
+    const datesOf = (v) => (Array.isArray(v) ? v.filter((r) => r && typeof r.date === "string").map((r) => r.date) : (v && typeof v === "object" ? Object.keys(v) : []));
+    const knownOf = {
+      bodylog: [...new Set([...datesOf(bodyLog), ...datesOf(localNow.bodylog), ...datesOf(sortedLog)])],
+      "body-drafts": [...new Set([...datesOf(bodyDrafts), ...datesOf(localNow["body-drafts"]), ...datesOf(d.bodyDrafts || {})])],
+    };
+    for (const [k, v] of writes) { if (store.stage && store.stage(k, v, { replace: true, known: knownOf[k] }) === false) localFail++; }
+    // 복원 시작 시점의 쓰기 순번 — 보내기 전에 사용자가 새로 적은 키는 백업 값으로 덮지 않는다(#132 검수 1)
+    const seqOf = (k) => (typeof store.writeSeq === "function" ? store.writeSeq(k) : undefined);
+    const sendWrites = writes.map(([k, v]) => [k, v, seqOf(k)]);
+    const sendStale = staleDays.map((d) => [d, seqOf(`day:${d}`)]);
+    setCopyUndo(null); // 복원 뒤의 "되돌리기"는 복원 값을 옛 복사 전 값으로 덮는다 — 덮는 화면 위로도 뜨므로 닫는다(#132 재검수 2차 7)
+    setRestoring({ done: 0, total: sendWrites.length + sendStale.length });
+    let r;
     try {
-      for (const [k, rec] of Object.entries(newDays)) await store.set(`day:${k}`, rec);
-      for (const k of staleDays) await store.delete(`day:${k}`);
-      await store.set("bodylog", sortedLog);
-      await store.set("body-drafts", d.bodyDrafts || {});
-      await store.set("goals", restoredGoals);
-      await store.set("custom-foods", d.customFoods || []);
-      await store.set("custom-exercises", d.customExercises || []);
-      // 프로필(키·나이)이 담긴 백업이면 함께 복원한다 — 없으면 현재 값을 유지(구버전 백업 호환)
-      if (d.profile && typeof d.profile === "object") { onProfileRestore(d.profile); await store.set("profile", d.profile); }
-      alert(`복원 완료 — ${s.days}일 · 체성분 ${s.bodyLog}건`);
-    } catch (e) {
-      console.error("restore error:", e);
-      alert("일부 저장에 실패했어요. 온라인 상태에서 앱을 다시 열면 자동 재시도됩니다.");
+      r = await restoreSend(store, sendWrites, sendStale, { onProgress: (done, total) => setRestoring({ done, total }) });
+    } finally { setRestoring(null); }
+    if (!r.setFail && !r.delFail && !localFail && !r.unsent) {
+      alert(`복원 완료 — ${s.days}일 · 체성분 ${s.bodyLog}건` + (r.skipped ? `\n(복원 중에 새로 적은 ${r.skipped}건은 그대로 두었어요)` : ""));
+    } else {
+      const parts = [];
+      if (r.setFail) parts.push(`서버 저장 ${r.setFail}건`);
+      if (r.delFail) parts.push(`백업에 없는 날 지우기 ${r.delFail}건`);
+      if (r.unsent) parts.push(`통신이 끊겨 못 보낸 ${r.unsent}건`);
+      if (localFail) parts.push(`폰 저장 ${localFail}건`);
+      alert(
+        `복원이 다 끝나지 않았어요 — ${parts.join(" · ")} 실패.\n\n` +
+        // 폰에도 못 적었으면 "자동으로 다시 보낸다"는 거짓이다(#132 검수 4)
+        (localFail
+          ? ((r.setFail || r.unsent)
+            ? "폰 저장 공간이 부족해 일부는 지금 앱 안에만 있어요. 앱을 닫으면 사라져요 — 공간을 비우고 같은 백업으로 다시 복원해 주세요.\n"
+            // 서버에는 다 보냈다 — 폰에만 못 적은 것(#132 Codex 6)
+            : "서버에는 모두 저장됐어요. 폰 저장 공간이 부족해 폰에는 일부를 못 적었어요 — 앱을 다시 열면 서버에서 받아 옵니다.\n")
+          : ((r.setFail || r.unsent) ? "서버에 못 보낸 기록은 폰에 적혀 있고, 온라인에서 앱을 다시 열면 자동으로 다시 보냅니다. 다시 연 뒤에도 복원 전 기록이 보이면 같은 백업으로 한 번 더 복원해 주세요.\n" : "")) +
+        (r.delFail ? "지우지 못한 날은 다음에 앱을 열 때 다시 보일 수 있어요 — 같은 백업으로 한 번 더 복원해 주세요.\n" : "") +
+        "직전 상태는 방금 내려받은 안전본(JSON)에 있어요."
+      );
     }
   };
-
+  // 복원 진행 표시 — 보내는 동안 화면을 덮어 입력을 막는다(#132 검수 1·6)
+  const [restoring, setRestoring] = useState(null); // null | { done, total }
 
   // ── 자동 유입분 기간 일괄 삭제 (감사 R-19) ──────────────────────────
   // 단축어 오설정·계정 혼선으로 몇 주치가 잘못 들어오면, 되돌릴 방법이 "1건씩" 아니면
@@ -1243,6 +1291,11 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
   return (
     <div style={{ background: UI.bg, color: THEME.text, minHeight: "100vh", ...(landscape ? { paddingLeft: 68 } : { maxWidth: 480, margin: "0 auto" }) }}>
+      {restoring && (
+        <div role="alertdialog" aria-live="polite" aria-label="복원 중" style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", color: THEME.text, fontSize: 14, textAlign: "center", lineHeight: 1.7 }}>
+          <div>백업을 복원하고 있어요<br /><span style={{ fontVariantNumeric: "tabular-nums" }}>{restoring.done} / {restoring.total}</span><br /><span style={{ fontSize: 12, color: THEME.sub }}>끝날 때까지 앱을 닫지 말아 주세요</span></div>
+        </div>
+      )}
       {/* 머리줄 — "C 채운 원"(2026-12): 상태 줄 + 큰 날짜 제목. 제목을 누르면 아래에서 달력 창이 올라온다.
           가로모드에선 한 줄로 줄여 세로 공간 절약 */}
       <AppHeader appName={APP_NAME} mode={mode} targetFat={user.targetFat || 15} userName={user.name} date={date} todayStr={today()}
@@ -1932,7 +1985,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             <div onClick={doBackup} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>CSV 내보내기</div>
-                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>엑셀 열람용 (복원 불가)</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>엑셀 열람용 (복원 불가 · 백업 날짜에 안 셈)</div>
               </div>
               <span style={{ fontSize: 12, color: "#d4af37" }}>📥</span>
             </div>
@@ -2076,7 +2129,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
         {/* 탭 4: 알림 */}
         {manageTab === "reminders" && (
-          <ReminderSettings reminders={goals.reminders} onChange={saveReminders} pushReady={pushReady} onEnablePush={doEnablePush} onDisablePush={doDisablePush} />
+          <ReminderSettings reminders={goals.reminders} onChange={saveReminders} pushReady={pushReady} onEnablePush={doEnablePush} onDisablePush={doDisablePush} checkSubscribed={hasPushSubscription} onTest={showTestNotification} />
         )}
       </Modal>
 

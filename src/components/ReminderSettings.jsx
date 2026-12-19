@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { REMINDER_DEFAULTS, IMPORT_SILENCE_DAYS } from "../reminders.js";
 
 const ITEMS = [
@@ -14,7 +14,10 @@ const ITEMS = [
 //  pushReady   : 백그라운드 푸시 가능(브라우저+VAPID 설정) 여부
 //  onEnablePush: 구독 생성+서버 저장 (async → 성공 bool)
 //  onDisablePush: 구독 해제
-export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush, onDisablePush }) {
+//  checkSubscribed: 이 기기 구독 유무 확인 (async → true|false|null). 코드 검수 #8 — 권한만 보면
+//                   "알림 끄기" 뒤에도 "켜짐"으로 보여 다시 켤 방법이 없었다.
+//  onTest: 테스트 알림 보내기(아이폰 홈 화면 앱은 서비스워커 알림만 뜬다). 없으면 new Notification.
+export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush, onDisablePush, checkSubscribed, onTest }) {
   // 기본값은 reminders.js 단일 출처를 그대로 쓴다 — 여기에 복붙해 두면 새 항목이 추가될 때
   // 화면에서만 조용히 꺼진 것처럼 보인다(크론은 REMINDER_DEFAULTS를 기준으로 판단하므로).
   const cur = { ...REMINDER_DEFAULTS, ...(reminders || {}) };
@@ -22,14 +25,28 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
   const [perm, setPerm] = useState(supported ? window.Notification.permission : "unsupported");
   const [busy, setBusy] = useState(false);
   const [subError, setSubError] = useState(""); // 권한은 승인됐는데 서버 구독 저장이 실패한 경우
+  // 푸시 구독 유무 — null 은 "모름"(확인 전·미지원). 모를 때는 예전처럼 권한만으로 판단한다.
+  const [subscribed, setSubscribed] = useState(null);
+  // 켜기·끄기를 누른 뒤에 도착한 처음 확인 답은 버린다 — 늦게 온 "구독 있음"이 방금 끈 화면을
+  // 다시 "켜짐"으로 바꿨다(#132 검수 7). 누를 때마다 번호를 올려 확인 시작 때 번호와 비교한다.
+  const actionGen = useRef(0);
+  useEffect(() => {
+    if (!pushReady || !checkSubscribed) return;
+    let alive = true;
+    const gen = actionGen.current;
+    Promise.resolve().then(checkSubscribed).then((v) => { if (alive && gen === actionGen.current && (v === true || v === false)) setSubscribed(v); }).catch(() => {});
+    return () => { alive = false; };
+  }, [pushReady, checkSubscribed]);
 
   const requestPerm = async () => {
     if (!supported) return;
+    actionGen.current++;
     setBusy(true); setSubError("");
     try {
       if (pushReady && onEnablePush) {
         const ok = await onEnablePush();
         setPerm(ok ? "granted" : window.Notification.permission);
+        if (ok) setSubscribed(true);
         // 권한 granted인데 서버 저장 실패 → 그대로 두면 "켜짐 ✓"로 보이면서 크론 푸시는
         // 영영 안 오는 침묵 실패가 됨 — 명시적으로 알린다
         if (!ok && window.Notification.permission === "granted") {
@@ -42,13 +59,18 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
     setBusy(false);
   };
   const turnOff = async () => {
+    actionGen.current++;
     setBusy(true);
     try { if (onDisablePush) await onDisablePush(); } catch { /* 무시 */ }
     setPerm(supported ? window.Notification.permission : "unsupported");
+    // 권한은 브라우저가 쥐고 있어 granted 로 남는다 — 구독이 없어졌음을 따로 기억해 "알림 켜기"를 다시 보인다
+    if (pushReady) setSubscribed(false);
     setBusy(false);
   };
   const test = () => {
-    if (perm === "granted") { try { new window.Notification("Daniel Body Plan", { body: "테스트 알림이에요 🔔" }); } catch { /* ignore */ } }
+    if (perm !== "granted") return;
+    if (onTest) { Promise.resolve().then(() => onTest("Daniel Body Plan", "테스트 알림이에요 🔔")).catch(() => {}); return; }
+    try { new window.Notification("Daniel Body Plan", { body: "테스트 알림이에요 🔔" }); } catch { /* ignore */ }
   };
   const toggle = (k) => onChange({ ...cur, [k]: !cur[k] });
 
@@ -58,7 +80,8 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
     </div>
   );
 
-  const granted = perm === "granted";
+  // 켜짐 = 권한 허용 + (백그라운드 푸시를 쓰는 기기라면) 구독도 있음. 구독 유무를 모르면 권한만으로.
+  const granted = perm === "granted" && !(pushReady && subscribed === false);
 
   return (
     <div>
