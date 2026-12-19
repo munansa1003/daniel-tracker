@@ -137,6 +137,36 @@ export function getCurrentUserId() {
   return null;
 }
 
+/* 로그아웃할 때 이 기기에 남은 내 기록 지우기 (코드 검수 2026-12-17 #21) — 예전에는 로그아웃해도
+   폰 저장소(dt_<uid>_*)에 몸 기록이 그대로 남아, 같은 폰을 다른 사람이 쓰면 개발 도구로 읽을 수 있었다.
+   사용자가 "로그아웃"을 직접 누른 경우에만 부른다(토큰 만료 같은 자동 로그아웃에서는 안 지운다 —
+   오프라인 기록이 사라질 수 있어서). 공용 음식·운동 캐시(dt_shared_*)는 개인 기록이 아니라 남긴다. */
+export function unsentCount(uid = getCurrentUserId()) {
+  if (!uid) return 0;
+  const keys = new Set(getPending(uid));
+  const pre = uid + "|";
+  for (const k of _memOverlay.keys()) if (k.startsWith(pre)) keys.add(k.slice(pre.length));
+  return keys.size;
+}
+
+export function clearLocalUserData(uid) {
+  if (!uid) return 0;
+  const exact = new Set(["dt_pendingSync_" + uid, "dt_tombstones_" + uid, "dt_migrated_" + uid, "dt_tdeeSnooze_" + uid]);
+  const prefix = "dt_" + uid + "_";
+  const doomed = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith(prefix) || exact.has(k))) doomed.push(k);
+    }
+    for (const k of doomed) localStorage.removeItem(k);
+  } catch { /* 저장소 접근 불가 — 지울 것도 없음 */ }
+  const pre = uid + "|";
+  for (const k of [..._memOverlay.keys()]) if (k.startsWith(pre)) _memOverlay.delete(k);
+  for (const k of [..._writeSeq.keys()]) if (k.startsWith(pre)) _writeSeq.delete(k);
+  return doomed.length;
+}
+
 export function logout() {
   _userId = null;
   localStorage.removeItem("dt_currentUser");
@@ -331,6 +361,8 @@ export function getMigratedMark() {
 const store = {
   // 그 키의 최신 값이 폰에 못 적히고 메모리에만 있는가(#4) — 수신함 지우기(ack)를 미룰지 판단용
   isLocalStale(key) { return isLocalStale(key); },
+  unsentCount(uid) { return unsentCount(uid); },
+  clearLocalUserData(uid) { return clearLocalUserData(uid); },
 
   async get(key) {
     const uid = getCurrentUserId();

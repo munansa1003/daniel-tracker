@@ -137,10 +137,26 @@ export default function App() {
 
   // 이 기기의 푸시 구독을 해제한 뒤 로그아웃 — 공용 기기에서 이전 사용자 리마인더·성적표가
   // 계속 오는 것을 방지. 해제는 로그아웃 "이전"이어야 함(idToken·uid 필요). 실패해도 진행.
-  const handleLogout = () => {
-    disablePush().catch(() => {}).finally(() => {
-      signOutUser().catch(e => console.error("signOut error:", e)); // watchAuth가 signedout 전환
-    });
+  //
+  // 코드 검수 2026-12-17 #21: 로그아웃해도 이 폰에 몸 기록이 남았다. 이제
+  //  ① 못 올린 기록을 한 번 더 올려 보고(최대 8초) ② 그래도 남으면 사라진다고 묻고(취소 가능)
+  //  ③ 로그아웃이 끝난 뒤 이 기기의 내 기록(dt_<uid>_* 등)을 지운다. 서버 기록은 그대로다.
+  // #23: 각 단계에 시간 제한 — 서비스워커가 없는 브라우저에서 버튼이 멈추지 않는다.
+  const logoutBusy = useRef(false);
+  const handleLogout = async () => {
+    if (logoutBusy.current) return;
+    logoutBusy.current = true;
+    const uid = getCurrentUserId();
+    const within = (p, ms) => Promise.race([Promise.resolve().then(() => p).catch(() => {}), new Promise(r => setTimeout(r, ms))]);
+    try {
+      if (uid) await within(store.flushPendingSync?.(), 8000);
+      const left = uid ? (store.unsentCount?.(uid) || 0) : 0;
+      if (left > 0 && !window.confirm(`아직 서버에 못 올린 기록이 ${left}건 있어요.\n지금 로그아웃하면 이 기록은 사라져요.\n\n그래도 로그아웃할까요? (취소하고 인터넷에 연결되면 다시 해 보세요)`)) return;
+      await within(disablePush(), 6000);
+      try { await signOutUser(); } // watchAuth가 signedout 전환
+      catch (e) { console.error("signOut error:", e); return; } // 로그아웃 실패 — 기록은 지우지 않는다
+      if (uid) store.clearLocalUserData?.(uid);
+    } finally { logoutBusy.current = false; }
   };
 
   if (phase === "checking") return <><GlobalStyles /><div style={{ background: THEME.bg, color: THEME.sub, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>로딩 중...</div></>;
@@ -165,6 +181,13 @@ export default function App() {
 // 메인 앱
 function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [tab, setTab] = useState("home");
+  // 설정의 "Firestore 동기화" 줄(코드 검수 #22) — 화면이 그려질 때마다 대기열을 읽는다(작은 JSON 하나)
+  const syncStatus = (() => {
+    const n = store.unsentCount?.(user?.uid) || 0;
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    if (n > 0) return { ok: false, text: offline ? `오프라인 · 올릴 기록 ${n}건 대기` : `올릴 기록 ${n}건 대기 중` };
+    return offline ? { ok: false, text: "오프라인 · 대기 중인 기록 없음" } : { ok: true, text: "모두 올라감" };
+  })();
   const [date, setDate] = useState(today());
   const [meals, setMeals] = useState([]);
   const [exercises, setExercises] = useState([]);
@@ -946,6 +969,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       data = await r.json();
     } catch { return; }
     finally { if (force) setSyncingImports(false); }
+    // 코드 검수 2026-12-17 #19: 받아 오는 사이 계정이 바뀌었으면 여기서 멈춘다 — 예전에는 A 계정의
+    // 워치 기록이 B 계정 저장소에 적혔다(store.set은 "지금" 로그인한 계정에 쓴다).
+    const sameUser = () => getCurrentUserId() === uid;
+    if (!sameUser()) return;
     setImportInfo({
       cutover: data.cutover || null, log: Array.isArray(data.log) ? data.log : [], enabled: !!data.enabled,
       bodyCutover: data.bodyCutover || null, bodyLog: Array.isArray(data.bodyLog) ? data.bodyLog : [], bodyEnabled: !!data.bodyEnabled,
@@ -966,10 +993,12 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // 지우면 그 운동은 메모리에만 남았다가 앱을 닫을 때 사라진다(교차 검수 #131 G). 다음 확인 때 다시 받는다.
       let kept = true;
       for (const d of Object.keys(updatedDays)) {
+        if (!sameUser()) return; // #19
         const ok = await store.set(`day:${d}`, updatedDays[d]);
         if (ok === false && store.isLocalStale?.(`day:${d}`)) kept = false;
       }
       if (Object.keys(updatedDays).length > 0) setAllDays(prev => ({ ...prev, ...updatedDays }));
+      if (!sameUser()) return; // #19 — 남의 저장소에 못 적었으니 수신함도 지우지 않는다
       if (ackKeys.length && kept) {
         try {
           await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: ackKeys }) });
@@ -978,6 +1007,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     }
     // 체성분 초안 병합(별도 사서함·별도 저장 키) — 잠금·스윕은 순수 모듈(bodyDraft.js).
     // 항목이 없어도 스윕은 돈다: 다른 기기가 확정한 날짜의 잔존 초안(유령)을 재동기화마다 청소.
+    if (!sameUser()) return; // #19
     const bodyEntries = Array.isArray(data.bodyEntries) ? data.bodyEntries : [];
     const curDrafts = local["body-drafts"] || {};
     const curLog = Array.isArray(local["bodylog"]) ? local["bodylog"] : [];
@@ -992,7 +1022,9 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       let bodyKept = true; // 위 운동과 같은 규칙(#131 G)
       const keep = (ok, key) => { if (ok === false && store.isLocalStale?.(key)) bodyKept = false; };
       if (ac.changed) { setBodyLog(ac.bodyLog); keep(await store.set("bodylog", ac.bodyLog), "bodylog"); }
+      if (!sameUser()) return; // #19
       if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); keep(await store.set("body-drafts", ac.drafts), "body-drafts"); }
+      if (!sameUser()) return; // #19
       if (bd.ackKeys.length && bodyKept) {
         try {
           await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", bodyKeys: bd.ackKeys }) });
@@ -1929,9 +1961,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>Firestore 동기화</div>
-                <div style={{ fontSize: 10, color: "#d4af37", marginTop: 2 }}>실시간 · 정상</div>
+                {/* 코드 검수 #22: 예전엔 늘 "실시간 · 정상"이라고 적혀 있었다 — 실제 대기 건수로 보여 준다 */}
+                <div style={{ fontSize: 10, color: syncStatus.ok ? "#d4af37" : "#c98a5b", marginTop: 2 }}>{syncStatus.text}</div>
               </div>
-              <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#d4af37" }} />
+              <div style={{ width: 8, height: 8, borderRadius: "50%", background: syncStatus.ok ? "#d4af37" : "#c98a5b" }} />
             </div>
             <div {...pressable(exportJson)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>

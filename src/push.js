@@ -4,6 +4,7 @@
 // 경로 B: 요청마다 Firebase ID 토큰을 동봉 — 서버가 uid 사칭(타인 구독 덮어쓰기)을 차단.
 import { getCurrentUserId } from "./store.js";
 import { getIdToken } from "./auth.js";
+import { swReady } from "./pushStatus.js";
 
 const VAPID_PUBLIC = import.meta.env.VITE_VAPID_PUBLIC_KEY;
 
@@ -39,7 +40,8 @@ export async function enablePush({ state, reminders }) {
   if (!pushConfigured()) return false;
   const uid = getCurrentUserId();
   if (!uid) return false;
-  const reg = await navigator.serviceWorker.ready;
+  const reg = await swReady(10000);
+  if (!reg) return false; // 서비스워커가 준비되지 않음 — 끝없이 기다리지 않고 실패로 알린다(#23)
   let sub = await reg.pushManager.getSubscription();
   if (!sub) {
     sub = await reg.pushManager.subscribe({
@@ -66,7 +68,8 @@ export async function syncPushState({ state, reminders }) {
   const uid = getCurrentUserId();
   if (!uid) return;
   try {
-    const reg = await navigator.serviceWorker.ready;
+    const reg = await swReady(4000);
+    if (!reg) return;
     const sub = await reg.pushManager.getSubscription();
     if (!sub) return;
     await post({ uid, subscription: sub.toJSON(), state, reminders });
@@ -74,10 +77,13 @@ export async function syncPushState({ state, reminders }) {
 }
 
 // 구독 해제 + 서버에서 제거.
+// 코드 검수 2026-12-17 #23: 서비스워커가 없는 브라우저(등록 실패·사생활 모드 등)에서는
+// serviceWorker.ready 가 영원히 안 끝나서 로그아웃 버튼이 멈췄다. 기다림에 끝을 둔다(swReady).
 export async function disablePush() {
   const uid = getCurrentUserId();
   try {
-    const reg = await navigator.serviceWorker.ready;
+    const reg = await swReady(4000);
+    if (!reg) throw new Error("no service worker");
     const sub = await reg.pushManager.getSubscription();
     if (sub) await sub.unsubscribe();
   } catch { /* 무시 */ }

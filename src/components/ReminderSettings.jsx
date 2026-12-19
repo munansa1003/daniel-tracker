@@ -64,8 +64,8 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
   };
   const test = () => {
     if (perm !== "granted") return;
-    if (onTest) { Promise.resolve().then(() => onTest("Daniel Body Plan", "테스트 알림이에요 🔔")).catch(() => {}); return; }
-    try { new window.Notification("Daniel Body Plan", { body: "테스트 알림이에요 🔔" }); } catch { /* ignore */ }
+    if (onTest) { Promise.resolve().then(() => onTest("Body Plan", "테스트 알림이에요 🔔")).catch(() => {}); return; }
+    try { new window.Notification("Body Plan", { body: "테스트 알림이에요 🔔" }); } catch { /* ignore */ }
   };
   const toggle = (k) => onChange({ ...cur, [k]: !cur[k] });
 

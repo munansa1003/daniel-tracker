@@ -4,6 +4,7 @@
 import { checkOrigin, rateLimit } from "./_lib/security.js";
 import { kvConfigured } from "./_lib/kv.js";
 import { verifyIdToken } from "./_lib/verify-auth.js";
+import { isMember } from "./_lib/membership.js";
 import { putShare, ttlHoursOf, MAX_PKG_BYTES, TTL_OPTIONS, getShare, revokeShare, isValidToken } from "./_lib/share-store.js";
 
 export default async function handler(req, res) {
@@ -22,6 +23,10 @@ export default async function handler(req, res) {
   // 본인 확인 — 남의 토큰으로 발급/저장 불가
   const uid = await verifyIdToken(idToken);
   if (!uid) return res.status(401).json({ error: "auth required" });
+  // 초대받은 계정만 (코드 검수 #20) — 확실히 멤버가 아닐 때만 막는다(확인 실패는 통과, membership.js 참고)
+  if ((await isMember(uid, idToken)) === false) {
+    return res.status(403).json({ error: "not a member", code: "not_member" });
+  }
 
   if (typeof pkg !== "string" || pkg.length < 50) {
     return res.status(400).json({ error: "pkg required" });
