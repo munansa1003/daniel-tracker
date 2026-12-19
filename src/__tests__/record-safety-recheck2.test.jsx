@@ -303,3 +303,16 @@ describe("#131 Codex 재확인", () => {
     expect(setDocMock.mock.calls.at(-1)[1].value).toEqual([{ date: "2026-12-15", weight: 71 }, { date: "2026-12-16", weight: 70.2 }]);
   });
 });
+
+import { addTombstone } from "../syncQueue.js";
+describe("#131 재확인 P2", () => {
+  it("이 기기에서 지운 체성분(흔적 있음)은 낡은 폰 값에 남아 있어도 재전송이 되살리지 않는다", async () => {
+    localStorage.setItem("dt_t1_bodylog", JSON.stringify([{ date: "2026-12-15", weight: 70 }, { date: "2026-12-16", weight: 70.2 }]));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["bodylog"]));
+    localStorage.setItem("dt_pendingSync_t1", JSON.stringify(["bodylog"]));
+    addTombstone("t1", "bodylog", "2026-12-16");
+    remoteIs([{ date: "2026-12-15", weight: 71 }]);
+    await store.flushPendingSync();
+    expect(setDocMock.mock.calls.at(-1)[1].value).toEqual([{ date: "2026-12-15", weight: 71 }]);
+  });
+});
