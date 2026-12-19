@@ -6,8 +6,14 @@
 
 const qKey = (uid) => "dt_pendingSync_" + uid;
 
-export function getPending(uid) {
-  if (!uid) return [];
+// 폰이 꽉 차 대기열조차 못 적은 키 — 이번 세션 메모리에 둔다(교차 검수 #131 재검수 2차 2).
+// 예전에는 대기열 쓰기 실패를 조용히 넘겨, 서버 저장까지 실패하면 "보낼 것 없음 = 안전"으로 보여
+// 수신함 원본을 지웠다. 메모리 대기분은 같은 세션의 재전송·안전 판단에 그대로 잡힌다.
+const _memPending = new Map(); // uid → Set<key>
+const memSet = (uid) => { let s = _memPending.get(uid); if (!s) { s = new Set(); _memPending.set(uid, s); } return s; };
+export function _resetPendingMemoryForTests() { _memPending.clear(); }
+
+function readDiskPending(uid) {
   try {
     const raw = localStorage.getItem(qKey(uid));
     const arr = raw ? JSON.parse(raw) : [];
@@ -17,21 +23,31 @@ export function getPending(uid) {
   }
 }
 
+export function getPending(uid) {
+  if (!uid) return [];
+  const list = readDiskPending(uid);
+  const mem = _memPending.get(uid);
+  if (mem) for (const k of mem) if (!list.includes(k)) list.push(k);
+  return list;
+}
+
 export function addPending(uid, key) {
   if (!uid || !key) return;
   try {
-    const list = getPending(uid);
+    const list = readDiskPending(uid);
     if (!list.includes(key)) {
       list.push(key);
       localStorage.setItem(qKey(uid), JSON.stringify(list));
     }
-  } catch {}
+    _memPending.get(uid)?.delete(key);
+  } catch { memSet(uid).add(key); }
 }
 
 export function removePending(uid, key) {
   if (!uid) return;
+  _memPending.get(uid)?.delete(key);
   try {
-    const list = getPending(uid);
+    const list = readDiskPending(uid);
     const next = list.filter((k) => k !== key);
     if (next.length !== list.length) localStorage.setItem(qKey(uid), JSON.stringify(next));
   } catch {}
