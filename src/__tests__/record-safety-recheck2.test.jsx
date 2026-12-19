@@ -137,3 +137,40 @@ describe("2차 2 — 폰이 꽉 차 대기열도 못 적고 서버도 실패하�
     expect(store.isDurable("day:2026-12-17")).toBe(true);
   });
 });
+
+describe("#131 재검수 4차", () => {
+  it("1 전체 조회가 실패해 폰 값을 돌려준 뒤에는 표시를 풀지 않는다 → 온라인 저장도 합친다", async () => {
+    const A = { n: "밥", ts: 1 }, B = { n: "국", ts: 2 }, C = { n: "김치", ts: 3 };
+    localStorage.setItem("dt_t1_day:2026-12-17", JSON.stringify({ meals: [A] }));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["day:2026-12-17"]));
+    getDocMock.mockRejectedValueOnce(new Error("offline"));
+    await store.set("day:2026-12-17", { meals: [A, C] }); // 오프라인
+    getDocsMock.mockRejectedValueOnce(new Error("offline"));
+    const all = await store.getAllData();
+    store.settleRebase(Object.keys(all));
+    remoteIs({ meals: [A, B] });
+    await store.set("day:2026-12-17", { meals: [A, C] }); // 온라인
+    expect(setDocMock.mock.calls.at(-1)[1].value.meals).toEqual([A, C, B]);
+  });
+
+  it("2 서버에 이름·시각이 같은 항목이 둘이면 둘 다 남긴다", () => {
+    const rice = { n: "밥", ts: 5 };
+    const out = mergeDayRecords({ meals: [rice, { n: "김치", ts: 9 }] }, { meals: [rice, rice] });
+    expect(out.meals.filter((m) => m.n === "밥")).toHaveLength(2);
+  });
+
+  it("3 낡은 폰 값을 조회가 서버 값으로 바꾼 직후(화면 갱신 전) 저장도 합친다", async () => {
+    const A = { n: "밥", ts: 1 }, B = { n: "국", ts: 2 }, C = { n: "김치", ts: 3 };
+    localStorage.setItem("dt_t1_day:2026-12-17", JSON.stringify({ meals: [A] }));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["day:2026-12-17"]));
+    getDocsMock.mockResolvedValueOnce(docs({ "day:2026-12-17": { meals: [A, B] } }));
+    const all = await store.getAllData();
+    remoteIs({ meals: [A, B] });
+    await store.set("day:2026-12-17", { meals: [A, C] }); // 화면은 아직 [A]
+    expect(setDocMock.mock.calls.at(-1)[1].value.meals).toEqual([A, C, B]);
+    store.settleRebase(Object.keys(all)); // 화면 갱신 뒤
+    getDocMock.mockClear();
+    await store.set("day:2026-12-17", { meals: [A, B, C] });
+    expect(getDocMock).not.toHaveBeenCalled();
+  });
+});
