@@ -14,6 +14,7 @@ import { today, nowHour, isCompletedDay, calcTargets, sortByHour, periodOf, TIME
 import { estimateTDEE } from "./adaptiveTDEE.js";
 import { pendingReminders } from "./reminders.js";
 import { pushConfigured, enablePush, disablePush, syncPushState } from "./push.js";
+import { createPushSyncGate } from "./pushSyncGate.js";
 import { hasPushSubscription, showTestNotification } from "./pushStatus.js";
 import { isExcludedDate, activeEvents, eventsForDate, typeMeta } from "./healthEvents.js";
 import { buildBackup, validateBackup, summarizeBackup } from "./backup.js";
@@ -582,14 +583,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 어제 전체 복사 — 각 항목의 어제 원래 시간 유지
   const copyAllMealsFromYesterday = () => {
     const fallback = parseInt(mealHour) || nowHour();
-    const newMeals = yesterdayData.meals.map(m => ({ ...m, ts: Date.now(), hour: m.hour ?? fallback }));
+    // 한꺼번에 넣는 항목은 시각(ts)을 1씩 다르게 — 같은 이름·같은 시각이면 동기화 합치기가 한 항목으로 본다(#131 재검수 4차 2)
+    const newMeals = yesterdayData.meals.map((m, i) => ({ ...m, ts: Date.now() + i, hour: m.hour ?? fallback }));
     const nm = sortByHour([...meals, ...newMeals]);
     setMeals(nm); saveDay(date, nm, exercises);
   };
 
   const copyAllExFromYesterday = () => {
     const fallback = parseInt(exHour) || nowHour();
-    const newEx = yesterdayData.exercises.map(e => ({ ...asManualCopy(e), ts: Date.now(), hour: e.hour ?? fallback }));
+    const newEx = yesterdayData.exercises.map((e, i) => ({ ...asManualCopy(e), ts: Date.now() + i, hour: e.hour ?? fallback }));
     const ne = sortByHour([...exercises, ...newEx]);
     setExercises(ne); saveDay(date, meals, ne);
   };
@@ -606,7 +608,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
   const addMealsBatch = (items, preserveTime) => {
     const fallback = parseInt(mealHour) || nowHour();
-    const add = items.map(({ _idx, ...m }) => ({ ...m, ts: Date.now(), hour: preserveTime ? (m.hour ?? fallback) : fallback }));
+    const add = items.map(({ _idx, ...m }, i) => ({ ...m, ts: Date.now() + i, hour: preserveTime ? (m.hour ?? fallback) : fallback }));
     const dup = copyDupCount(meals, items, "diet");
     const nm = sortByHour([...meals, ...add]);
     setMeals(nm); saveDay(date, nm, exercises);
@@ -614,7 +616,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
   const addExBatch = (items, preserveTime) => {
     const fallback = parseInt(exHour) || nowHour();
-    const add = items.map(({ _idx, ...e }) => ({ ...asManualCopy(e), ts: Date.now(), hour: preserveTime ? (e.hour ?? fallback) : fallback }));
+    const add = items.map(({ _idx, ...e }, i) => ({ ...asManualCopy(e), ts: Date.now() + i, hour: preserveTime ? (e.hour ?? fallback) : fallback }));
     const dup = copyDupCount(exercises, items, "exercise");
     const ne = sortByHour([...exercises, ...add]);
     setExercises(ne); saveDay(date, meals, ne);
@@ -986,12 +988,14 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 내용이 같으면 다시 보내지 않는다 — pushState 는 기록을 고칠 때마다 새 객체라, 예전에는 알림과 상관없는
   // 음식 한 줄을 고쳐도 서버로 보냈다(코드 검수 — 알림 상태 중복 전송). 앱을 켠 뒤 첫 번은 늘 보낸다
   // (구독 정보 재등록 목적, push.js syncPushState 주석).
-  const lastPushSync = useRef(null);
-  const pushSigNow = useRef(null);
   // 실패한 알림 상태는 온라인 복귀·화면 복귀 때 다시 보낸다 — 예전에는 다음 기록이 생겨야 다시 보내,
   // 오프라인에서 그날 마지막 기록을 하면 밤 8시에 잘못된 알림이 갈 수 있었다(#134 재검수 2차 12).
-  // 보낸 내용이 같으면 아래 비교가 막으므로 성공한 뒤에는 다시 보내지 않는다.
+  // 보낸 내용이 같으면 문지기가 막으므로 성공한 뒤에는 다시 보내지 않는다.
+  // 보내기에 **성공했을 때만** "보낸 내용"으로 기억한다(#134 교차 검수 1), 늦게 끝난 옛 전송은 지금 내용으로
+  // 다시 보낸다(#134 재검수 3차 10·4차 4 — src/pushSyncGate.js).
   const [pushRetry, setPushRetry] = useState(0);
+  const pushGate = useRef(null);
+  if (!pushGate.current) pushGate.current = createPushSyncGate({ send: (p) => syncPushState(p), retry: () => setPushRetry((n) => n + 1) });
   useEffect(() => {
     const retry = () => { if (document.visibilityState !== "hidden") setPushRetry((n) => n + 1); };
     window.addEventListener("online", retry);
@@ -999,20 +1003,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     return () => { window.removeEventListener("online", retry); document.removeEventListener("visibilitychange", retry); };
   }, []);
   useEffect(() => {
-    const sig = JSON.stringify([pushState, goals.reminders || null]);
-    if (sig === lastPushSync.current) return;
-    // 보내기에 **성공했을 때만** 기억한다 — 먼저 적어 두면 첫 전송이 실패한 내용은 앱을 다시 켤 때까지
-    // 안 보내, 기록했는데도 밤 8시 "아직 기록 전" 알림이 올 수 있었다(#134 교차 검수 1)
-    pushSigNow.current = sig;
-    Promise.resolve(syncPushState({ state: pushState, reminders: goals.reminders }))
-      .then((ok) => {
-        if (ok !== true) return;
-        lastPushSync.current = sig;
-        // 늦게 끝난 옛 전송이 "보낸 내용"을 덮었으면 지금 내용을 다시 보낸다 — 켬→끔(느림)→켬에서
-        // 화면은 켜짐인데 서버는 꺼짐으로 남을 수 있었다(#134 재검수 3차 10)
-        if (pushSigNow.current !== sig) setPushRetry((n) => n + 1);
-      })
-      .catch(() => {});
+    pushGate.current.update(JSON.stringify([pushState, goals.reminders || null]), { state: pushState, reminders: goals.reminders });
   }, [pushState, goals.reminders, pushRetry]);
 
   // ── 워치 자동 가져오기(사서함): pull → 기존 saveDay 경로로 병합 → ack ──
