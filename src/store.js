@@ -477,7 +477,10 @@ const store = {
   settleRebase(keys) {
     const uid = getCurrentUserId();
     if (!uid) return;
-    for (const k of keys || []) if (_serverKeysSeen.has(uid + "|" + k)) clearRebase(uid, k);
+    // 아직 못 보낸 저장이 있는 키는 풀지 않는다 — 그 저장은 화면 갱신 전 값으로 만든 것일 수 있어, 재전송도 서버와
+    // 합쳐야 한다(#131 재검수 5차 3)
+    const pending = new Set(getPending(uid));
+    for (const k of keys || []) if (_serverKeysSeen.has(uid + "|" + k) && !pending.has(k)) clearRebase(uid, k);
     _serverKeysSeen.clear();
   },
 
@@ -704,7 +707,9 @@ const store = {
           _serverKeysSeen.add(uid + "|" + d.id);
           // 낡은 폰 값은 여기서 서버 값으로 바뀌지만 화면은 아직 옛 값이다 — 화면 갱신 전의 저장도 합치도록
           // 옛 바탕 표시를 걸어 두고, 화면 갱신 뒤 settleRebase 가 함께 푼다(#131 재검수 4차 3)
-          if (isStaleOnDisk(uid, d.id) && needsRebaseMerge(d.id)) markRebase(uid, d.id);
+          // 이번 세션 메모리 값이 있는 키(staleOld 아님)는 화면이 최신이라 걸지 않는다 — 걸면 이 기기에서 지운 항목이
+          // 서버 값으로 되살아났다(#131 재검수 5차 1)
+          if (staleOld && needsRebaseMerge(d.id)) markRebase(uid, d.id);
           if (staleOld) { removePending(uid, d.id); clearReplace(uid, d.id); }
           if (!staleOld && pending.has(d.id) && localNow[d.id] !== undefined) {
             // 집합 키(체성분·초안)는 폰 값만 쓰면 다른 기기에서 적은 날이 빠지고, 다음 저장 때 서버에서도
