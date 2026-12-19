@@ -3,7 +3,7 @@
    즉 이 코드는 앱의 서비스워커 전역(self)에서 실행된다. */
 
 self.addEventListener("push", (event) => {
-  let data = { title: "Daniel Body Plan", body: "", tab: "home" };
+  let data = { title: "Body Plan", body: "", tab: "home" };
   try {
     if (event.data) data = { ...data, ...event.data.json() };
   } catch (e) {

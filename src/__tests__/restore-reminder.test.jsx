@@ -70,7 +70,7 @@ describe("#8 알림 설정 — 끈 뒤 다시 켤 수 있다", () => {
     const onTest = vi.fn(async () => true);
     const div = await mount({ checkSubscribed: async () => true, onTest });
     await act(async () => { btn(div, "테스트").click(); });
-    expect(onTest).toHaveBeenCalledWith("Daniel Body Plan", "테스트 알림이에요 🔔");
+    expect(onTest).toHaveBeenCalledWith("Body Plan", "테스트 알림이에요 🔔");
   });
 });
 

@@ -89,6 +89,8 @@ beforeEach(() => {
       return null;
     },
   }));
+  // 멤버 확인(코드 검수 #20)은 Firestore를 부르므로 여기서는 "멤버"로 고정 — 막는 동작은 before-users 시험에서 본다
+  vi.doMock("../../api/_lib/membership.js", () => ({ isMember: async () => true }));
   vi.doMock("../../api/_lib/verify-auth.js", () => ({
     verifyIdToken: async (t) => (t === "good-token" ? "uid-1" : t === "other-token" ? "uid-2" : null),
   }));

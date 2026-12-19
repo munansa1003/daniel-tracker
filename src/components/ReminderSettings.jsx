@@ -52,6 +52,9 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
         // 영영 안 오는 침묵 실패가 됨 — 명시적으로 알린다
         if (!ok && window.Notification.permission === "granted") {
           setSubError("알림 서버 등록에 실패했어요 — 잠시 후 '알림 끄기' 후 다시 켜주세요");
+        } else if (!ok && window.Notification.permission === "default") {
+          // 서비스워커가 준비되지 않아 켜기가 시간 초과로 끝난 경우 등 — 예전에는 아무 말이 없었다(#135 검수 7)
+          setSubError("알림을 켜지 못했어요 — 앱을 새로 고친 뒤 다시 시도해 주세요");
         }
       } else {
         setPerm(await window.Notification.requestPermission());
@@ -70,8 +73,8 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
   };
   const test = () => {
     if (perm !== "granted") return;
-    if (onTest) { Promise.resolve().then(() => onTest("Daniel Body Plan", "테스트 알림이에요 🔔")).catch(() => {}); return; }
-    try { new window.Notification("Daniel Body Plan", { body: "테스트 알림이에요 🔔" }); } catch { /* ignore */ }
+    if (onTest) { Promise.resolve().then(() => onTest("Body Plan", "테스트 알림이에요 🔔")).catch(() => {}); return; }
+    try { new window.Notification("Body Plan", { body: "테스트 알림이에요 🔔" }); } catch { /* ignore */ }
   };
   const toggle = (k) => onChange({ ...cur, [k]: !cur[k] });
 

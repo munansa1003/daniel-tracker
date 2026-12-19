@@ -979,7 +979,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       { name: "GymHero", pct: 100 },
       { name: "FitTracker", pct: 86 },
       { name: "HealthyDan", pct: 83 },
-      { name: "나 (Daniel)", pct, me: true },
+      { name: user?.name ? `나 (${user.name})` : "나", pct, me: true }, // #22 — 이름 고정 대신 프로필 이름
     ].sort((a, b) => b.pct - a.pct);
 
     // 나의 위치 (벤치마크) — 참고 데이터·구간 규칙 그대로
@@ -1022,7 +1022,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
           <span style={{ color: pct >= 70 ? UI.gold : UI.text, fontWeight: 600 }}>{pct}% ({pHits}/{recorded}일)</span>
         </div>
         <div style={{ height: 12, background: UI.chip, borderRadius: 6, overflow: "hidden", marginTop: 8 }}><div style={{ width: pct + "%", height: "100%", background: UI.gold, borderRadius: 6, transition: `width 300ms ${UI.ease}` }} /></div>
-        <div style={{ fontSize: UI.fs.sm, color: UI.sub, margin: "16px 0 4px" }}>리더보드</div>
+        <div style={{ fontSize: UI.fs.sm, color: UI.sub, margin: "16px 0 4px" }}>리더보드 · 예시</div>
         {board.map((u, i) => (
           <div key={u.name} style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 44, ...NUM }}>
             {numDot(i + 1, i === 0)}
@@ -1085,7 +1085,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
         <div style={{ textAlign: "center", padding: 32, color: UI.muted, fontSize: UI.fs.md, lineHeight: 1.6 }}>체성분 기록이 있으면<br/>나의 위치를 확인할 수 있습니다.</div>
       )}
 
-      <div style={{ textAlign: "center", fontSize: UI.fs.xs, color: UI.muted, marginTop: 16, lineHeight: 1.6 }}>벤치마크는 표준 참고 데이터 기준입니다.<br/>챌린지 리더보드는 데모 데이터입니다.</div>
+      <div style={{ textAlign: "center", fontSize: UI.fs.xs, color: UI.muted, marginTop: 16, lineHeight: 1.6 }}>벤치마크는 성인 남성 표준 참고 데이터 기준입니다(성별 설정이 아직 없어요).<br/>챌린지 리더보드는 데모 데이터입니다.</div>
     </>);
   })();
 

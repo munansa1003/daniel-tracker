@@ -281,6 +281,7 @@ function mergeWithRemote(uid, key, local, remote) {
 }
 
 function writeLocalMirror(uid, key, value, { quiet = false } = {}) {
+  if (_clearedUids.has(uid)) return false; // 로그아웃하며 지운 계정 — 다시 적지 않는다(#135 검수 2)
   try {
     localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(value));
     _memOverlay.delete(seqKey(uid, key));
@@ -304,7 +305,7 @@ export function isDurable(key, uid = getCurrentUserId()) {
   return !(isLocalStale(key, uid) && getPending(uid).includes(key));
 }
 // 시험 전용 — 메모리 덧씌움·순번 비우기
-export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
+export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); _clearedUids.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
 // 폰 값(JSON 문자열) 대신 쓸 덧씌움 값 — 없으면 undefined
 function overlayOf(uid, key) {
   const k = seqKey(uid, key);
@@ -315,6 +316,7 @@ let _userId = null;
 
 export function setUserId(id) {
   _userId = id;
+  _clearedUids.delete(id);
   localStorage.setItem("dt_currentUser", id);
 }
 
@@ -323,6 +325,56 @@ export function getCurrentUserId() {
   const saved = localStorage.getItem("dt_currentUser");
   if (saved) { _userId = saved; return saved; }
   return null;
+}
+
+/* 로그아웃할 때 이 기기에 남은 내 기록 지우기 (코드 검수 2026-12-17 #21) — 예전에는 로그아웃해도
+   폰 저장소(dt_<uid>_*)에 몸 기록이 그대로 남아, 같은 폰을 다른 사람이 쓰면 개발 도구로 읽을 수 있었다.
+   사용자가 "로그아웃"을 직접 누른 경우에만 부른다(토큰 만료 같은 자동 로그아웃에서는 안 지운다 —
+   오프라인 기록이 사라질 수 있어서). 공용 음식·운동 캐시(dt_shared_*)는 개인 기록이 아니라 남긴다. */
+// 서버에 아직 못 올린 키 수 = 재전송 목록. 폰에만 못 적고 서버에는 간 값(메모리 덧씌움만 있음)은 세지 않는다
+// — 세면 로그아웃 때 "못 올린 기록"이라는 잘못된 경고가 떴다(#135 교차 검수 6).
+export function unsentCount(uid = getCurrentUserId()) {
+  if (!uid) return 0;
+  return getPending(uid).length;
+}
+// 못 올린 기록의 "지문" — 키마다 그 키의 쓰기 순번. 로그아웃 확인 뒤에 새로 적힌 것이 있는지 건수가 아니라
+// 이것으로 비교한다(#135 재검수 2차 17: 하나가 올라가고 새 하나가 생기면 건수는 같아 새 기록이 지워졌다).
+export function unsentSnapshot(uid = getCurrentUserId()) {
+  if (!uid) return {};
+  const out = {};
+  for (const k of getPending(uid)) out[k] = currentWriteSeq(uid, k);
+  return out;
+}
+// before 뒤에 새로 생긴(또는 다시 적힌) 못 올린 기록이 있는가. 올라가서 빠진 것은 상관없다.
+export function hasNewUnsent(before, uid = getCurrentUserId()) {
+  const now = unsentSnapshot(uid);
+  return Object.entries(now).some(([k, seq]) => !(k in (before || {})) || before[k] !== seq);
+}
+
+// 로그아웃하며 지운 계정 — 늦게 도착한 서버 조회·재전송 응답이 지운 기록을 폰에 다시 적지 않게 막는다
+// (#135 교차 검수 2). 그 계정으로 다시 로그인하면(setUserId) 풀린다.
+const _clearedUids = new Set();
+
+export function clearLocalUserData(uid) {
+  if (!uid) return 0;
+  const exact = new Set(["dt_pendingSync_" + uid, "dt_tombstones_" + uid, "dt_migrated_" + uid, "dt_tdeeSnooze_" + uid, "dt_stale_" + uid, "dt_replace_" + uid, "dt_replaceKnown_" + uid, "dt_rebase_" + uid]);
+  _clearedUids.add(uid);
+  const prefix = "dt_" + uid + "_";
+  const doomed = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith(prefix) || exact.has(k))) doomed.push(k);
+    }
+    for (const k of doomed) localStorage.removeItem(k);
+  } catch { /* 저장소 접근 불가 — 지울 것도 없음 */ }
+  const pre = uid + "|";
+  for (const k of [..._memOverlay.keys()]) if (k.startsWith(pre)) _memOverlay.delete(k);
+  for (const k of [..._writeSeq.keys()]) if (k.startsWith(pre)) _writeSeq.delete(k);
+  for (const k of [..._memRebase]) if (k.startsWith(pre)) _memRebase.delete(k);
+  for (const k of [..._rebaseSent.keys()]) if (k.startsWith(pre)) _rebaseSent.delete(k);
+  for (const k of getPending(uid)) removePending(uid, k); // 메모리 대기분까지
+  return doomed.length;
 }
 
 export function logout() {
@@ -523,6 +575,10 @@ const store = {
   // 그 키의 최신 값이 폰에 못 적히고 메모리에만 있는가(#4) — 수신함 지우기(ack)를 미룰지 판단용
   isLocalStale(key) { return isLocalStale(key); },
   isDurable(key) { return isDurable(key); },
+  unsentCount(uid) { return unsentCount(uid); },
+  unsentSnapshot(uid) { return unsentSnapshot(uid); },
+  hasNewUnsent(before, uid) { return hasNewUnsent(before, uid); },
+  clearLocalUserData(uid) { return clearLocalUserData(uid); },
   // 화면이 전체 조회 값을 받은 **뒤에** 부른다 — 그때부터 그 키의 저장은 평소처럼(합치지 않고) 보낸다.
   // 예전에는 전체 조회 안에서 지워, 화면 갱신 전의 저장이 서버 항목을 지웠다(#131 재검수 3차 3).
   // 서버 조회가 **성공해서** 받은 키만 푼다 — 조회가 실패해 폰 값을 대신 돌려준 때도 풀면, 온라인이 된 뒤

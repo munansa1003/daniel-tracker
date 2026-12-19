@@ -139,15 +139,53 @@ export default function App() {
 
   // 이 기기의 푸시 구독을 해제한 뒤 로그아웃 — 공용 기기에서 이전 사용자 리마인더·성적표가
   // 계속 오는 것을 방지. 해제는 로그아웃 "이전"이어야 함(idToken·uid 필요). 실패해도 진행.
-  const handleLogout = () => {
-    disablePush().catch(() => {}).finally(() => {
-      signOutUser().catch(e => console.error("signOut error:", e)); // watchAuth가 signedout 전환
-    });
+  //
+  // 코드 검수 2026-12-17 #21: 로그아웃해도 이 폰에 몸 기록이 남았다. 이제
+  //  ① 못 올린 기록을 한 번 더 올려 보고(최대 8초) ② 그래도 남으면 사라진다고 묻고(취소 가능)
+  //  ③ 로그아웃이 끝난 뒤 이 기기의 내 기록(dt_<uid>_* 등)을 지운다. 서버 기록은 그대로다.
+  // #23: 각 단계에 시간 제한 — 서비스워커가 없는 브라우저에서 버튼이 멈추지 않는다.
+  // #135 교차 검수 1·4: 로그아웃을 기다리는 동안 화면을 덮어 새 기록을 못 적게 하고(기다리는 사이 적은 기록이
+  // 경고 없이 지워졌다), 그래도 늘어난 대기분이 있으면 지우지 않는다. 기다리는 사이 계정이 바뀌면 멈춘다.
+  const logoutBusy = useRef(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const handleLogout = async () => {
+    if (logoutBusy.current) return;
+    logoutBusy.current = true;
+    setLoggingOut(true);
+    const uid = getCurrentUserId();
+    const within = (p, ms) => Promise.race([Promise.resolve().then(() => p).catch(() => {}), new Promise(r => setTimeout(r, ms))]);
+    try {
+      if (uid) await within(store.flushPendingSync?.(), 8000);
+      // 기다리는 사이 다른 계정으로 바뀌었으면 멈춘다 — 알림 해제보다 **먼저** 본다(#135 재검수 2차 16:
+      // 늦게 보면 새 계정의 알림 구독을 꺼 버렸다)
+      if (getCurrentUserId() !== uid) return;
+      const left = uid ? (store.unsentCount?.(uid) || 0) : 0;
+      const seen = uid ? (store.unsentSnapshot?.(uid) || {}) : {};
+      if (left > 0 && !window.confirm(`아직 서버에 못 올린 기록이 ${left}건 있어요.\n지금 로그아웃하면 이 기록은 사라져요.\n\n그래도 로그아웃할까요? (취소하고 인터넷에 연결되면 다시 해 보세요)`)) return;
+      if (getCurrentUserId() !== uid) return;
+      await within(disablePush(uid), 6000); // 기다리는 사이 계정이 바뀌면 해제하지 않는다(#135 재검수 3차 12)
+      if (getCurrentUserId() !== uid) return; // 기다리는 사이 다른 계정으로 바뀜 — 그 계정을 로그아웃시키지 않는다
+      try { await signOutUser(); } // watchAuth가 signedout 전환
+      catch (e) { console.error("signOut error:", e); return; } // 로그아웃 실패 — 기록은 지우지 않는다
+      // 확인한 뒤에 새로 생긴 못 올린 기록(자동 수신 등)이 있으면 지우지 않고 알린다 — 사용자가 동의한 건
+      // 그때 본 기록이다. 건수가 아니라 기록마다 비교한다(#135 재검수 2차 17).
+      if (!uid) return;
+      if (store.hasNewUnsent ? store.hasNewUnsent(seen, uid) : (store.unsentCount?.(uid) || 0) > left) {
+        try { window.alert("로그아웃하는 동안 새 기록이 생겨, 이 기기의 기록은 지우지 않았어요.\n같은 계정으로 다시 로그인하면 이어서 올라가요."); } catch { /* 알림 창 없음 */ }
+        return;
+      }
+      store.clearLocalUserData?.(uid);
+    } finally { logoutBusy.current = false; setLoggingOut(false); }
   };
+  const logoutCover = loggingOut && (
+    // 키보드로도 뒤 화면을 못 누르게 — 덮개가 포커스를 갖고 키 입력을 막는다(#135 재검수 2차 18)
+    <div role="alertdialog" aria-modal="true" aria-label="로그아웃 중" tabIndex={-1} ref={(el) => { if (el && document.activeElement !== el) el.focus(); }}
+      onKeyDown={(e) => { e.preventDefault(); e.stopPropagation(); }} style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", color: THEME.text, fontSize: 14 }}>로그아웃하는 중…</div>
+  );
 
   if (phase === "checking") return <><GlobalStyles /><div style={{ background: THEME.bg, color: THEME.sub, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>로딩 중...</div></>;
   if (phase === "signedout") return <><GlobalStyles /><LoginScreen onGoogle={signInWithGoogle} externalError={loginError} /></>;
-  if (phase === "invite") return <><GlobalStyles /><InviteGate email={account?.email} onSubmit={handleInvite} onSignOut={handleLogout} /></>;
+  if (phase === "invite") return <><GlobalStyles /><InviteGate email={account?.email} onSubmit={handleInvite} onSignOut={handleLogout} />{logoutCover}</>;
   if (phase === "onboarding") return <><GlobalStyles />
     <div style={{ background: THEME.bg, minHeight: "100vh", maxWidth: 480, margin: "0 auto", padding: "26px 24px 60px" }}>
       {/* 로그인·초대 화면과 공통 모티프 (G+C 확정안) — 좌상단 브랜드 도트 */}
@@ -161,12 +199,19 @@ export default function App() {
   const user = { ...profile, uid: account?.uid, email: account?.email, isOwner: isOwnerEmail(account?.email) };
   // profile은 저장된 원본(name·height·age·targetFat) — user와 달리 uid·email이 섞이지 않는다.
   // 백업 파일은 클라우드·메일로 옮겨지므로 계정 식별자가 실리면 안 된다(감사 R-07·R-43).
-  return <><GlobalStyles /><MainApp user={user} profile={profile} onProfileRestore={setProfile} onLogout={handleLogout} /></>;
+  return <><GlobalStyles /><MainApp user={user} profile={profile} onProfileRestore={setProfile} onLogout={handleLogout} />{logoutCover}</>;
 }
 
 // 메인 앱
 function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [tab, setTab] = useState("home");
+  // 설정의 "Firestore 동기화" 줄(코드 검수 #22) — 화면이 그려질 때마다 대기열을 읽는다(작은 JSON 하나)
+  const syncStatus = (() => {
+    const n = store.unsentCount?.(user?.uid) || 0;
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    if (n > 0) return { ok: false, text: offline ? `오프라인 · 올릴 기록 ${n}건 대기` : `올릴 기록 ${n}건 대기 중` };
+    return offline ? { ok: false, text: "오프라인 · 대기 중인 기록 없음" } : { ok: true, text: "모두 올라감" };
+  })();
   const [date, setDate] = useState(today());
   const [meals, setMeals] = useState([]);
   const [exercises, setExercises] = useState([]);
@@ -632,7 +677,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     bodyLog.forEach(b => rows.push([b.date, b.weight, b.muscle, b.fatPct, b.score ?? "", b.auto ? "자동확정" : b.source === "import" ? "자동수신" : "손입력"]));
     const csv = "\uFEFF" + rows.map(r => r.map(v => { const s = String(v ?? ""); return s.includes(",") || s.includes('"') ? `"${s.replace(/"/g,'""')}"` : s; }).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `daniel_tracker_${today()}.csv`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+    const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `bodyplan_${today()}.csv`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
 
     // 코드 검수 #9 — CSV 는 열람용이라 복원할 수 없다. 예전에는 CSV 만 내려받아도 "백업함"으로 쳐서
     // 15일 백업 알림이 미뤄졌다(복원되는 JSON 은 오래된 채). 이제 백업 날짜는 JSON 백업만 기록한다.
@@ -648,7 +693,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // JSON 전체 백업 — 복원 가능한 유일한 형태 (CSV는 열람용)
   const exportJson = async () => {
     const backup = buildBackup({ allDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
-    downloadFile(JSON.stringify(backup, null, 2), `daniel_backup_${today()}.json`, "application/json");
+    downloadFile(JSON.stringify(backup, null, 2), `bodyplan_backup_${today()}.json`, "application/json");
     const now = today();
     setLastBackup(now); setJustBacked(true);
     await store.set("lastBackup", now);
@@ -682,7 +727,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     for (const k of Object.keys(localNow)) if (k.startsWith("day:") && localNow[k] && typeof localNow[k] === "object") localDayObjs[k.slice(4)] = localNow[k];
     const safetyDays = { ...localDayObjs, ...allDays };
     const safety = buildBackup({ allDays: safetyDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
-    downloadFile(JSON.stringify(safety), `daniel_safety_${today()}.json`, "application/json");
+    downloadFile(JSON.stringify(safety), `bodyplan_safety_${today()}.json`, "application/json");
     // 2) 적용 — 상태 즉시 교체 후 store 반영(로컬 우선이라 즉시 안전)
     const d = obj.data;
     const newDays = d.days || {};
@@ -778,7 +823,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
     // 안전본 먼저 — 지우기 전 상태 그대로. 되돌리려면 이 파일을 복원하면 된다.
     const safety = buildBackup({ allDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
-    downloadFile(JSON.stringify(safety), `daniel_safety_${today()}.json`, "application/json");
+    downloadFile(JSON.stringify(safety), `bodyplan_safety_${today()}.json`, "application/json");
 
     const uid = getCurrentUserId();
     for (const d of bulkPlan.bodyDates) addTombstone(uid, "bodylog", d);
@@ -1003,6 +1048,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       data = await r.json();
     } catch { return; }
     finally { if (force) setSyncingImports(false); }
+    // 코드 검수 2026-12-17 #19: 받아 오는 사이 계정이 바뀌었으면 여기서 멈춘다 — 예전에는 A 계정의
+    // 워치 기록이 B 계정 저장소에 적혔다(store.set은 "지금" 로그인한 계정에 쓴다).
+    const sameUser = () => getCurrentUserId() === uid;
+    if (!sameUser()) return;
     setImportInfo({
       cutover: data.cutover || null, log: Array.isArray(data.log) ? data.log : [], enabled: !!data.enabled,
       bodyCutover: data.bodyCutover || null, bodyLog: Array.isArray(data.bodyLog) ? data.bodyLog : [], bodyEnabled: !!data.bodyEnabled,
@@ -1023,7 +1072,12 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // 지우면 그 운동은 메모리에만 남았다가 앱을 닫을 때 사라진다(교차 검수 #131 G). 다음 확인 때 다시 받는다.
       // 재검수 1: "이미 반영됨"으로 건너뛴 항목도 같은 규칙 — 반영된 날이 메모리에만 있으면(폰 공간 부족 +
       // 서버 미전송) 지우지 않는다. 항목마다 그 날이 폰이나 서버에 확실히 남았는지(store.isDurable) 본다.
-      for (const d of Object.keys(updatedDays)) await store.set(`day:${d}`, updatedDays[d]);
+      for (const d of Object.keys(updatedDays)) {
+        if (!sameUser()) return; // #19
+        await store.set(`day:${d}`, updatedDays[d]);
+      }
+      // #135 검수 5: 화면 반영도 계정 확인 뒤에 — 앞 사람 기록이 화면에 섞이지 않게
+      if (!sameUser()) return; // #19 — 남의 저장소에 못 적었으니 수신함도 지우지 않는다
       if (Object.keys(updatedDays).length > 0) setAllDays(prev => ({ ...prev, ...updatedDays }));
       const dateOf = new Map(entries.filter(e => e && typeof e.importKey === "string").map(e => [e.importKey, e.date]));
       const safeAck = ackKeys.filter(k => {
@@ -1038,6 +1092,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     }
     // 체성분 초안 병합(별도 사서함·별도 저장 키) — 잠금·스윕은 순수 모듈(bodyDraft.js).
     // 항목이 없어도 스윕은 돈다: 다른 기기가 확정한 날짜의 잔존 초안(유령)을 재동기화마다 청소.
+    if (!sameUser()) return; // #19
     const bodyEntries = Array.isArray(data.bodyEntries) ? data.bodyEntries : [];
     const curDrafts = local["body-drafts"] || {};
     const curLog = Array.isArray(local["bodylog"]) ? local["bodylog"] : [];
@@ -1049,8 +1104,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // 자동 확정(A안): 클라우드 직수신으로 4종 실측이 완비되고 LBM 가드를 통과한 초안은
       // 사용자 입력 없이 확정. 가드 보류분은 초안으로 남아 기존 카드(수동 확정)로 폴백.
       const ac = autoConfirmDrafts(bd.drafts, curLog);
-      if (ac.changed) { setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); }
+      if (ac.changed) { if (!sameUser()) return; setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); } // #19
+      if (!sameUser()) return; // #19
       if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); await store.set("body-drafts", ac.drafts); }
+      if (!sameUser()) return; // #19
       // 위 운동과 같은 규칙(#131 G·재검수 1) — 체성분·초안이 폰이나 서버에 확실히 남았을 때만 지운다
       const bodyKept = store.isDurable?.("bodylog") !== false && store.isDurable?.("body-drafts") !== false;
       if (bd.ackKeys.length && bodyKept) {
@@ -1994,9 +2051,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>Firestore 동기화</div>
-                <div style={{ fontSize: 10, color: "#d4af37", marginTop: 2 }}>실시간 · 정상</div>
+                {/* 코드 검수 #22: 예전엔 늘 "실시간 · 정상"이라고 적혀 있었다 — 실제 대기 건수로 보여 준다 */}
+                <div style={{ fontSize: 10, color: syncStatus.ok ? "#d4af37" : "#c98a5b", marginTop: 2 }}>{syncStatus.text}</div>
               </div>
-              <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#d4af37" }} />
+              <div style={{ width: 8, height: 8, borderRadius: "50%", background: syncStatus.ok ? "#d4af37" : "#c98a5b" }} />
             </div>
             <div {...pressable(exportJson)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
