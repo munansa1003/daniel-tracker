@@ -706,6 +706,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const seqOf = (k) => (typeof store.writeSeq === "function" ? store.writeSeq(k) : undefined);
     const sendWrites = writes.map(([k, v]) => [k, v, seqOf(k)]);
     const sendStale = staleDays.map((d) => [d, seqOf(`day:${d}`)]);
+    setCopyUndo(null); // 복원 뒤의 "되돌리기"는 복원 값을 옛 복사 전 값으로 덮는다 — 덮는 화면 위로도 뜨므로 닫는다(#132 재검수 2차 7)
     setRestoring({ done: 0, total: sendWrites.length + sendStale.length });
     let r;
     try {
