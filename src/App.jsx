@@ -675,11 +675,12 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     if (!ok) return;
     // 1) 현재 상태 안전본 — 실수로 옛 백업을 넣어도 되돌릴 길을 남긴다.
     // 지울 날은 화면과 폰을 모두 보고 정하므로, 안전본도 폰에만 있는 날을 담는다(#132 Codex 1 — 워치 운동이
-    // 들어오는 중에 복원하면 폰에만 있던 날이 안전본 없이 지워졌다). 같은 날은 화면 값이 이긴다.
+    // 들어오는 중에 복원하면 폰에만 있던 날이 안전본 없이 지워졌다).
     const localNow = store.getLocalAll?.() || {};
     const localDayObjs = {};
     for (const k of Object.keys(localNow)) if (k.startsWith("day:") && localNow[k] && typeof localNow[k] === "object") localDayObjs[k.slice(4)] = localNow[k];
-    const safetyDays = { ...localDayObjs, ...allDays };
+    // 같은 날은 폰 값(저장할 때 먼저 적히는 최신 값)을 쓴다 — 워치 운동이 들어오는 중이면 화면 값에 그 운동이 빠졌다(#132 Codex 2차 2)
+    const safetyDays = { ...allDays, ...localDayObjs };
     const safety = buildBackup({ allDays: safetyDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
     downloadFile(JSON.stringify(safety), `daniel_safety_${today()}.json`, "application/json");
     // 2) 적용 — 상태 즉시 교체 후 store 반영(로컬 우선이라 즉시 안전)

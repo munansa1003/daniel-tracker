@@ -631,8 +631,14 @@ const store = {
     const ok = writeLocalMirror(uid, key, value);
     addPending(uid, key);
     if (opts.replace && MERGEABLE_KEYS.has(key)) {
+      const wasReplace = isReplace(uid, key) && getPending(uid).includes(key);
       markReplace(uid, key);
-      if (Array.isArray(opts.known)) setReplaceKnown(uid, key, opts.known); else clearReplaceKnown(uid, key);
+      // 끝나지 않은 복원이 있으면 그때 알던 날짜에 **더한다** — 덮으면 두 번째 복원(첫 복원 뒤 화면 기준)이 첫 복원에서
+      // 지운 날짜를 모르고, 그 날짜가 서버에서 되살아났다(#132 Codex 2차 1)
+      if (Array.isArray(opts.known)) {
+        const prev = wasReplace ? replaceKnownOf(uid, key) : null;
+        setReplaceKnown(uid, key, prev ? [...new Set([...prev, ...opts.known])] : opts.known);
+      } else clearReplaceKnown(uid, key);
     }
     if (opts.replace) clearRebase(uid, key); // 복원 값이 새 바탕이다
     return ok;
