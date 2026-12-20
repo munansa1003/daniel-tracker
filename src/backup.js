@@ -86,8 +86,10 @@ export function validateBackup(obj) {
     return { ok: false, error: "프로필(profile) 형식 오류" };
   }
   if (!d.goals || typeof d.goals !== "object" || Array.isArray(d.goals)) return { ok: false, error: "목표(goals) 형식 오류" };
-  if (d.customFoods && (!Array.isArray(d.customFoods) || d.customFoods.some((x) => !isObj(x)))) return { ok: false, error: "직접 추가 음식 형식 오류" };
-  if (d.customExercises && (!Array.isArray(d.customExercises) || d.customExercises.some((x) => !isObj(x)))) return { ok: false, error: "직접 추가 운동 형식 오류" };
+  // 이름(n)이 글자가 아니면 음식·운동 검색이 멈춘다(#132 Codex 2차 6)
+  const badItem = (x) => !isObj(x) || typeof x.n !== "string";
+  if (d.customFoods && (!Array.isArray(d.customFoods) || d.customFoods.some(badItem))) return { ok: false, error: "직접 추가 음식 형식 오류" };
+  if (d.customExercises && (!Array.isArray(d.customExercises) || d.customExercises.some(badItem))) return { ok: false, error: "직접 추가 운동 형식 오류" };
   return { ok: true };
 }
 
