@@ -634,8 +634,14 @@ const store = {
     const ok = writeLocalMirror(uid, key, value);
     addPending(uid, key);
     if (opts.replace && MERGEABLE_KEYS.has(key)) {
+      const wasReplace = isReplace(uid, key) && getPending(uid).includes(key);
       markReplace(uid, key);
-      if (Array.isArray(opts.known)) setReplaceKnown(uid, key, opts.known); else clearReplaceKnown(uid, key);
+      // 끝나지 않은 복원이 있으면 그때 알던 날짜에 **더한다** — 덮으면 두 번째 복원(첫 복원 뒤 화면 기준)이 첫 복원에서
+      // 지운 날짜를 모르고, 그 날짜가 서버에서 되살아났다(#132 Codex 2차 1)
+      if (Array.isArray(opts.known)) {
+        const prev = wasReplace ? replaceKnownOf(uid, key) : null;
+        setReplaceKnown(uid, key, prev ? [...new Set([...prev, ...opts.known])] : opts.known);
+      } else clearReplaceKnown(uid, key);
     }
     if (opts.replace) clearRebase(uid, key); // 복원 값이 새 바탕이다
     return ok;
@@ -694,6 +700,8 @@ const store = {
           await setDoc(doc(db, "users", uid, "data", key), { value, updatedAt: new Date().toISOString() });
           // 보내는 동안 같은 키에 새 쓰기가 있었으면 대기분을 남긴다 — 그 쓰기가 실패해도 다음 회차에 다시 보낸다(#1)
           if (isLatestWrite(uid, key, seqAtRead)) { removePending(uid, key); clearReplace(uid, key); }
+          // 화면은 아직 낡은 폰 값이다 — 화면이 서버 값을 받기 전의 저장도 서버와 합치게 표시한다(#131 Codex 2차 2)
+          if (staleDisk && needsRebaseMerge(key)) markRebase(uid, key);
           synced++;
         } catch { /* 여전히 오프라인 — 큐에 남겨 다음 시작/online 이벤트에 재시도 */ }
       }
@@ -794,6 +802,18 @@ const store = {
           // 이번 세션 메모리 값이 있는 키(staleOld 아님)는 화면이 최신이라 걸지 않는다 — 걸면 이 기기에서 지운 항목이
           // 서버 값으로 되살아났다(#131 재검수 5차 1)
           if (staleOld && needsRebaseMerge(d.id)) markRebase(uid, d.id);
+          // 재전송이 실패해 대기열에 남은 낡은 하루 기록·체성분은 폰에만 있는 항목이 있다 — 서버 값으로 덮으면
+          // 그 항목(국)이 사라졌다(#131 Codex 2차 1). 서버가 이기게 합쳐 폰에 두고, 대기열은 남겨 다음 재전송이 보낸다.
+          // 통째 교체(복원) 표시가 있던 키는 폰 값이 복원 전 옛 값이라 예전처럼 서버 값으로 맞춘다.
+          if (staleOld && pending.has(d.id) && needsRebaseMerge(d.id) && !isReplace(uid, d.id)) {
+            const disk = localNow[d.id];
+            if (disk !== undefined) {
+              const merged = mergeStaleOverRemote(d.id, disk, val, MERGEABLE_KEYS.has(d.id) ? getTombstoneIds(uid, d.id) : undefined);
+              result[d.id] = merged;
+              writeLocalMirror(uid, d.id, merged, { quiet: true });
+              return;
+            }
+          }
           if (staleOld) { removePending(uid, d.id); clearReplace(uid, d.id); }
           if (!staleOld && pending.has(d.id) && localNow[d.id] !== undefined) {
             // 집합 키(체성분·초안)는 폰 값만 쓰면 다른 기기에서 적은 날이 빠지고, 다음 저장 때 서버에서도

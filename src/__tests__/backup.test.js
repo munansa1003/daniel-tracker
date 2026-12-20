@@ -130,6 +130,8 @@ describe("#132 Codex 5 — 빈 항목이 섞인 백업은 거른다", () => {
     ["날 기록이 배열", (b) => { b.data.days["2026-12-15"] = []; }],
     ["초안 값 null", (b) => { b.data.bodyDrafts = { "2026-12-15": null }; }],
     ["직접 추가 음식 null", (b) => { b.data.customFoods = [null]; }],
+    ["직접 추가 음식 이름 없음", (b) => { b.data.customFoods = [{ k: 100 }]; }],
+    ["직접 추가 운동 이름이 숫자", (b) => { b.data.customExercises = [{ n: 3 }]; }],
   ])("%s", (_name, breakIt) => {
     const b = base();
     expect(validateBackup(b).ok).toBe(true);
