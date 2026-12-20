@@ -5,6 +5,12 @@
 export function createPushSyncGate({ send, retry }) {
   let lastSent = null; // 서버에 성공적으로 보낸 내용
   let now = null;      // 화면의 지금 내용
+  // 실패·결과 모름 — 서버에 무엇이 남았는지 모르므로 "보낸 내용" 기억을 지워 다음 update 가 꼭 다시 보내게 한다.
+  //  켬(성공) → 끔(서버엔 저장됐지만 응답 끊김) → 켬: 예전엔 "보낸 내용 = 켬"이라 안 보내 서버가 꺼짐으로 남았다(#134 Codex P2-1)
+  const forget = (sig) => {
+    lastSent = null;
+    if (now !== sig) retry();
+  };
   return {
     update(sig, payload) {
       now = sig;
@@ -12,11 +18,11 @@ export function createPushSyncGate({ send, retry }) {
       Promise.resolve()
         .then(() => send(payload))
         .then((ok) => {
-          if (ok !== true) return;
+          if (ok !== true) { forget(sig); return; }
           lastSent = sig;
           if (now !== sig) retry();
         })
-        .catch(() => {});
+        .catch(() => forget(sig));
       return true;
     },
   };
