@@ -598,6 +598,9 @@ const store = {
   // 그 키의 최신 값이 폰에 못 적히고 메모리에만 있는가(#4) — 수신함 지우기(ack)를 미룰지 판단용
   isLocalStale(key) { return isLocalStale(key); },
   isDurable(key) { return isDurable(key); },
+  // 이 계정의 기록이 하나도 없는 기기에서, 이번 세션의 전체 조회가 아직 성공하지 않았는가(#135 Codex 1 재확인) —
+  // 화면은 이 동안 입력을 막는다(조회 성공 뒤 화면 갱신 전 저장·목표·직접 추가 음식 저장이 서버를 덮던 경로)
+  isFreshBeforeSync() { const uid = getCurrentUserId(); return !!uid && isFreshBeforeSync(uid); },
   unsentCount(uid) { return unsentCount(uid); },
   unsentSnapshot(uid) { return unsentSnapshot(uid); },
   hasNewUnsent(before, uid) { return hasNewUnsent(before, uid); },

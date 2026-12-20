@@ -225,6 +225,11 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [qty, setQty] = useState({});
   const [exMin, setExMin] = useState({});
   const [loaded, setLoaded] = useState(false);
+  // 이 계정의 기록이 하나도 없는 기기(새 폰·로그아웃 뒤 다시 로그인)는 서버 기록이 화면에 들어올 때까지 입력을 막는다
+  // (#135 Codex 1 재확인: 조회는 끝났지만 공용 목록을 기다리는 사이, 또는 목표·직접 추가 음식을 저장하면 서버 기록이
+  // 덮였다). 기록이 있는 평소 기기는 그대로다.
+  const [hydrating, setHydrating] = useState(() => store.isFreshBeforeSync?.() === true);
+  const [hydrateFailed, setHydrateFailed] = useState(false);
   const [mealHour, setMealHour] = useState(nowHour());
   const [exHour, setExHour] = useState(nowHour());
   const [showAddFood, setShowAddFood] = useState(false);
@@ -309,8 +314,9 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
     // Phase 2: 오프라인 대기분을 먼저 밀어올린 뒤(순서 필수 — getAllData가 Firestore 옛값으로
     // localStorage/state를 덮기 전에 최신 로컬 값을 서버에 반영), 전체 동기화 (ONE getDocs)
-    resyncAll().catch(e => console.error("Sync error:", e));
+    resyncAll().catch(e => { console.error("Sync error:", e); setHydrateFailed(true); });
   }, []);
+  const retryHydrate = () => { setHydrateFailed(false); resyncAll().catch(e => { console.error("Sync error:", e); setHydrateFailed(true); }); };
 
   // 전체 재동기화 — 시작 시 + 클로드 내보내기 패널을 열 때(오래된 로컬 스냅샷으로
   // 패키지가 만들어지는 것 방지: 다른 기기 기록·미완 동기화가 빠진 채 복사되는 사고).
@@ -339,6 +345,9 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // 화면에 서버 값을 넣은 뒤에야 "옛 바탕" 표시를 푼다(#131 재검수 3차 3)
       try { store.settleRebase?.(Object.keys(remote)); } catch { /* 다음 동기화에 */ }
     }
+    // 빈 기기 입력 막기 — 서버 조회가 성공해 값이 화면에 들어간 뒤에 푼다. 조회가 실패했으면 "다시 시도"
+    if (store.isFreshBeforeSync?.() === true) setHydrateFailed(true);
+    else { setHydrating(false); setHydrateFailed(false); }
     try { await syncImportsRef.current?.(); } catch { /* 오프라인 등 — 다음 시작에 재시도 */ }
   }, []);
 
@@ -1383,6 +1392,18 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
   return (
     <div style={{ background: UI.bg, color: THEME.text, minHeight: "100vh", ...(landscape ? { paddingLeft: 68 } : { maxWidth: 480, margin: "0 auto" }) }}>
+      {hydrating && (
+        // 키보드로도 뒤 화면을 못 누르게 — 로그아웃 덮개와 같은 방식(다시 시도 버튼만 누를 수 있음)
+        <div role="alertdialog" aria-modal="true" aria-label="기록 불러오는 중" tabIndex={-1}
+          ref={(el) => { if (el && !el.contains(document.activeElement)) el.focus(); }}
+          onKeyDown={(e) => { if (!(e.target instanceof HTMLButtonElement)) { e.preventDefault(); e.stopPropagation(); } }}
+          style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", color: THEME.text, fontSize: 14, textAlign: "center", lineHeight: 1.7 }}>
+          {hydrateFailed
+            ? <div>서버에서 기록을 불러오지 못했어요<br /><span style={{ fontSize: 12, color: THEME.sub }}>이 기기에는 아직 기록이 없어서, 불러온 뒤에 적을 수 있어요</span><br />
+                <button onClick={retryHydrate} style={{ marginTop: 12, padding: "8px 18px", borderRadius: 999, border: "none", background: THEME.gold, color: "#111", fontSize: 14, cursor: "pointer" }}>다시 시도</button></div>
+            : <div>서버에서 기록을 불러오는 중이에요<br /><span style={{ fontSize: 12, color: THEME.sub }}>이 기기에서 처음 여는 계정이라 잠시만 기다려 주세요</span></div>}
+        </div>
+      )}
       {restoring && (
         <div role="alertdialog" aria-live="polite" aria-label="복원 중" style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.72)", display: "flex", alignItems: "center", justifyContent: "center", color: THEME.text, fontSize: 14, textAlign: "center", lineHeight: 1.7 }}>
           <div>백업을 복원하고 있어요<br /><span style={{ fontVariantNumeric: "tabular-nums" }}>{restoring.done} / {restoring.total}</span><br /><span style={{ fontSize: 12, color: THEME.sub }}>끝날 때까지 앱을 닫지 말아 주세요</span></div>
