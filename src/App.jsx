@@ -1018,12 +1018,17 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       });
       // 자동 확정(A안): 클라우드 직수신으로 4종 실측이 완비되고 LBM 가드를 통과한 초안은
       // 사용자 입력 없이 확정. 가드 보류분은 초안으로 남아 기존 카드(수동 확정)로 폴백.
-      const ac = autoConfirmDrafts(bd.drafts, curLog);
-      if (ac.changed) { setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); }
-      // 자동 확정본이 폰·서버 어디에도 안 남았으면 초안을 지우지 않는다 — 다시 켜면 둘 다 없었다(#131 Codex 2차 4)
-      const logKept = !ac.changed || store.isDurable?.("bodylog") !== false;
-      const nextDrafts = logKept ? ac.drafts : bd.drafts;
-      if (bd.changed || (ac.changed && logKept)) { setBodyDrafts(nextDrafts); await store.set("body-drafts", nextDrafts); }
+      // 체성분 기록이 폰·서버 어디에도 안 남았으면(직접 확정이 저장에 실패한 뒤 등) 초안 청소·자동 확정을
+      // 통째로 건너뛴다 — 메모리에만 있는 확정본을 보고 초안을 지우면 다시 켰을 때 둘 다 없었다
+      // (#131 Codex 2차 4 · 재확인). 새 초안은 수신함에서 지우지 않았으니(아래 bodyKept) 다음에 다시 온다.
+      if (store.isDurable?.("bodylog") !== false) {
+        const ac = autoConfirmDrafts(bd.drafts, curLog);
+        if (ac.changed) { setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); }
+        // 자동 확정본이 폰·서버 어디에도 안 남았으면 초안을 지우지 않는다 — 다시 켜면 둘 다 없었다(#131 Codex 2차 4)
+        const logKept = !ac.changed || store.isDurable?.("bodylog") !== false;
+        const nextDrafts = logKept ? ac.drafts : bd.drafts;
+        if (bd.changed || (ac.changed && logKept)) { setBodyDrafts(nextDrafts); await store.set("body-drafts", nextDrafts); }
+      }
       // 위 운동과 같은 규칙(#131 G·재검수 1) — 체성분·초안이 폰이나 서버에 확실히 남았을 때만 지운다
       const bodyKept = store.isDurable?.("bodylog") !== false && store.isDurable?.("body-drafts") !== false;
       if (bd.ackKeys.length && bodyKept) {
