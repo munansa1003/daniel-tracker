@@ -29,4 +29,30 @@ describe("pushSyncGate", () => {
     expect(retry).toHaveBeenCalledTimes(1);
     expect(sent).toEqual(["on", "off", "on"]); // 예전: ["on", "off"]에서 멈춤 → 서버는 꺼짐
   });
+
+  it("켬(성공) → 끔(서버엔 저장됐지만 응답 실패) → 켬: 켬을 다시 보낸다 (#134 Codex P2-1)", async () => {
+    const sent = [];
+    const send = vi.fn((p) => { sent.push(p); return p === "off" ? Promise.reject(new Error("lost")) : Promise.resolve(true); });
+    const gate = createPushSyncGate({ send, retry: () => {} });
+    gate.update("on", "on"); await flush();
+    gate.update("off", "off"); await flush(); await flush();
+    expect(gate.update("on", "on")).toBe(true); // 예전: false — 서버는 꺼짐으로 남음
+    await flush();
+    expect(sent).toEqual(["on", "off", "on"]);
+  });
+
+  it("끔이 실패로 끝나기 전에 켬을 눌렀으면 실패할 때 retry 로 켬을 보낸다", async () => {
+    const slow = deferred();
+    const sent = [];
+    const send = vi.fn((p) => { sent.push(p); return p === "off" ? slow.p : Promise.resolve(true); });
+    let gate;
+    const retry = vi.fn(() => gate.update("on", "on"));
+    gate = createPushSyncGate({ send, retry });
+    gate.update("on", "on"); await flush();
+    gate.update("off", "off"); await flush();
+    gate.update("on", "on"); await flush();
+    slow.resolve(false); await flush(); await flush();
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual(["on", "off", "on"]);
+  });
 });
