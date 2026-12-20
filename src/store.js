@@ -864,6 +864,10 @@ const store = {
     try {
       const colRef = collection(db, "users", uid, "data");
       const snap = await getDocs(colRef);
+      // 오프라인이면 Firestore가 오류 대신 **기기 캐시의 답**(재로그인 직후엔 빈 목록)을 준다 — 서버 답으로 믿으면
+      // 빈 기기 덮개가 풀리고, 그 뒤 저장이 서버 이력을 통째로 덮었다(#135 Codex 1 재확인 2). 캐시 답은 실패로 본다
+      // (사진 목록 listProgressPhotos 와 같은 판단).
+      if (snap && snap.metadata && snap.metadata.fromCache) throw new Error("getAllData: 서버가 아닌 기기 캐시의 답");
       const result = {};
       _serverKeysSeen.clear();
       _syncedUids.add(uid);

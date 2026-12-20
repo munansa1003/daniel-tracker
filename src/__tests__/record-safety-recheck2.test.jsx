@@ -364,6 +364,20 @@ describe("#135 Codex 검수", () => {
     expect(setDocMock.mock.calls.at(-1)[1].value.length).toBe(5);
   });
 
+  it("1 재확인 2 — 오프라인이라 기기 캐시의 빈 답이 오면 조회 실패로 보고 빈 기기 보호를 풀지 않는다", async () => {
+    getDocsMock.mockResolvedValueOnce({ empty: true, size: 0, metadata: { fromCache: true }, forEach: () => {} });
+    expect(store.isFreshBeforeSync()).toBe(true);
+    await store.getAllData();
+    expect(store.isFreshBeforeSync()).toBe(true); // 예전: false — 덮개가 풀리고 다음 저장이 서버 이력을 덮었다
+    remoteIs([w("2026-12-01", 73), w("2026-12-02", 72.9)]);
+    await store.set("bodylog", [w("2026-12-04", 72.7)]);
+    expect(setDocMock.mock.calls.at(-1)[1].value.map((r) => r.date)).toEqual(["2026-12-01", "2026-12-02", "2026-12-04"]);
+    // 서버 답(캐시 아님)이 오면 풀린다
+    getDocsMock.mockResolvedValueOnce({ ...docs({ bodylog: setDocMock.mock.calls.at(-1)[1].value }), metadata: { fromCache: false } });
+    await store.getAllData();
+    expect(store.isFreshBeforeSync()).toBe(false);
+  });
+
   it("1 같은 날 끼니도 — 빈 폰에서 불러오기 전 저장은 서버 끼니를 지우지 않는다", async () => {
     const A = { n: "밥", ts: 1 }, B = { n: "국", ts: 2 };
     remoteIs({ meals: [A] });
