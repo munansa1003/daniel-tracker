@@ -45,6 +45,7 @@ describe("#21 로그아웃 때 이 기기의 내 기록 지우기", () => {
   });
 
   it("#135 재검수 2차 17 — 못 올린 기록 지문: 새로 생기거나 다시 적힌 것만 '새 기록'", async () => {
+    localStorage.setItem("dt_u1_day:2026-12-17", "{}"); // 평소 상태(빈 기기 규칙 밖)
     addPending("u1", "goals");
     const before = store.unsentSnapshot("u1");
     expect(store.hasNewUnsent(before, "u1")).toBe(false);

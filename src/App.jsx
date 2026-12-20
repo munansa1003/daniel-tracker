@@ -1105,18 +1105,13 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // 자동 확정(A안): 클라우드 직수신으로 4종 실측이 완비되고 LBM 가드를 통과한 초안은
       // 사용자 입력 없이 확정. 가드 보류분은 초안으로 남아 기존 카드(수동 확정)로 폴백.
       const ac = autoConfirmDrafts(bd.drafts, curLog);
-<<<<<<< HEAD
       if (ac.changed) { if (!sameUser()) return; setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); } // #19
       if (!sameUser()) return; // #19
-      if (bd.changed || ac.changed) { setBodyDrafts(ac.drafts); await store.set("body-drafts", ac.drafts); }
-      if (!sameUser()) return; // #19
-=======
-      if (ac.changed) { setBodyLog(ac.bodyLog); await store.set("bodylog", ac.bodyLog); }
       // 자동 확정본이 폰·서버 어디에도 안 남았으면 초안을 지우지 않는다 — 다시 켜면 둘 다 없었다(#131 Codex 2차 4)
       const logKept = !ac.changed || store.isDurable?.("bodylog") !== false;
       const nextDrafts = logKept ? ac.drafts : bd.drafts;
       if (bd.changed || (ac.changed && logKept)) { setBodyDrafts(nextDrafts); await store.set("body-drafts", nextDrafts); }
->>>>>>> claude/small-fixes-bundle4
+      if (!sameUser()) return; // #19
       // 위 운동과 같은 규칙(#131 G·재검수 1) — 체성분·초안이 폰이나 서버에 확실히 남았을 때만 지운다
       const bodyKept = store.isDurable?.("bodylog") !== false && store.isDurable?.("body-drafts") !== false;
       if (bd.ackKeys.length && bodyKept) {

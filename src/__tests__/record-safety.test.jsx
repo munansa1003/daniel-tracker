@@ -32,6 +32,7 @@ beforeEach(() => {
 
 describe("#1 같은 키 연속 저장 — 앞의 성공이 뒤의 대기분을 지우지 않는다", () => {
   it("밥 저장 성공 → 국 저장 실패여도 재전송 목록에 남고, 로컬은 국까지 든 값", async () => {
+    localStorage.setItem("dt_t1_day:2026-12-16", "{}"); // 이 기기에 기록이 있는 평소 상태(#135 Codex 1의 빈 기기 규칙 밖)
     const rice = deferred(), soup = deferred();
     setDocMock.mockReturnValueOnce(rice.p).mockReturnValueOnce(soup.p);
     const a = store.set("day:2026-12-17", { meals: ["밥"] });

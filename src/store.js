@@ -305,7 +305,7 @@ export function isDurable(key, uid = getCurrentUserId()) {
   return !(isLocalStale(key, uid) && getPending(uid).includes(key));
 }
 // 시험 전용 — 메모리 덧씌움·순번 비우기
-export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); _clearedUids.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
+export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); _clearedUids.clear(); _syncedUids.clear(); _freshUids.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
 // 폰 값(JSON 문자열) 대신 쓸 덧씌움 값 — 없으면 undefined
 function overlayOf(uid, key) {
   const k = seqKey(uid, key);
@@ -354,6 +354,26 @@ export function hasNewUnsent(before, uid = getCurrentUserId()) {
 // 로그아웃하며 지운 계정 — 늦게 도착한 서버 조회·재전송 응답이 지운 기록을 폰에 다시 적지 않게 막는다
 // (#135 교차 검수 2). 그 계정으로 다시 로그인하면(setUserId) 풀린다.
 const _clearedUids = new Set();
+// 이번 세션에서 전체 조회(getAllData)가 성공한 계정 — 그 전에는 폰에 없는 키의 저장을 서버와 합친다(#135 Codex 1:
+// 로그아웃으로 폰을 비운 뒤 다시 로그인해 불러오기 전에 체중을 적으면 서버의 1~3일이 지워지고 4일만 남았다)
+const _syncedUids = new Set();
+// 폰에 이 계정의 기록(하루·체성분·초안)이 하나도 없는 상태로 시작했는가 — 로그아웃 뒤 다시 로그인했거나 새 기기.
+// 첫 확인 때 한 번 보고 전체 조회가 성공할 때까지 기억한다.
+const _freshUids = new Map();
+function isFreshBeforeSync(uid) {
+  if (_syncedUids.has(uid)) return false;
+  if (_freshUids.has(uid)) return _freshUids.get(uid);
+  let fresh = true;
+  try {
+    const p = "dt_" + uid + "_";
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith(p + "day:") || k === p + "bodylog" || k === p + "body-drafts")) { fresh = false; break; }
+    }
+  } catch { /* 저장소 접근 불가 — 비어 있다고 본다 */ }
+  _freshUids.set(uid, fresh);
+  return fresh;
+}
 
 export function clearLocalUserData(uid) {
   if (!uid) return 0;
@@ -370,7 +390,10 @@ export function clearLocalUserData(uid) {
   } catch { /* 저장소 접근 불가 — 지울 것도 없음 */ }
   const pre = uid + "|";
   for (const k of [..._memOverlay.keys()]) if (k.startsWith(pre)) _memOverlay.delete(k);
-  for (const k of [..._writeSeq.keys()]) if (k.startsWith(pre)) _writeSeq.delete(k);
+  // 저장 순번은 지우지 않고 이어서 센다 — 지우면 로그아웃 전에 보낸 옛 저장의 응답이 다시 로그인한 뒤의 새 저장과
+  // 같은 순번이 되어, 새 저장의 "다시 보내기" 표시를 지웠다(#135 Codex 2)
+  _syncedUids.delete(uid);
+  _freshUids.delete(uid);
   for (const k of [..._memRebase]) if (k.startsWith(pre)) _memRebase.delete(k);
   for (const k of [..._rebaseSent.keys()]) if (k.startsWith(pre)) _rebaseSent.delete(k);
   for (const k of getPending(uid)) removePending(uid, k); // 메모리 대기분까지
@@ -656,6 +679,7 @@ const store = {
     // 재전송이 그 키에 닿기 전의 새 저장이 합치지 않고 서버 기록을 지웠다(#132 재검수 3차 5)
     if (isReplace(uid, key) && isStaleOnDisk(uid, key) && overlayOf(uid, key) === undefined) clearReplace(uid, key);
     if (needsRebaseMerge(key) && isStaleOnDisk(uid, key) && overlayOf(uid, key) === undefined && !isReplace(uid, key)) markRebase(uid, key);
+    if (needsRebaseMerge(key) && !isReplace(uid, key) && isFreshBeforeSync(uid)) markRebase(uid, key);
     const mergeFirst = needsRebaseMerge(key) && isRebase(uid, key) && !isReplace(uid, key);
     const mySeq = bumpWriteSeq(uid, key);
     writeLocalMirror(uid, key, value);
@@ -839,6 +863,7 @@ const store = {
       const snap = await getDocs(colRef);
       const result = {};
       _serverKeysSeen.clear();
+      _syncedUids.add(uid);
       // 아직 서버에 못 보낸(재전송 대기) 키는 서버 값으로 폰을 덮지 않고 폰 값을 쓴다 —
       // 재전송은 실패하고 전체 조회만 성공하면 서버의 옛 값이 오프라인 수정을 지웠다(교차 검수 #131 H).
       const pending = new Set(getPending(uid));
