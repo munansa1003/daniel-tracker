@@ -316,3 +316,33 @@ describe("#131 재확인 P2", () => {
     expect(setDocMock.mock.calls.at(-1)[1].value).toEqual([{ date: "2026-12-15", weight: 71 }]);
   });
 });
+
+describe("#131 Codex 2차", () => {
+  it("1 재시작 뒤 재전송이 실패하고 전체 조회만 성공해도 폰에만 있던 국이 남는다(대기열 유지)", async () => {
+    const A = { n: "밥", ts: 1 }, B = { n: "국", ts: 2 }, X = { n: "사과", ts: 4 };
+    localStorage.setItem("dt_t1_day:2026-12-17", JSON.stringify({ meals: [A, B] }));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["day:2026-12-17"]));
+    localStorage.setItem("dt_pendingSync_t1", JSON.stringify(["day:2026-12-17"]));
+    getDocMock.mockRejectedValue(new Error("offline"));
+    await store.flushPendingSync();
+    expect(getPending("t1")).toEqual(["day:2026-12-17"]);
+    getDocsMock.mockResolvedValueOnce(docs({ "day:2026-12-17": { meals: [A, X] } }));
+    const all = await store.getAllData();
+    expect(all["day:2026-12-17"].meals).toEqual(expect.arrayContaining([A, B, X])); // 예전: [A, X] — 국 사라짐
+    expect(getPending("t1")).toEqual(["day:2026-12-17"]);
+    getDocMock.mockReset(); remoteIs({ meals: [A, X] });
+    await store.flushPendingSync();
+    expect(setDocMock.mock.calls.at(-1)[1].value.meals).toEqual(expect.arrayContaining([A, B, X]));
+  });
+
+  it("2 재시작 뒤 재전송 직후(화면 갱신 전) 저장도 서버 항목을 지우지 않는다", async () => {
+    const A = { n: "밥", ts: 1 }, X = { n: "사과", ts: 4 }, C = { n: "김치", ts: 5 };
+    localStorage.setItem("dt_t1_day:2026-12-17", JSON.stringify({ meals: [A] }));
+    localStorage.setItem("dt_stale_t1", JSON.stringify(["day:2026-12-17"]));
+    localStorage.setItem("dt_pendingSync_t1", JSON.stringify(["day:2026-12-17"]));
+    remoteIs({ meals: [A, X] });
+    await store.flushPendingSync();
+    await store.set("day:2026-12-17", { meals: [A, C] }); // 화면은 아직 [A]
+    expect(setDocMock.mock.calls.at(-1)[1].value.meals).toEqual(expect.arrayContaining([A, C, X])); // 예전: [A, C]
+  });
+});

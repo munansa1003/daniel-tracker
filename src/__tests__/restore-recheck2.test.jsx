@@ -118,3 +118,13 @@ describe("#132 Codex 2 — 끊긴 복원 뒤 다른 기기에서 새로 잰 체�
     expect(Object.keys(setDocMock.mock.calls.at(-1)[1].value).sort()).toEqual(["2026-12-15", "2026-12-17"]);
   });
 });
+
+describe("#132 Codex 2차 1 — 복원이 두 번 끊겨도 첫 복원이 지운 날은 되살아나지 않는다", () => {
+  it("알던 날 [월·화] 복원 끊김 → 같은 백업 다시(알던 날 [월]) 끊김 → 재전송은 화를 지운 채 [월, 수]", async () => {
+    store.stage("bodylog", [mon], { replace: true, known: ["2026-12-15", "2026-12-16"] });
+    store.stage("bodylog", [mon], { replace: true, known: ["2026-12-15"] }); // 두 번째: 화면엔 이미 화가 없음
+    getDocMock.mockResolvedValue({ exists: () => true, data: () => ({ value: [mon, tue, wed] }) });
+    await store.flushPendingSync();
+    expect(setDocMock.mock.calls.at(-1)[1].value.map((r) => r.date)).toEqual(["2026-12-15", "2026-12-17"]); // 예전: 화가 되살아남
+  });
+});
