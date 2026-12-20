@@ -94,3 +94,24 @@ describe("재검수 10·13 — 체성분 입력 창을 연 채 날짜가 바뀌�
     expect(props.addBody).not.toHaveBeenCalled();
   });
 });
+
+describe("#131 Codex 2차 4 재확인 — 직접 확정이 저장에 실패하면 초안 청소도 하지 않는다", () => {
+  const run = async () => {
+    // 확정본(12-19, 직접 확정)은 메모리 미러에만 있고, 그날 초안이 아직 남아 있는 상태
+    h.stored.set("bodylog", [...LOCAL.bodylog, { date: "2026-12-19", weight: 73, muscle: 34, fatPct: 14 }]);
+    h.stored.set("body-drafts", { "2026-12-19": { weight: 73, fatPct: 14, sampleTs: 1, source: "inbody" } });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ entries: [], bodyEntries: [] }) })));
+    const div = document.createElement("div");
+    document.body.appendChild(div);
+    await act(async () => { createRoot(div).render(<App />); });
+    await tick(); await tick();
+    return h.stored.get("body-drafts");
+  };
+  it("확정본이 폰·서버 어디에도 없으면 초안이 그대로 남는다", async () => {
+    h.durable = false;
+    expect(Object.keys(await run())).toEqual(["2026-12-19"]); // 예전: {} — 재시작하면 둘 다 없음
+  });
+  it("확정본이 남아 있으면 예전처럼 확정된 날의 초안을 치운다", async () => {
+    expect(Object.keys(await run())).toEqual([]);
+  });
+});
