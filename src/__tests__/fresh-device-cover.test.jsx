@@ -80,12 +80,16 @@ describe("#135 Codex 1 재확인 — 빈 기기 입력 막기", () => {
     await tick();
     const btn = [...cover().querySelectorAll("button")].find((b) => b.textContent === "다시 시도");
     expect(btn).toBeTruthy();
+    // 서버 기록을 받기 전에는 워치·인바디 자동 수신도 하지 않는다(#135 Codex 최종 2)
+    const pulls = () => fetch.mock.calls.filter(([, o]) => o && o.body && JSON.parse(o.body).action === "pull").length;
+    expect(pulls()).toBe(0);
     h.fail = false;
     await act(async () => { btn.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     await tick();
     await act(async () => { h.releaseFoods(); });
     await tick();
     expect(cover()).toBeNull();
+    expect(pulls()).toBeGreaterThan(0); // 받은 뒤에는 평소처럼
   });
 
   it("기록이 있는 평소 기기는 덮개가 없다", async () => {

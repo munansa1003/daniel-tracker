@@ -1048,6 +1048,9 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const force = !!(opts && opts.force === true);
     const uid = getCurrentUserId();
     if (!uid) return;
+    // 빈 기기에서 서버 기록을 아직 못 받았으면 워치·인바디 자동 수신을 미룬다 — 그 사이 생긴 하루 기록 때문에 다시 켰을 때
+    // "평소 기기"로 보여 덮개가 안 떴다(#135 Codex 최종 2). 수신함에서 지우지 않았으니 받은 뒤에 그대로 온다.
+    if (store.isFreshBeforeSync?.() === true) return;
     const idToken = await getIdToken();
     if (!idToken) return; // 미로그인·오프라인 — 조용히 스킵(다음 시작에 재시도)
     let data;

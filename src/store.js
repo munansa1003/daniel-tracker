@@ -315,6 +315,7 @@ function overlayOf(uid, key) {
 let _userId = null;
 
 export function setUserId(id) {
+  if (id !== _userId) _loginGen++;
   _userId = id;
   _clearedUids.delete(id);
   localStorage.setItem("dt_currentUser", id);
@@ -360,9 +361,16 @@ const _syncedUids = new Set();
 // 폰에 이 계정의 기록(하루·체성분·초안)이 하나도 없는 상태로 시작했는가 — 로그아웃 뒤 다시 로그인했거나 새 기기.
 // 첫 확인 때 한 번 보고 전체 조회가 성공할 때까지 기억한다.
 const _freshUids = new Map();
+// 로그인 세대 — 로그아웃(기기 기록 지우기)·계정 바꿈마다 올린다. 그 전에 시작한 전체 조회의 늦은 답은 버린다
+// (#135 Codex 최종 1: 불러오는 중에 로그아웃 → 늦은 답이 "불러오기 완료"를 되살려, 다시 로그인하면 덮개가 안 떴다)
+let _loginGen = 0;
+// 빈 기기로 시작했는데 아직 서버 기록을 한 번도 못 받았다는 표시(폰에 적어 둠) — 그 사이 워치 자동 수신 등으로 하루 기록이
+// 생겨도, 앱을 다시 켰을 때 "평소 기기"로 보지 않는다(#135 Codex 최종 2)
+const hydrateKey = (uid) => "dt_needsHydrate_" + uid;
 function isFreshBeforeSync(uid) {
   if (_syncedUids.has(uid)) return false;
   if (_freshUids.has(uid)) return _freshUids.get(uid);
+  try { if (localStorage.getItem(hydrateKey(uid)) === "1") { _freshUids.set(uid, true); return true; } } catch { /* 저장소 접근 불가 */ }
   let fresh = true;
   try {
     const p = "dt_" + uid + "_";
@@ -372,12 +380,14 @@ function isFreshBeforeSync(uid) {
     }
   } catch { /* 저장소 접근 불가 — 비어 있다고 본다 */ }
   _freshUids.set(uid, fresh);
+  if (fresh) { try { localStorage.setItem(hydrateKey(uid), "1"); } catch { /* 못 적으면 이번 세션 메모리로만 */ } }
   return fresh;
 }
 
 export function clearLocalUserData(uid) {
   if (!uid) return 0;
-  const exact = new Set(["dt_pendingSync_" + uid, "dt_tombstones_" + uid, "dt_migrated_" + uid, "dt_tdeeSnooze_" + uid, "dt_stale_" + uid, "dt_replace_" + uid, "dt_replaceKnown_" + uid, "dt_rebase_" + uid]);
+  _loginGen++;
+  const exact = new Set(["dt_needsHydrate_" + uid, "dt_pendingSync_" + uid, "dt_tombstones_" + uid, "dt_migrated_" + uid, "dt_tdeeSnooze_" + uid, "dt_stale_" + uid, "dt_replace_" + uid, "dt_replaceKnown_" + uid, "dt_rebase_" + uid]);
   _clearedUids.add(uid);
   const prefix = "dt_" + uid + "_";
   const doomed = [];
@@ -861,9 +871,12 @@ const store = {
     // 조회하는 동안 화면이 새로 저장한 키는 폰 값이 최신이다 — 서버 값(조회 시작 무렵 것)으로 덮으면
     // 화면이 옛 값으로 돌아가고, 이어진 저장이 그 항목을 서버에서도 지웠다(#131 Codex 3)
     const mark = this.writeMark();
+    const gen = _loginGen;
     try {
       const colRef = collection(db, "users", uid, "data");
       const snap = await getDocs(colRef);
+      // 기다리는 사이 로그아웃·계정 바꿈이 있었으면 이 답은 버린다 — 폰에도, "불러오기 완료" 표시에도 남기지 않는다
+      if (gen !== _loginGen || getCurrentUserId() !== uid) return {};
       // 오프라인이면 Firestore가 오류 대신 **기기 캐시의 답**(재로그인 직후엔 빈 목록)을 준다 — 서버 답으로 믿으면
       // 빈 기기 덮개가 풀리고, 그 뒤 저장이 서버 이력을 통째로 덮었다(#135 Codex 1 재확인 2). 캐시 답은 실패로 본다
       // (사진 목록 listProgressPhotos 와 같은 판단).
@@ -871,6 +884,7 @@ const store = {
       const result = {};
       _serverKeysSeen.clear();
       _syncedUids.add(uid);
+      try { localStorage.removeItem(hydrateKey(uid)); } catch { /* 다음 성공 때 */ }
       // 아직 서버에 못 보낸(재전송 대기) 키는 서버 값으로 폰을 덮지 않고 폰 값을 쓴다 —
       // 재전송은 실패하고 전체 조회만 성공하면 서버의 옛 값이 오프라인 수정을 지웠다(교차 검수 #131 H).
       const pending = new Set(getPending(uid));
