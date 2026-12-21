@@ -836,8 +836,12 @@ const store = {
           writeLocalMirror(uid, d.id, val, { quiet: true }); // localStorage 캐시도 갱신(못 적으면 메모리 덧씌움)
         }
       });
+      // 서버에 문서가 없는 대기 키 — 폰 값이 유일한 사본이다. 낡음 표시가 있어도 합칠 서버 값이 없으니 하루 기록·체성분은
+      // 폰 값을 화면에 넣고 대기열에 둔다(#131 Codex 최종 1: 빼면 화면에 오늘이 없어, 이어서 적은 국만 서버에 남고 밥이 사라졌다)
       for (const k of pending) {
-        if (result[k] === undefined && localNow[k] !== undefined && !(isStaleOnDisk(uid, k) && overlayOf(uid, k) === undefined)) result[k] = localNow[k];
+        if (result[k] !== undefined || localNow[k] === undefined) continue;
+        const staleOnly = isStaleOnDisk(uid, k) && overlayOf(uid, k) === undefined;
+        if (!staleOnly || needsRebaseMerge(k)) result[k] = localNow[k];
       }
       // 서버에 문서가 없는 키(초안 등)의 교체 표시도, 보낼 것이 없으면 지운다(#132 재검수 3차 6)
       { const still = new Set(getPending(uid)); for (const k of readReplace(uid)) if (!still.has(k)) clearReplace(uid, k); }
