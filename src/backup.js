@@ -86,6 +86,8 @@ export function validateBackup(obj) {
     return { ok: false, error: "프로필(profile) 형식 오류" };
   }
   if (!d.goals || typeof d.goals !== "object" || Array.isArray(d.goals)) return { ok: false, error: "목표(goals) 형식 오류" };
+  // 건강 이벤트가 목록이 아니면 검사를 통과한 뒤 홈 화면이 멈추고 다시 켜도 반복됐다(#132 Codex 최종 4)
+  if (d.goals.healthEvents !== undefined && (!Array.isArray(d.goals.healthEvents) || d.goals.healthEvents.some((ev) => !isObj(ev)))) return { ok: false, error: "건강 이벤트(healthEvents) 형식 오류" };
   // 이름(n)이 글자가 아니면 음식·운동 검색이 멈춘다(#132 Codex 2차 6)
   const badItem = (x) => !isObj(x) || typeof x.n !== "string";
   if (d.customFoods && (!Array.isArray(d.customFoods) || d.customFoods.some(badItem))) return { ok: false, error: "직접 추가 음식 형식 오류" };

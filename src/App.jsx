@@ -330,6 +330,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const [remote, sf, se] = await Promise.all([store.getAllData(), getSharedFoods(), getSharedExercises()]);
     // 조회하는 동안 화면이 저장한 키는 폰 값으로(공용 목록을 기다리는 사이 포함, 서버에 없던 새 날도) — #131 Codex 3
     if (mark && remote && store.writtenSince) keepLocalWritten(remote, store.getLocalAll(), (k) => store.writtenSince(mark, k));
+    // 앞 세션의 복원이 끝나지 않았으면 남은 부분은 보내지 않았다 — 같은 백업을 다시 넣어 달라고 알린다(#132 Codex 최종 1·2)
+    if (store.takeRestoreIncomplete?.()) { try { window.alert("지난번 백업 복원이 끝나지 않았어요.\n다른 기기에서 새로 적은 기록을 덮지 않도록 남은 부분은 보내지 않았어요.\n같은 백업 파일로 한 번 더 복원해 주세요."); } catch { /* 알림 창 없음 */ } }
     if (sf) setSharedFoods(sf);
     if (se) setSharedExercises(se);
     if (remote && Object.keys(remote).length > 0) {
