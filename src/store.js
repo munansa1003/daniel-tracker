@@ -146,11 +146,42 @@ function markReplace(uid, key) {
 }
 function clearReplace(uid, key) {
   clearReplaceKnown(uid, key);
+  clearRestoreLeft(uid, key);
   const list = readReplace(uid);
   if (!list.includes(key)) return;
   try { localStorage.setItem(replaceKeyOf(uid), JSON.stringify(list.filter((k) => k !== key))); } catch { /* 다음 기회 */ }
 }
 const isReplace = (uid, key) => readReplace(uid).includes(key);
+/* 끝나지 않은 복원(#132 Codex 최종 1·2) — 복원으로 보낼 키를 폰에 적어 두고, 이번 세션에 복원한 키는 메모리에도 둔다.
+   앱을 다시 켰는데 앞 세션 복원의 남은 키가 대기열에 있으면 **자동으로 보내지 않는다** — 그 사이 다른 기기가 그날 식사·
+   체성분을 새로 적었으면 모르고 덮었다. 대신 대기열에서 빼고(서버 값이 폰을 맞춤) "같은 백업을 다시 넣어 달라"고 알린다.
+   다시 복원하면 그때의 서버·화면을 기준으로 보낸다. 같은 세션 안의 재시도(오프라인 등)는 예전처럼 보낸다. */
+const restoreLeftKeyOf = (uid) => "dt_restoreLeft_" + uid;
+const restoreIncompleteKeyOf = (uid) => "dt_restoreIncomplete_" + uid;
+const _restoreThisSession = new Set();
+function readRestoreLeft(uid) {
+  try { const a = JSON.parse(localStorage.getItem(restoreLeftKeyOf(uid)) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+function markRestoreLeft(uid, key) {
+  _restoreThisSession.add(uid + "|" + key);
+  const list = readRestoreLeft(uid);
+  if (list.includes(key)) return;
+  list.push(key);
+  try { localStorage.setItem(restoreLeftKeyOf(uid), JSON.stringify(list)); } catch { /* 못 적으면 예전처럼(다음 세션에도 보냄) */ }
+}
+function clearRestoreLeft(uid, key) {
+  const list = readRestoreLeft(uid);
+  if (!list.includes(key)) return;
+  try { localStorage.setItem(restoreLeftKeyOf(uid), JSON.stringify(list.filter((k) => k !== key))); } catch { /* 다음 기회 */ }
+}
+// 앞 세션 복원의 남은 키면 대기열에서 빼고 "복원 안 끝남"을 적는다 — 뺐으면 true
+function dropLeftoverRestore(uid, key) {
+  if (_restoreThisSession.has(uid + "|" + key) || !readRestoreLeft(uid).includes(key)) return false;
+  removePending(uid, key);
+  clearReplace(uid, key);
+  try { localStorage.setItem(restoreIncompleteKeyOf(uid), "1"); } catch { /* 알림만 빠진다 */ }
+  return true;
+}
 /* 복원할 때 "알던 날짜" — 화면·폰·백업에 있던 날짜(#132 Codex 2). 복원이 끊긴 뒤 다른 기기에서 새로 잰
    체성분은 이 목록에 없는 날짜라, 통째로 보낼 때도 서버에서 지우지 않고 남긴다. 알던 날짜는 백업 값이 이긴다. */
 const replaceKnownKeyOf = (uid) => "dt_replaceKnown_" + uid;
@@ -304,7 +335,7 @@ export function isDurable(key, uid = getCurrentUserId()) {
   return !(isLocalStale(key, uid) && getPending(uid).includes(key));
 }
 // 시험 전용 — 메모리 덧씌움·순번 비우기
-export function _resetStoreMemoryForTests() { _memOverlay.clear(); _writeSeq.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
+export function _resetStoreMemoryForTests() { _restoreThisSession.clear(); _memOverlay.clear(); _writeSeq.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
 // 폰 값(JSON 문자열) 대신 쓸 덧씌움 값 — 없으면 undefined
 function overlayOf(uid, key) {
   const k = seqKey(uid, key);
@@ -523,6 +554,12 @@ const store = {
   // 그 키의 최신 값이 폰에 못 적히고 메모리에만 있는가(#4) — 수신함 지우기(ack)를 미룰지 판단용
   isLocalStale(key) { return isLocalStale(key); },
   isDurable(key) { return isDurable(key); },
+  // 앞 세션의 복원이 끝나지 않아 남은 부분을 보내지 않았는지 — 한 번 읽으면 지운다(화면이 "다시 복원" 안내)
+  takeRestoreIncomplete() {
+    const uid = getCurrentUserId();
+    if (!uid) return false;
+    try { const v = localStorage.getItem(restoreIncompleteKeyOf(uid)) === "1"; if (v) localStorage.removeItem(restoreIncompleteKeyOf(uid)); return v; } catch { return false; }
+  },
   // 화면이 전체 조회 값을 받은 **뒤에** 부른다 — 그때부터 그 키의 저장은 평소처럼(합치지 않고) 보낸다.
   // 예전에는 전체 조회 안에서 지워, 화면 갱신 전의 저장이 서버 항목을 지웠다(#131 재검수 3차 3).
   // 서버 조회가 **성공해서** 받은 키만 푼다 — 조회가 실패해 폰 값을 대신 돌려준 때도 풀면, 온라인이 된 뒤
@@ -633,6 +670,7 @@ const store = {
     bumpWriteSeq(uid, key);
     const ok = writeLocalMirror(uid, key, value);
     addPending(uid, key);
+    if (opts.replace) markRestoreLeft(uid, key);
     if (opts.replace && MERGEABLE_KEYS.has(key)) {
       const wasReplace = isReplace(uid, key) && getPending(uid).includes(key);
       markReplace(uid, key);
@@ -661,6 +699,7 @@ const store = {
     let synced = 0;
     try {
       for (const key of getPending(uid)) {
+        if (dropLeftoverRestore(uid, key)) continue; // 앞 세션의 끝나지 않은 복원은 자동으로 보내지 않는다(#132 Codex 최종 1·2)
         const ov = overlayOf(uid, key); // 폰에 못 적은 최신 값이 있으면 그것이 진실(#4)
         // 앞 세션에서 폰에 못 적은 키 — 폰 값은 옛것이라 보내면 서버의 새 값을 되덮는다(재검수 2).
         // 보낼 수 있는 최신 값이 없으니 대기열만 정리하고, 전체 조회가 서버 값으로 폰을 맞춘다.
@@ -785,6 +824,7 @@ const store = {
       _serverKeysSeen.clear();
       // 아직 서버에 못 보낸(재전송 대기) 키는 서버 값으로 폰을 덮지 않고 폰 값을 쓴다 —
       // 재전송은 실패하고 전체 조회만 성공하면 서버의 옛 값이 오프라인 수정을 지웠다(교차 검수 #131 H).
+      for (const k of getPending(uid)) dropLeftoverRestore(uid, k); // 재전송을 건너뛰고 바로 조회한 때도(#132 Codex 최종 1·2)
       const pending = new Set(getPending(uid));
       const localNow = pending.size ? this.getLocalAll() : {};
       snap.forEach(d => {

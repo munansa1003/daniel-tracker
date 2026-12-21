@@ -139,3 +139,13 @@ describe("#132 Codex 5 — 빈 항목이 섞인 백업은 거른다", () => {
     expect(validateBackup(b).ok).toBe(false);
   });
 });
+
+describe("#132 Codex 최종 4 — 건강 이벤트가 목록이 아니면 거른다", () => {
+  const withEvents = (ev) => buildBackup({ allDays: {}, bodyLog: [], goals: { healthEvents: ev }, customFoods: [], customExercises: [] }, "2026-12-21T00:00:00Z");
+  it("목록이 아니거나 빈 항목이 섞이면 거절, 정상 목록·없음은 통과", () => {
+    expect(validateBackup(withEvents({ a: 1 })).ok).toBe(false);
+    expect(validateBackup(withEvents([null])).ok).toBe(false);
+    expect(validateBackup(withEvents([{ id: "e1", type: "injury", start: "2026-12-01" }])).ok).toBe(true);
+    expect(validateBackup(buildBackup({ allDays: {}, bodyLog: [], goals: {}, customFoods: [], customExercises: [] }, "2026-12-21T00:00:00Z")).ok).toBe(true);
+  });
+});
