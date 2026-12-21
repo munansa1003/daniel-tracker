@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { HEALTH_TYPES, typeMeta, eventDays, dateInEvent } from "../healthEvents.js";
+import { pressable } from "./ui/pressable.js";
 
 // 건강 이벤트(부상·질병·휴식·기타) 관리 — 목록 + 추가/수정 폼.
 //  events: [{id,type,label,start,end|null,note,exclude}]  onChange(next)
@@ -77,7 +78,7 @@ export function HealthEvents({ events, onChange, todayStr }) {
                 <span style={{ fontSize: 11.5, color: "#d4af37", fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
                   <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#d4af37" }} />종료일
                 </span>
-                <span onClick={removeEnd} style={{ fontSize: 11, color: "#b0a99b", cursor: "pointer" }}>✕ 제거</span>
+                <span {...pressable(removeEnd)} style={{ fontSize: 11, color: "#b0a99b", cursor: "pointer" }}>✕ 제거</span>
               </div>
               <input type="date" value={form.end || ""} min={form.start} onChange={(e) => setForm({ ...form, end: e.target.value })} style={{ ...dateStyle, borderColor: "rgba(212,175,55,0.4)" }} />
             </div>
@@ -88,8 +89,8 @@ export function HealthEvents({ events, onChange, todayStr }) {
                 {form.end < todayStr ? `${form.end}에 종료됨` : form.end === todayStr ? "오늘 회복함" : `${form.end}까지`}
               </span>
               <span style={{ display: "flex", gap: 13 }}>
-                <span onClick={() => setEndOpen(true)} style={{ fontSize: 11, color: "#b0a99b", cursor: "pointer" }}>수정</span>
-                <span onClick={removeEnd} style={{ fontSize: 11, color: "#b0a99b", cursor: "pointer" }}>제거</span>
+                <span {...pressable(() => setEndOpen(true))} style={{ fontSize: 11, color: "#b0a99b", cursor: "pointer" }}>수정</span>
+                <span {...pressable(removeEnd)} style={{ fontSize: 11, color: "#b0a99b", cursor: "pointer" }}>제거</span>
               </span>
             </div>
           ) : (
@@ -103,7 +104,7 @@ export function HealthEvents({ events, onChange, todayStr }) {
         <div style={{ fontSize: 11.5, color: "#b0a99b", marginBottom: 9, fontWeight: 500 }}>메모 (선택)</div>
         <textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} rows={2} placeholder="예: 자전거 낙상. 자전거·조깅 중단, 상체만 가능." style={{ ...inputStyle, marginBottom: 16, resize: "vertical" }} />
 
-        <div onClick={() => setForm({ ...form, exclude: !form.exclude })} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 13px", background: "#211f1c", border: `1px solid ${form.exclude ? "rgba(207,106,106,0.4)" : "rgba(255,255,255,0.09)"}`, borderRadius: 11, marginBottom: 18, cursor: "pointer" }}>
+        <div {...pressable(() => setForm({ ...form, exclude: !form.exclude }))} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 13px", background: "#211f1c", border: `1px solid ${form.exclude ? "rgba(207,106,106,0.4)" : "rgba(255,255,255,0.09)"}`, borderRadius: 11, marginBottom: 18, cursor: "pointer" }}>
           <div style={{ flex: 1, paddingRight: 10 }}>
             <div style={{ fontSize: 12.5, fontWeight: 500 }}>이 기간 계산에서 제외</div>
             <div style={{ fontSize: 10.5, color: "#857f73", marginTop: 2, lineHeight: 1.45 }}>장염·단식 등으로 인한 가짜 체중 변화가 적응형 유지칼로리를 왜곡하지 않게</div>
@@ -118,7 +119,7 @@ export function HealthEvents({ events, onChange, todayStr }) {
           <button onClick={save} disabled={!form.label.trim()} style={{ flex: 2, padding: 12, background: form.label.trim() ? tm.color : "#2e2b27", border: "none", borderRadius: 11, color: "#161513", fontSize: 13, fontWeight: 600, cursor: form.label.trim() ? "pointer" : "default", opacity: form.label.trim() ? 1 : 0.6 }}>저장</button>
         </div>
         {editing !== "new" && (
-          <div onClick={() => remove(form.id)} style={{ textAlign: "center", marginTop: 14, fontSize: 12, color: "#e5484d", cursor: "pointer" }}>이 기록 삭제</div>
+          <div {...pressable(() => remove(form.id))} style={{ textAlign: "center", marginTop: 14, fontSize: 12, color: "#e5484d", cursor: "pointer" }}>이 기록 삭제</div>
         )}
       </div>
     );
@@ -156,7 +157,7 @@ export function HealthEvents({ events, onChange, todayStr }) {
               </div>
               {openEnded
                 ? <button onClick={(e) => recover(ev, e)} style={{ fontSize: 11, fontWeight: 600, color: "#d4af37", background: "rgba(212,175,55,0.14)", border: "1px solid rgba(212,175,55,0.4)", borderRadius: 8, padding: "7px 11px", whiteSpace: "nowrap", cursor: "pointer", flexShrink: 0 }}>✓ 회복</button>
-                : <span onClick={(e) => reopen(ev, e)} style={{ fontSize: 10.5, color: "#857f73", whiteSpace: "nowrap", cursor: "pointer", flexShrink: 0, textDecoration: "underline" }}>되돌리기</span>}
+                : <span {...pressable((e) => reopen(ev, e))} style={{ fontSize: 10.5, color: "#857f73", whiteSpace: "nowrap", cursor: "pointer", flexShrink: 0, textDecoration: "underline" }}>되돌리기</span>}
             </div>
           );
         })

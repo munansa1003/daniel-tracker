@@ -481,6 +481,9 @@ export async function listProgressPhotos() {
   if (!uid) return [];
   try {
     const snap = await getDocs(collection(db, "users", uid, "data", "photos", "items"));
+    // 오프라인이면 Firestore가 오류 대신 **기기 캐시의 빈 목록**을 줄 수 있다 — "사진 없음"으로 보이면
+    // "다시 불러오기"도 안 나왔다(#134 교차 검수 2). 캐시에서 온 빈 목록은 "모름"으로 돌려준다.
+    if (snap && snap.metadata && snap.metadata.fromCache && (snap.empty || snap.size === 0)) return null;
     const arr = [];
     snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
     return arr.sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.ts || 0) - (b.ts || 0));

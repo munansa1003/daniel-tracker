@@ -1,4 +1,5 @@
 import { groupMealsByTime, groupExercisesByTime, aggregateDay } from "../utils.js";
+import { pressable } from "./ui/pressable.js";
 
 const WD = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -56,7 +57,7 @@ export function DateCopySheet({ type, allDays, todayStr, srcDate, onPickDate, on
         <div style={{ fontSize: 13, color: "#857f73", textAlign: "center", padding: "24px 0" }}>이 날짜엔 기록이 없어요</div>
       ) : (
         <>
-          <div onClick={() => onCopyAll(items)} style={{ background: `${color}14`, border: `1px solid ${color}33`, borderRadius: 12, padding: "10px 14px", marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
+          <div {...pressable(() => onCopyAll(items))} style={{ background: `${color}14`, border: `1px solid ${color}33`, borderRadius: 12, padding: "10px 14px", marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
             <span style={{ fontSize: 13, color, fontWeight: 600 }}>그날 전체 복사</span>
             <span style={{ fontSize: 11, color: "#857f73", fontVariantNumeric: "tabular-nums" }}>{items.length}건 · {totalK.toLocaleString()}kcal</span>
           </div>
@@ -67,7 +68,7 @@ export function DateCopySheet({ type, allDays, todayStr, srcDate, onPickDate, on
               <div key={g.key} style={{ marginBottom: 14 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                   <span style={{ fontSize: 12, fontWeight: 600 }}>{g.label}</span>
-                  <span onClick={() => onCopyGroup(gItems)} style={{ fontSize: 11, color: "#161513", background: color, borderRadius: 8, padding: "5px 10px", cursor: "pointer" }}>{short} 전체 +</span>
+                  <span {...pressable(() => onCopyGroup(gItems))} style={{ fontSize: 11, color: "#161513", background: color, borderRadius: 8, padding: "5px 10px", cursor: "pointer" }}>{short} 전체 +</span>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   {gItems.map((it, i) => (

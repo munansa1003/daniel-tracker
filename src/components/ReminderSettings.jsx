@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { REMINDER_DEFAULTS, IMPORT_SILENCE_DAYS } from "../reminders.js";
+import { pressable } from "./ui/pressable.js";
 
 const ITEMS = [
   { key: "record", ico: "🍱", n: "기록 리마인더", d: "오늘 식단·운동을 아직 안 적었으면 밤 8시에 알림 (인앱 배너도)" },
@@ -75,7 +76,7 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
   const toggle = (k) => onChange({ ...cur, [k]: !cur[k] });
 
   const Tog = ({ on, onClick }) => (
-    <div onClick={onClick} style={{ width: 42, height: 24, borderRadius: 12, background: on ? "#d4af37" : "#4a453d", position: "relative", cursor: "pointer", flexShrink: 0 }}>
+    <div {...pressable(onClick, { role: "switch", checked: on })} style={{ width: 42, height: 24, borderRadius: 12, background: on ? "#d4af37" : "#4a453d", position: "relative", cursor: "pointer", flexShrink: 0 }}>
       <div style={{ position: "absolute", top: 3, width: 18, height: 18, borderRadius: "50%", background: "#efe9de", left: on ? 21 : 3 }} />
     </div>
   );
@@ -117,7 +118,7 @@ export function ReminderSettings({ reminders, onChange, pushReady, onEnablePush,
       </div>
 
       {granted && pushReady && (
-        <div onClick={turnOff} style={{ textAlign: "center", fontSize: 11, color: "#857f73", marginTop: 10, cursor: "pointer", textDecoration: "underline" }}>알림 끄기(구독 해제)</div>
+        <div {...pressable(turnOff)} style={{ textAlign: "center", fontSize: 11, color: "#857f73", marginTop: 10, cursor: "pointer", textDecoration: "underline" }}>알림 끄기(구독 해제)</div>
       )}
 
       <div style={{ fontSize: 10, color: "#857f73", marginTop: 10, lineHeight: 1.6 }}>

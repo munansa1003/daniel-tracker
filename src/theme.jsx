@@ -5,16 +5,21 @@ export const THEME = {
   gold: "#d4af37", goldDim: "rgba(212,175,55,0.12)",
   border: "rgba(255,255,255,0.06)", borderLight: "rgba(255,255,255,0.08)",
   shadow: "0 4px 24px rgba(0,0,0,0.4), 0 1px 6px rgba(0,0,0,0.2)",
-  font: "'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+  // 글꼴 파일(pretendardvariable)이 등록하는 이름은 "Pretendard Variable" — 예전엔 "Pretendard"만 찾아
+  // 그 글꼴이 따로 설치되지 않은 기기는 기본 글꼴로 보였다(코드 검수 — 글꼴). 옛 이름은 뒤에 남김.
+  font: "'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
 };
+
+const UI_FOCUS = "#d4af37";
 
 export function GlobalStyles() {
   return (
     <style>{`
-      @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css');
       * { font-family: ${THEME.font}; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
       body { margin: 0; background: ${THEME.bg}; }
       input, select, button { font-family: ${THEME.font}; }
+      /* 키보드로 고를 때 보이는 테두리(코드 검수 #18) */
+      [role="button"]:focus-visible, [role="switch"]:focus-visible, button:focus-visible { outline: 2px solid ${UI_FOCUS}; outline-offset: 2px; }
       @keyframes dbp-fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
       @keyframes dbp-fadeIn { from { opacity: 0; } to { opacity: 1; } }
       .dbp-fade { animation: dbp-fadeUp 0.25s ease-out both; }
