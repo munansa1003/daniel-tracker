@@ -121,3 +121,31 @@ describe("buildBackup — 프로필 포함", () => {
     expect(validateBackup(bad).ok).toBe(false);
   });
 });
+
+describe("#132 Codex 5 — 빈 항목이 섞인 백업은 거른다", () => {
+  const base = () => buildBackup({ allDays: { "2026-12-15": { meals: [{ n: "밥" }], exercises: [] } }, bodyLog: [], goals: {}, customFoods: [], customExercises: [] }, "2026-12-19T00:00:00Z");
+  it.each([
+    ["식단 항목 null", (b) => { b.data.days["2026-12-15"].meals.push(null); }],
+    ["운동 항목 숫자", (b) => { b.data.days["2026-12-15"].exercises.push(3); }],
+    ["날 기록이 배열", (b) => { b.data.days["2026-12-15"] = []; }],
+    ["초안 값 null", (b) => { b.data.bodyDrafts = { "2026-12-15": null }; }],
+    ["직접 추가 음식 null", (b) => { b.data.customFoods = [null]; }],
+    ["직접 추가 음식 이름 없음", (b) => { b.data.customFoods = [{ k: 100 }]; }],
+    ["직접 추가 운동 이름이 숫자", (b) => { b.data.customExercises = [{ n: 3 }]; }],
+  ])("%s", (_name, breakIt) => {
+    const b = base();
+    expect(validateBackup(b).ok).toBe(true);
+    breakIt(b);
+    expect(validateBackup(b).ok).toBe(false);
+  });
+});
+
+describe("#132 Codex 최종 4 — 건강 이벤트가 목록이 아니면 거른다", () => {
+  const withEvents = (ev) => buildBackup({ allDays: {}, bodyLog: [], goals: { healthEvents: ev }, customFoods: [], customExercises: [] }, "2026-12-21T00:00:00Z");
+  it("목록이 아니거나 빈 항목이 섞이면 거절, 정상 목록·없음은 통과", () => {
+    expect(validateBackup(withEvents({ a: 1 })).ok).toBe(false);
+    expect(validateBackup(withEvents([null])).ok).toBe(false);
+    expect(validateBackup(withEvents([{ id: "e1", type: "injury", start: "2026-12-01" }])).ok).toBe(true);
+    expect(validateBackup(buildBackup({ allDays: {}, bodyLog: [], goals: {}, customFoods: [], customExercises: [] }, "2026-12-21T00:00:00Z")).ok).toBe(true);
+  });
+});
