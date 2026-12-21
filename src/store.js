@@ -312,6 +312,7 @@ function mergeWithRemote(uid, key, local, remote) {
 }
 
 function writeLocalMirror(uid, key, value, { quiet = false } = {}) {
+  if (_clearedUids.has(uid)) return false; // 로그아웃하며 지운 계정 — 다시 적지 않는다(#135 검수 2)
   try {
     localStorage.setItem("dt_" + uid + "_" + key, JSON.stringify(value));
     _memOverlay.delete(seqKey(uid, key));
@@ -335,7 +336,7 @@ export function isDurable(key, uid = getCurrentUserId()) {
   return !(isLocalStale(key, uid) && getPending(uid).includes(key));
 }
 // 시험 전용 — 메모리 덧씌움·순번 비우기
-export function _resetStoreMemoryForTests() { _restoreThisSession.clear(); _memOverlay.clear(); _writeSeq.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
+export function _resetStoreMemoryForTests() { _restoreThisSession.clear(); _memOverlay.clear(); _writeSeq.clear(); _clearedUids.clear(); _syncedUids.clear(); _freshUids.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
 // 폰 값(JSON 문자열) 대신 쓸 덧씌움 값 — 없으면 undefined
 function overlayOf(uid, key) {
   const k = seqKey(uid, key);
@@ -345,7 +346,9 @@ function overlayOf(uid, key) {
 let _userId = null;
 
 export function setUserId(id) {
+  if (id !== _userId) _loginGen++;
   _userId = id;
+  _clearedUids.delete(id);
   localStorage.setItem("dt_currentUser", id);
 }
 
@@ -354,6 +357,88 @@ export function getCurrentUserId() {
   const saved = localStorage.getItem("dt_currentUser");
   if (saved) { _userId = saved; return saved; }
   return null;
+}
+
+/* 로그아웃할 때 이 기기에 남은 내 기록 지우기 (코드 검수 2026-12-17 #21) — 예전에는 로그아웃해도
+   폰 저장소(dt_<uid>_*)에 몸 기록이 그대로 남아, 같은 폰을 다른 사람이 쓰면 개발 도구로 읽을 수 있었다.
+   사용자가 "로그아웃"을 직접 누른 경우에만 부른다(토큰 만료 같은 자동 로그아웃에서는 안 지운다 —
+   오프라인 기록이 사라질 수 있어서). 공용 음식·운동 캐시(dt_shared_*)는 개인 기록이 아니라 남긴다. */
+// 서버에 아직 못 올린 키 수 = 재전송 목록. 폰에만 못 적고 서버에는 간 값(메모리 덧씌움만 있음)은 세지 않는다
+// — 세면 로그아웃 때 "못 올린 기록"이라는 잘못된 경고가 떴다(#135 교차 검수 6).
+export function unsentCount(uid = getCurrentUserId()) {
+  if (!uid) return 0;
+  return getPending(uid).length;
+}
+// 못 올린 기록의 "지문" — 키마다 그 키의 쓰기 순번. 로그아웃 확인 뒤에 새로 적힌 것이 있는지 건수가 아니라
+// 이것으로 비교한다(#135 재검수 2차 17: 하나가 올라가고 새 하나가 생기면 건수는 같아 새 기록이 지워졌다).
+export function unsentSnapshot(uid = getCurrentUserId()) {
+  if (!uid) return {};
+  const out = {};
+  for (const k of getPending(uid)) out[k] = currentWriteSeq(uid, k);
+  return out;
+}
+// before 뒤에 새로 생긴(또는 다시 적힌) 못 올린 기록이 있는가. 올라가서 빠진 것은 상관없다.
+export function hasNewUnsent(before, uid = getCurrentUserId()) {
+  const now = unsentSnapshot(uid);
+  return Object.entries(now).some(([k, seq]) => !(k in (before || {})) || before[k] !== seq);
+}
+
+// 로그아웃하며 지운 계정 — 늦게 도착한 서버 조회·재전송 응답이 지운 기록을 폰에 다시 적지 않게 막는다
+// (#135 교차 검수 2). 그 계정으로 다시 로그인하면(setUserId) 풀린다.
+const _clearedUids = new Set();
+// 이번 세션에서 전체 조회(getAllData)가 성공한 계정 — 그 전에는 폰에 없는 키의 저장을 서버와 합친다(#135 Codex 1:
+// 로그아웃으로 폰을 비운 뒤 다시 로그인해 불러오기 전에 체중을 적으면 서버의 1~3일이 지워지고 4일만 남았다)
+const _syncedUids = new Set();
+// 폰에 이 계정의 기록(하루·체성분·초안)이 하나도 없는 상태로 시작했는가 — 로그아웃 뒤 다시 로그인했거나 새 기기.
+// 첫 확인 때 한 번 보고 전체 조회가 성공할 때까지 기억한다.
+const _freshUids = new Map();
+// 로그인 세대 — 로그아웃(기기 기록 지우기)·계정 바꿈마다 올린다. 그 전에 시작한 전체 조회의 늦은 답은 버린다
+// (#135 Codex 최종 1: 불러오는 중에 로그아웃 → 늦은 답이 "불러오기 완료"를 되살려, 다시 로그인하면 덮개가 안 떴다)
+let _loginGen = 0;
+// 빈 기기로 시작했는데 아직 서버 기록을 한 번도 못 받았다는 표시(폰에 적어 둠) — 그 사이 워치 자동 수신 등으로 하루 기록이
+// 생겨도, 앱을 다시 켰을 때 "평소 기기"로 보지 않는다(#135 Codex 최종 2)
+const hydrateKey = (uid) => "dt_needsHydrate_" + uid;
+function isFreshBeforeSync(uid) {
+  if (_syncedUids.has(uid)) return false;
+  if (_freshUids.has(uid)) return _freshUids.get(uid);
+  try { if (localStorage.getItem(hydrateKey(uid)) === "1") { _freshUids.set(uid, true); return true; } } catch { /* 저장소 접근 불가 */ }
+  let fresh = true;
+  try {
+    const p = "dt_" + uid + "_";
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith(p + "day:") || k === p + "bodylog" || k === p + "body-drafts")) { fresh = false; break; }
+    }
+  } catch { /* 저장소 접근 불가 — 비어 있다고 본다 */ }
+  _freshUids.set(uid, fresh);
+  if (fresh) { try { localStorage.setItem(hydrateKey(uid), "1"); } catch { /* 못 적으면 이번 세션 메모리로만 */ } }
+  return fresh;
+}
+
+export function clearLocalUserData(uid) {
+  if (!uid) return 0;
+  _loginGen++;
+  const exact = new Set(["dt_restoreLeft_" + uid, "dt_restoreIncomplete_" + uid, "dt_needsHydrate_" + uid, "dt_pendingSync_" + uid, "dt_tombstones_" + uid, "dt_migrated_" + uid, "dt_tdeeSnooze_" + uid, "dt_stale_" + uid, "dt_replace_" + uid, "dt_replaceKnown_" + uid, "dt_rebase_" + uid]);
+  _clearedUids.add(uid);
+  const prefix = "dt_" + uid + "_";
+  const doomed = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith(prefix) || exact.has(k))) doomed.push(k);
+    }
+    for (const k of doomed) localStorage.removeItem(k);
+  } catch { /* 저장소 접근 불가 — 지울 것도 없음 */ }
+  const pre = uid + "|";
+  for (const k of [..._memOverlay.keys()]) if (k.startsWith(pre)) _memOverlay.delete(k);
+  // 저장 순번은 지우지 않고 이어서 센다 — 지우면 로그아웃 전에 보낸 옛 저장의 응답이 다시 로그인한 뒤의 새 저장과
+  // 같은 순번이 되어, 새 저장의 "다시 보내기" 표시를 지웠다(#135 Codex 2)
+  _syncedUids.delete(uid);
+  _freshUids.delete(uid);
+  for (const k of [..._memRebase]) if (k.startsWith(pre)) _memRebase.delete(k);
+  for (const k of [..._rebaseSent.keys()]) if (k.startsWith(pre)) _rebaseSent.delete(k);
+  for (const k of getPending(uid)) removePending(uid, k); // 메모리 대기분까지
+  return doomed.length;
 }
 
 export function logout() {
@@ -554,6 +639,13 @@ const store = {
   // 그 키의 최신 값이 폰에 못 적히고 메모리에만 있는가(#4) — 수신함 지우기(ack)를 미룰지 판단용
   isLocalStale(key) { return isLocalStale(key); },
   isDurable(key) { return isDurable(key); },
+  // 이 계정의 기록이 하나도 없는 기기에서, 이번 세션의 전체 조회가 아직 성공하지 않았는가(#135 Codex 1 재확인) —
+  // 화면은 이 동안 입력을 막는다(조회 성공 뒤 화면 갱신 전 저장·목표·직접 추가 음식 저장이 서버를 덮던 경로)
+  isFreshBeforeSync() { const uid = getCurrentUserId(); return !!uid && isFreshBeforeSync(uid); },
+  unsentCount(uid) { return unsentCount(uid); },
+  unsentSnapshot(uid) { return unsentSnapshot(uid); },
+  hasNewUnsent(before, uid) { return hasNewUnsent(before, uid); },
+  clearLocalUserData(uid) { return clearLocalUserData(uid); },
   // 앞 세션의 복원이 끝나지 않아 남은 부분을 보내지 않았는지 — 한 번 읽으면 지운다(화면이 "다시 복원" 안내)
   takeRestoreIncomplete() {
     const uid = getCurrentUserId();
@@ -637,6 +729,7 @@ const store = {
     // 재전송이 그 키에 닿기 전의 새 저장이 합치지 않고 서버 기록을 지웠다(#132 재검수 3차 5)
     if (isReplace(uid, key) && isStaleOnDisk(uid, key) && overlayOf(uid, key) === undefined) clearReplace(uid, key);
     if (needsRebaseMerge(key) && isStaleOnDisk(uid, key) && overlayOf(uid, key) === undefined && !isReplace(uid, key)) markRebase(uid, key);
+    if (needsRebaseMerge(key) && !isReplace(uid, key) && isFreshBeforeSync(uid)) markRebase(uid, key);
     const mergeFirst = needsRebaseMerge(key) && isRebase(uid, key) && !isReplace(uid, key);
     const mySeq = bumpWriteSeq(uid, key);
     writeLocalMirror(uid, key, value);
@@ -817,11 +910,20 @@ const store = {
     // 조회하는 동안 화면이 새로 저장한 키는 폰 값이 최신이다 — 서버 값(조회 시작 무렵 것)으로 덮으면
     // 화면이 옛 값으로 돌아가고, 이어진 저장이 그 항목을 서버에서도 지웠다(#131 Codex 3)
     const mark = this.writeMark();
+    const gen = _loginGen;
     try {
       const colRef = collection(db, "users", uid, "data");
       const snap = await getDocs(colRef);
+      // 기다리는 사이 로그아웃·계정 바꿈이 있었으면 이 답은 버린다 — 폰에도, "불러오기 완료" 표시에도 남기지 않는다
+      if (gen !== _loginGen || getCurrentUserId() !== uid) return {};
+      // 오프라인이면 Firestore가 오류 대신 **기기 캐시의 답**(재로그인 직후엔 빈 목록)을 준다 — 서버 답으로 믿으면
+      // 빈 기기 덮개가 풀리고, 그 뒤 저장이 서버 이력을 통째로 덮었다(#135 Codex 1 재확인 2). 캐시 답은 실패로 본다
+      // (사진 목록 listProgressPhotos 와 같은 판단).
+      if (snap && snap.metadata && snap.metadata.fromCache) throw new Error("getAllData: 서버가 아닌 기기 캐시의 답");
       const result = {};
       _serverKeysSeen.clear();
+      _syncedUids.add(uid);
+      try { localStorage.removeItem(hydrateKey(uid)); } catch { /* 다음 성공 때 */ }
       // 아직 서버에 못 보낸(재전송 대기) 키는 서버 값으로 폰을 덮지 않고 폰 값을 쓴다 —
       // 재전송은 실패하고 전체 조회만 성공하면 서버의 옛 값이 오프라인 수정을 지웠다(교차 검수 #131 H).
       for (const k of getPending(uid)) dropLeftoverRestore(uid, k); // 재전송을 건너뛰고 바로 조회한 때도(#132 Codex 최종 1·2)

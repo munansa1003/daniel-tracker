@@ -89,6 +89,7 @@ describe("2차 3 — 식단·운동 날도 낡은 폰 값 위의 새 기록이 �
   });
 
   it("낡음 표시가 없는 평소의 하루 저장은 서버를 읽지 않고 그대로 보낸다", async () => {
+    localStorage.setItem("dt_t1_day:2026-12-16", "{}"); // 이 기기에 기록이 있는 평소 상태(#135 Codex 1의 빈 기기 규칙 밖)
     await store.set("day:2026-12-17", { meals: [{ name: "밥", ts: 1 }] });
     expect(getDocMock).not.toHaveBeenCalled();
     expect(setDocMock.mock.calls.at(-1)[1].value).toEqual({ meals: [{ name: "밥", ts: 1 }] });
@@ -347,6 +348,60 @@ describe("#131 Codex 2차", () => {
   });
 });
 
+import { clearLocalUserData } from "../store.js";
+describe("#135 Codex 검수", () => {
+  const w = (date, weight) => ({ date, weight });
+  it("1 로그아웃으로 폰을 비운 뒤 다시 로그인해 불러오기 전에 체중을 적어도 서버의 1~3일이 남는다", async () => {
+    localStorage.setItem("dt_t1_bodylog", JSON.stringify([w("2026-12-01", 73)]));
+    clearLocalUserData("t1");
+    setUserId("t1"); // 다시 로그인
+    remoteIs([w("2026-12-01", 73), w("2026-12-02", 72.9), w("2026-12-03", 72.8)]);
+    await store.set("bodylog", [w("2026-12-04", 72.7)]); // 화면은 아직 빈 목록 위에 4일만
+    expect(setDocMock.mock.calls.at(-1)[1].value.map((r) => r.date)).toEqual(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]); // 예전: 4일만
+    // 화면이 서버 값을 받기 전 두 번째 저장도 합친다
+    remoteIs(setDocMock.mock.calls.at(-1)[1].value);
+    await store.set("bodylog", [w("2026-12-04", 72.7), w("2026-12-05", 72.6)]);
+    expect(setDocMock.mock.calls.at(-1)[1].value.length).toBe(5);
+  });
+
+  it("1 재확인 2 — 오프라인이라 기기 캐시의 빈 답이 오면 조회 실패로 보고 빈 기기 보호를 풀지 않는다", async () => {
+    getDocsMock.mockResolvedValueOnce({ empty: true, size: 0, metadata: { fromCache: true }, forEach: () => {} });
+    expect(store.isFreshBeforeSync()).toBe(true);
+    await store.getAllData();
+    expect(store.isFreshBeforeSync()).toBe(true); // 예전: false — 덮개가 풀리고 다음 저장이 서버 이력을 덮었다
+    remoteIs([w("2026-12-01", 73), w("2026-12-02", 72.9)]);
+    await store.set("bodylog", [w("2026-12-04", 72.7)]);
+    expect(setDocMock.mock.calls.at(-1)[1].value.map((r) => r.date)).toEqual(["2026-12-01", "2026-12-02", "2026-12-04"]);
+    // 서버 답(캐시 아님)이 오면 풀린다
+    getDocsMock.mockResolvedValueOnce({ ...docs({ bodylog: setDocMock.mock.calls.at(-1)[1].value }), metadata: { fromCache: false } });
+    await store.getAllData();
+    expect(store.isFreshBeforeSync()).toBe(false);
+  });
+
+  it("1 같은 날 끼니도 — 빈 폰에서 불러오기 전 저장은 서버 끼니를 지우지 않는다", async () => {
+    const A = { n: "밥", ts: 1 }, B = { n: "국", ts: 2 };
+    remoteIs({ meals: [A] });
+    await store.set("day:2026-12-17", { meals: [B] });
+    expect(setDocMock.mock.calls.at(-1)[1].value.meals).toEqual(expect.arrayContaining([A, B]));
+  });
+
+  it("2 로그아웃 전에 보낸 옛 저장의 응답이 다시 로그인한 뒤 새 저장의 '다시 보내기' 표시를 지우지 않는다", async () => {
+    localStorage.setItem("dt_t1_day:2026-12-16", "{}");
+    let releaseOld;
+    setDocMock.mockReturnValueOnce(new Promise((r) => { releaseOld = r; }));
+    const old = store.set("day:2026-12-17", { meals: [{ n: "밥", ts: 1 }] });
+    await Promise.resolve();
+    clearLocalUserData("t1");
+    setUserId("t1");
+    localStorage.setItem("dt_t1_day:2026-12-16", "{}");
+    remoteIs({ meals: [] });
+    setDocMock.mockRejectedValueOnce(new Error("offline"));
+    await store.set("day:2026-12-17", { meals: [{ n: "국", ts: 2 }] }); // 새 저장 실패 — 대기열에 있어야 함
+    releaseOld(); await old;
+    expect(getPending("t1")).toContain("day:2026-12-17"); // 예전: 옛 응답이 표시를 지움
+  });
+});
+
 describe("#131 Codex 최종", () => {
   it("1 서버에 없던 오늘 첫 끼니가 폰에만 남은 채 재시작 — 재전송 실패·전체 조회 성공이어도 화면에 오늘이 있고, 이어 적은 국과 함께 올라간다", async () => {
     const A = { n: "밥", ts: 1 }, B = { n: "국", ts: 2 };
@@ -362,5 +417,33 @@ describe("#131 Codex 최종", () => {
     getDocMock.mockReset(); getDocMock.mockResolvedValue({ exists: () => false });
     await store.set("day:2026-12-20", { meals: [A, B] });
     expect(setDocMock.mock.calls.at(-1)[1].value.meals).toEqual([A, B]); // 예전: [B] — 밥이 사라졌다
+  });
+});
+
+describe("#135 Codex 최종", () => {
+  it("1 불러오는 중에 로그아웃 → 같은 계정으로 다시 로그인 → 늦게 온 옛 답은 버려져 빈 기기 보호가 남는다", async () => {
+    let release;
+    getDocsMock.mockReturnValueOnce(new Promise((r) => { release = () => r(docs({ bodylog: [{ date: "2026-12-01", weight: 73 }] })); }));
+    expect(store.isFreshBeforeSync()).toBe(true);
+    const p = store.getAllData();
+    clearLocalUserData("t1"); // 로그아웃
+    setUserId("t1"); // 같은 계정으로 다시 로그인
+    release();
+    expect(await p).toEqual({});
+    expect(store.isFreshBeforeSync()).toBe(true); // 예전: false — 덮개가 안 떠 다음 저장이 서버 이력을 덮었다
+    expect(localStorage.getItem("dt_t1_bodylog")).toBeNull();
+  });
+
+  it("2 빈 기기에서 첫 조회가 실패한 사이 하루 기록이 생겨도, 다시 켜면 여전히 빈 기기로 본다", async () => {
+    expect(store.isFreshBeforeSync()).toBe(true);
+    getDocsMock.mockRejectedValueOnce(new Error("offline"));
+    await store.getAllData();
+    await store.set("day:2026-12-20", { meals: [], exercises: [{ n: "걷기", importKey: "k1" }] }); // 자동 수신 등
+    _resetStoreMemoryForTests(); setUserId("t1"); // 앱 다시 시작
+    expect(store.isFreshBeforeSync()).toBe(true); // 예전: false — 폰에 하루 기록이 있어 "평소 기기"로 봤다
+    getDocsMock.mockResolvedValueOnce(docs({}));
+    await store.getAllData();
+    expect(store.isFreshBeforeSync()).toBe(false);
+    expect(localStorage.getItem("dt_needsHydrate_t1")).toBeNull();
   });
 });
