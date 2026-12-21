@@ -430,6 +430,6 @@ describe("v2.2 감사 #122 고침 — 오후 표시·기간 앞 공백·부분 �
   it("월별 집계에 평균 기준 한 줄", () => {
     const s = state();
     s.allDays["2026-06-20"] = { mode: "cut", meals: [{ n: "유월", k: 1500, p: 150, c: 100, f: 40, serving: 1 }], exercises: [] };
-    expect(buildAnalysisPackage(s, { start: "2026-06-15", end: TODAY }, TODAY)).toContain("(평균 = 그달 기록일(식단·운동 중 하나라도 적은 날) 전체로 나눈 값)");
+    expect(buildAnalysisPackage(s, { start: "2026-06-15", end: TODAY }, TODAY)).toContain("(평균 = 그달 식단을 적은 날로 나눈 값. 운동만 한 날은 운동 회수에만 셈)");
   });
 });

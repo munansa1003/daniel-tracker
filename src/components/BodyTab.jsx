@@ -20,6 +20,8 @@ import { FIELD, IconButton, FieldLabel } from "./ui/Field.jsx";
 import { coachErrorText } from "../aiInput.js";
 import { buildBodyEntry } from "../recordSafety.js";
 
+const HISTORY_PAGE = 30; // 체성분 기록 목록을 펼칠 때 한 번에 더 보이는 개수(코드 검수 #13)
+
 export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user, goals, onSaveGoals, allDays, bodyDrafts = {}, onConfirmDraft, onDiscardDraft }) {
   const [w, setW] = useState("");
   const [m, setM] = useState("");
@@ -32,11 +34,19 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   useEffect(() => {
     if (formDateRef.current === date) return;
     formDateRef.current = date;
-    setShowForm(false); setEditIdx(null);
+    setShowForm(false); setEditDate(null);
     setW(""); setM(""); setFp(""); setSc("");
   }, [date]);
   const [draftIn, setDraftIn] = useState({}); // 초안별 확정 입력 {date: {m, sc}} — 프리필 주입 없음(열린 폼 덮어쓰기 금지)
-  const [editIdx, setEditIdx] = useState(null);
+  // 고치는 기록은 **날짜**로 기억한다 — 예전에는 목록 위치(번호)로 기억해, 고치는 사이 새 기록이 동기화되면
+  // 번호가 밀려 다른 날짜 기록을 덮었다(#133 교차 검수 9)
+  const [editDate, setEditDate] = useState(null);
+  // 고치던 기록이 동기화로 지워지면 창이 말없이 닫혔다 — 알리고 닫는다(#133 재검수 2차 10)
+  useEffect(() => {
+    if (editDate === null || bodyLog.some(b => b.date === editDate)) return;
+    setEditDate(null);
+    try { window.alert?.("고치던 기록이 다른 기기에서 지워졌어요. 다시 확인해 주세요."); } catch { /* 알림 창 없음 */ }
+  }, [bodyLog, editDate]);
   const [ew, setEw] = useState("");
   const [em, setEm] = useState("");
   const [efp, setEfp] = useState("");
@@ -54,6 +64,9 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const [chartTab, setChartTab] = useState("weight");
   const [chartPeriod, setChartPeriod] = useState(30); // 7 | 30 | 90 | 9999(전체) — 날짜(일) 기준
   const [showAllHistory, setShowAllHistory] = useState(false);
+  // 펼쳤을 때 보이는 개수 — 30건씩 늘린다. 예전에는 "전체 보기"가 30건에서 멈춰 그보다 옛 기록은
+  // 이 목록에서 고치거나 지울 수 없었다(코드 검수 #13).
+  const [histLimit, setHistLimit] = useState(HISTORY_PAGE);
   const lpBody = useLongPress(400);
   const landscape = useOrientation();
 
@@ -137,14 +150,17 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
     if (!prev || !latest || !allDays) return null;
     const entries = Object.entries(allDays).filter(([d]) => d > prev.date && d <= latest.date && isCompletedDay(d));
     if (entries.length === 0) return null;
-    let totalP = 0, totalK = 0, totalEx = 0, exDays = 0;
+    let totalP = 0, totalK = 0, totalEx = 0, exDays = 0, mealDays = 0;
     entries.forEach(([, d]) => {
+      // 식단을 안 적은 날(운동만 들어온 날)은 섭취 평균에서 뺀다 — 0kcal 로 들어가 평균을 끌어내리고
+      // AI 코칭에도 그 값이 갔다(코드 검수 #11). 운동 평균은 예전처럼 전체 날 기준.
+      if ((d.meals || []).length) mealDays++;
       (d.meals || []).forEach(ml => { totalP += ml.p * ml.serving; totalK += ml.k * ml.serving; });
       const dayEx = (d.exercises || []).reduce((s, e) => s + (e.kcal || 0), 0);
       totalEx += dayEx; if (dayEx > 0) exDays++;
     });
     const days = entries.length;
-    return { days, avgP: Math.round(totalP / days), avgK: Math.round(totalK / days), totalSessions: exDays, avgBurn: Math.round(totalEx / days), weeklyEx: Math.round(exDays / (days / 7) * 10) / 10 };
+    return { days, mealDays, avgP: mealDays ? Math.round(totalP / mealDays) : 0, avgK: mealDays ? Math.round(totalK / mealDays) : 0, totalSessions: exDays, avgBurn: Math.round(totalEx / days), weeklyEx: Math.round(exDays / (days / 7) * 10) / 10 };
   }, [prev, latest, allDays]);
 
   const fetchCoaching = async (current, previous) => {
@@ -153,7 +169,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
       const res = await postAI("/api/analyze-body", {
           current: { weight: current.weight, muscle: current.muscle, fatPct: current.fatPct, score: current.score },
           previous: previous ? { date: previous.date, weight: previous.weight, muscle: previous.muscle, fatPct: previous.fatPct } : null,
-          dietSummary: periodSummary ? { avgP: periodSummary.avgP, avgK: periodSummary.avgK, days: periodSummary.days } : null,
+          dietSummary: periodSummary && periodSummary.mealDays ? { avgP: periodSummary.avgP, avgK: periodSummary.avgK, days: periodSummary.mealDays } : null,
           exerciseSummary: periodSummary ? { totalSessions: periodSummary.totalSessions, avgBurn: periodSummary.avgBurn } : null,
           goals: goals ? { weight: goals.weight, fatPct: goals.fatPct, muscle: goals.muscle } : null
       });
@@ -183,12 +199,14 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
 
   const startEdit = (idx) => {
     const b = bodyLog[bodyLog.length - 1 - idx];
-    setEditIdx(idx); setEw(String(b.weight)); setEm(String(b.muscle)); setEfp(String(b.fatPct)); setEsc(String(b.score || ""));
+    if (!b) return;
+    setEditDate(b.date); setEw(String(b.weight)); setEm(String(b.muscle)); setEfp(String(b.fatPct)); setEsc(String(b.score || ""));
   };
   const saveEdit = () => {
-    const realIdx = bodyLog.length - 1 - editIdx;
+    const realIdx = bodyLog.findIndex(b => b.date === editDate);
+    if (realIdx < 0) { alert("고치던 기록이 다른 기기에서 지워졌어요. 다시 확인해 주세요."); setEditDate(null); return; }
     if (onEditBody && ew) onEditBody(realIdx, { weight: parseFloat(ew), muscle: parseFloat(em) || 0, fatPct: parseFloat(efp) || 0, score: parseInt(esc) || 0 });
-    setEditIdx(null);
+    setEditDate(null);
   };
   // 삭제 — 꾹 누르기 액션바와 수정 폼 양쪽에서 부른다. displayIdx는 최신순 표시 인덱스라
   // 실제 인덱스로 되돌린다(displayHistory가 slice(-N).reverse()이므로 length-1-i로 일대일).
@@ -199,15 +217,21 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
     const b = bodyLog[realIdx];
     if (!onDeleteBody || !b) return;
     if (!confirm(`${b.date} 체성분 기록(${b.weight}kg)을 삭제할까요?\n되돌릴 수 없습니다.`)) return;
-    setEditIdx(null);
+    setEditDate(null);
     onDeleteBody(realIdx);
+  };
+  // 수정 창의 삭제 — 날짜로 찾는다(#133 검수 9)
+  const handleDeleteDate = (d) => {
+    const realIdx = bodyLog.findIndex(b => b.date === d);
+    if (realIdx >= 0) handleDelete(bodyLog.length - 1 - realIdx);
   };
 
 
   const chgSign = (v) => v > 0 ? "+" + v : String(v);
   const adjustGoal = (key, delta) => { if (onSaveGoals && goals) { const v = Math.round(((goals[key] || 0) + delta) * 10) / 10; if (v > 0) onSaveGoals({ ...goals, [key]: v }); } };
 
-  const displayHistory = showAllHistory ? bodyLog.slice(-30).reverse() : bodyLog.slice(-3).reverse();
+  const displayHistory = showAllHistory ? bodyLog.slice(-histLimit).reverse() : bodyLog.slice(-3).reverse();
+  const moreHistory = showAllHistory ? Math.max(0, bodyLog.length - histLimit) : 0;
 
   // ── 완성 대기 초안 (인바디 자동 수신) ──
   // 선택 날짜와 무관하게 전부 노출 — 과거 초안이 비가시로 적체되지 않게. 확정된 날짜는
@@ -489,7 +513,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   // 측정 사이 식단/운동 요약
   const periodCard = latest && periodSummary && (
     <div style={{ marginBottom: 24 }}>
-      <SectionHeader>{`측정 사이 요약 (${periodSummary.days}일)`}</SectionHeader>
+      <SectionHeader>{`측정 사이 요약 (${periodSummary.days}일${periodSummary.mealDays < periodSummary.days ? ` · 식단 ${periodSummary.mealDays}일 평균` : ""})`}</SectionHeader>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
         {[
           ["평균 단백질", periodSummary.avgP, "g/일"],
@@ -510,10 +534,10 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const photosCard = <div style={{ marginBottom: 24 }}><ProgressPhotos date={date} bodyLog={bodyLog} /></div>;
 
   // 기록 고치기(시트) — 히스토리 줄을 누르면 열린다
-  const editRow = editIdx !== null ? displayHistory[editIdx] : null;
+  const editRow = editDate !== null ? (displayHistory.find(b => b.date === editDate) || bodyLog.find(b => b.date === editDate) || null) : null;
   const editGuard = editRow ? checkSmmLbm(parseFloat(em), editRow.lbm) : { warn: false };
   const editSheet = (
-    <Sheet open={!!editRow} onClose={() => setEditIdx(null)} title={editRow ? `${editRow.date} 수정` : ""}>
+    <Sheet open={!!editRow} onClose={() => setEditDate(null)} title={editRow ? `${editRow.date} 수정` : ""}>
       {editRow && <>
         {sampleTimeLabel(editRow.sampleTs) && <div style={{ fontSize: UI.fs.sm, color: UI.sub, margin: "-8px 4px 4px", ...NUM }}>측정 시각 {sampleTimeLabel(editRow.sampleTs)}</div>}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -529,8 +553,8 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
         {/* 삭제는 식사(EditMealForm)·운동(EditExForm) 수정 폼과 같은 자리.
             꾹 누르기 액션바에만 있으면 탭→수정 경로로 들어온 사용자가 영영 못 찾는다(실사용 신고). */}
         <div style={{ display: "flex", gap: 8, marginTop: 24 }}>
-          <PillButton tone="soft" onClick={() => handleDelete(editIdx)} style={{ color: UI.warn }}>삭제</PillButton>
-          <PillButton tone="soft" onClick={() => setEditIdx(null)} style={{ flex: 1, color: UI.sub }}>취소</PillButton>
+          <PillButton tone="soft" onClick={() => handleDeleteDate(editDate)} style={{ color: UI.warn }}>삭제</PillButton>
+          <PillButton tone="soft" onClick={() => setEditDate(null)} style={{ flex: 1, color: UI.sub }}>취소</PillButton>
           <PillButton tone="gold" onClick={saveEdit} style={{ flex: 2 }}>저장</PillButton>
         </div>
       </>}
@@ -577,8 +601,14 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
             </div>
           );
         })}
+        {moreHistory > 0 && (
+          <button type="button" onClick={() => setHistLimit(n => n + HISTORY_PAGE)}
+            style={{ width: "100%", minHeight: UI.hit, background: "none", borderTop: `1px solid ${UI.line}`, borderRight: "none", borderBottom: "none", borderLeft: "none", color: UI.sub, fontSize: UI.fs.md, fontFamily: "inherit", cursor: "pointer" }}>
+            {`${Math.min(HISTORY_PAGE, moreHistory)}건 더 보기 (남은 ${moreHistory}건)`}
+          </button>
+        )}
         {bodyLog.length > 3 && (
-          <button type="button" onClick={() => setShowAllHistory(!showAllHistory)}
+          <button type="button" onClick={() => { setShowAllHistory(!showAllHistory); setHistLimit(HISTORY_PAGE); setEditDate(null); lpBody.clear(); /* 길게 누르기 선택도 푼다(#133 검수 8) */ }}
             style={{ width: "100%", minHeight: UI.hit, background: "none", borderTop: `1px solid ${UI.line}`, borderRight: "none", borderBottom: "none", borderLeft: "none", color: UI.sub, fontSize: UI.fs.md, fontFamily: "inherit", cursor: "pointer" }}>
             {showAllHistory ? "접기" : `전체 보기 (${bodyLog.length}건)`}
           </button>
