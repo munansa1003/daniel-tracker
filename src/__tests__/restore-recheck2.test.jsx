@@ -14,6 +14,7 @@ vi.mock("firebase/firestore", () => ({
 
 import store, { setUserId, _resetStoreMemoryForTests } from "../store.js";
 import { restoreSend } from "../restoreSend.js";
+import { getPending } from "../syncQueue.js";
 
 const mon = { date: "2026-12-15", weight: 73 }, tue = { date: "2026-12-16", weight: 72.9 }, wed = { date: "2026-12-17", weight: 72.8 };
 
@@ -92,16 +93,27 @@ describe("#132 재검수 3차", () => {
 });
 
 describe("#132 Codex 2 — 끊긴 복원 뒤 다른 기기에서 새로 잰 체성분은 남는다", () => {
-  it("백업 [월] 복원(알던 날 월·화) 끊김 → 다른 기기 수 측정 → 재시작 재전송은 [월, 수] (화는 백업대로 지움)", async () => {
-    setDocMock.mockRejectedValue(new Error("offline"));
+  it("백업 [월] 복원(알던 날 월·화) 끊김 → 다른 기기 수 측정 → 같은 세션 재전송은 [월, 수] (화는 백업대로 지움)", async () => {
     store.stage("bodylog", [mon], { replace: true, known: ["2026-12-15", "2026-12-16"] });
-    _resetStoreMemoryForTests(); // 앱 재시작
-    setDocMock.mockReset(); setDocMock.mockResolvedValue();
     getDocMock.mockResolvedValue({ exists: () => true, data: () => ({ value: [mon, tue, wed] }) });
     await store.flushPendingSync();
     expect(setDocMock.mock.calls.at(-1)[1].value.map((r) => r.date)).toEqual(["2026-12-15", "2026-12-17"]); // 예전: [월] — 수가 사라짐
     expect(JSON.parse(localStorage.getItem("dt_replace_t1") || "[]")).toEqual([]);
     expect(JSON.parse(localStorage.getItem("dt_replaceKnown_t1") || "{}")).toEqual({});
+  });
+
+  it("#132 Codex 최종 1·2 — 끊긴 복원을 남긴 채 앱을 다시 켜면 남은 부분을 자동으로 보내지 않고 '다시 복원'을 알린다", async () => {
+    setDocMock.mockRejectedValue(new Error("offline"));
+    store.stage("bodylog", [mon], { replace: true, known: ["2026-12-15", "2026-12-16"] });
+    store.stage("day:2026-12-15", { meals: [{ n: "밥", ts: 1 }] }, { replace: true });
+    _resetStoreMemoryForTests(); // 앱 재시작 — 그 사이 다른 기기가 월요일 체성분을 다시 재고 식사를 추가
+    setDocMock.mockReset(); setDocMock.mockResolvedValue();
+    await store.flushPendingSync();
+    expect(setDocMock).not.toHaveBeenCalled(); // 예전: 남은 복원 값을 보내 다른 기기의 새 기록을 덮었다
+    expect(getPending("t1")).toEqual([]);
+    expect(JSON.parse(localStorage.getItem("dt_replace_t1") || "[]")).toEqual([]);
+    expect(store.takeRestoreIncomplete()).toBe(true);
+    expect(store.takeRestoreIncomplete()).toBe(false); // 한 번만 알린다
   });
 
   it("알던 날짜 목록이 없으면(옛 방식) 예전처럼 통째로 보낸다", async () => {
