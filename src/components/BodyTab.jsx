@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import store, { getCurrentUserId } from "../store.js";
 import { postAI } from "../aiApi.js";
 import { isCompletedDay, today } from "../utils.js";
@@ -18,6 +18,7 @@ import { SectionHeader } from "./ui/SectionHeader.jsx";
 import { Sheet } from "./ui/Sheet.jsx";
 import { FIELD, IconButton, FieldLabel } from "./ui/Field.jsx";
 import { coachErrorText } from "../aiInput.js";
+import { buildBodyEntry } from "../recordSafety.js";
 
 export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user, goals, onSaveGoals, allDays, bodyDrafts = {}, onConfirmDraft, onDiscardDraft }) {
   const [w, setW] = useState("");
@@ -25,6 +26,15 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const [fp, setFp] = useState("");
   const [sc, setSc] = useState("");
   const [showForm, setShowForm] = useState(false);
+  // 보는 날짜가 바뀌면(자정 넘김 자동 이동 포함) 열어 둔 입력·수정 창을 닫는다 — 그대로 두면 연 날의 값이
+  // 새 날에 저장되고, 빈 칸은 새 날에 기존 값이 없어 0이 됐다(교차 검수 #131 재검수 10·13).
+  const formDateRef = useRef(date);
+  useEffect(() => {
+    if (formDateRef.current === date) return;
+    formDateRef.current = date;
+    setShowForm(false); setEditIdx(null);
+    setW(""); setM(""); setFp(""); setSc("");
+  }, [date]);
   const [draftIn, setDraftIn] = useState({}); // 초안별 확정 입력 {date: {m, sc}} — 프리필 주입 없음(열린 폼 덮어쓰기 금지)
   const [editIdx, setEditIdx] = useState(null);
   const [ew, setEw] = useState("");
@@ -163,7 +173,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
 
   const handleSave = () => {
     if (!w) return;
-    const entry = { date, weight: parseFloat(w), muscle: parseFloat(m) || 0, fatPct: parseFloat(fp) || 0, score: parseInt(sc) || 0 };
+    const entry = buildBodyEntry(date, bodyLog.find(b => b.date === date), w, m, fp, sc); // 빈 칸 = 그날 값 유지(코드 검수 #3)
     const newLog = [...bodyLog.filter(b => b.date !== date), entry].sort((a, b) => a.date.localeCompare(b.date));
     addBody(w, m, fp, sc);
     setW(""); setM(""); setFp(""); setSc(""); setShowForm(false);
@@ -295,12 +305,12 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const formCard = (
     <Sheet open={showForm} onClose={() => setShowForm(false)} title="체성분 기록">
       <div style={{ fontSize: UI.fs.sm, color: UI.sub, margin: "-8px 4px 8px", ...NUM }}>{date}</div>
-      {existing && <div style={{ background: UI.chip, borderRadius: UI.radius.inner, padding: "10px 14px", fontSize: UI.fs.sm, color: UI.sub, ...NUM }}>기존: {existing.weight}kg · {existing.muscle}kg · {existing.fatPct}% · {existing.score || "-"}점</div>}
+      {existing && <div style={{ background: UI.chip, borderRadius: UI.radius.inner, padding: "10px 14px", fontSize: UI.fs.sm, color: UI.sub, ...NUM }}>기존: {existing.weight}kg · {existing.muscle}kg · {existing.fatPct}% · {existing.score || "-"}점<br />체중은 꼭 적어 주세요. 나머지 비운 칸은 기존 값 그대로 둬요</div>}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
-        {[["체중 (kg)", w, setW, "0.1"], ["골격근량 (kg)", m, setM, "0.1"], ["체지방률 (%)", fp, setFp, "0.1"], ["인바디 점수", sc, setSc, "1"]].map(([l, v, set, step]) => (
+        {[["체중 (kg)", w, setW, "0.1", existing?.weight], ["골격근량 (kg)", m, setM, "0.1", existing?.muscle], ["체지방률 (%)", fp, setFp, "0.1", existing?.fatPct], ["인바디 점수", sc, setSc, "1", existing?.score]].map(([l, v, set, step, keep]) => (
           <div key={l}>
             <FieldLabel style={{ margin: "12px 4px 6px" }}>{l}</FieldLabel>
-            <input type="number" inputMode="decimal" step={step} placeholder="0" aria-label={l} value={v} onChange={e => set(e.target.value)} style={{ ...FIELD, textAlign: "center", fontSize: 18, ...NUM }} />
+            <input type="number" inputMode="decimal" step={step} placeholder={keep ? String(keep) : "0"} aria-label={l} value={v} onChange={e => set(e.target.value)} style={{ ...FIELD, textAlign: "center", fontSize: 18, ...NUM }} />
           </div>
         ))}
       </div>
