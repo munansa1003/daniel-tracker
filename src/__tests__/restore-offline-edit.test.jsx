@@ -3,7 +3,7 @@
 // 손대지 않은 복원 값이 다른 기기의 새 기록을 덮지 않는다(#132 의 보호).
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const s = vi.hoisted(() => ({ docs: new Map(), online: true, setCalls: [], cacheOnly: false }));
+const s = vi.hoisted(() => ({ docs: new Map(), online: true, setCalls: [], cacheOnly: false, sendHangs: false }));
 vi.mock("../firebase.js", () => ({ db: {} }));
 vi.mock("firebase/firestore", () => {
   const snapOf = (path) => ({ exists: () => s.docs.has(path), data: () => JSON.parse(s.docs.get(path)), metadata: { fromCache: s.cacheOnly } });
@@ -11,7 +11,7 @@ vi.mock("firebase/firestore", () => {
     doc: (_db, ...p) => p.join("/"), collection: (_db, ...p) => p.join("/"),
     getDoc: async (path) => { if (!s.online) throw new Error("offline"); return snapOf(path); },
     // 오프라인의 setDoc 은 실패가 아니라 끝나지 않는다
-    setDoc: async (path, v) => { s.setCalls.push(path); if (!s.online) return new Promise(() => {}); s.docs.set(path, JSON.stringify(v)); },
+    setDoc: async (path, v) => { s.setCalls.push(path); if (!s.online || s.sendHangs) return new Promise(() => {}); s.docs.set(path, JSON.stringify(v)); },
     deleteDoc: async (path) => { if (!s.online) return new Promise(() => {}); s.docs.delete(path); },
     getDocs: async (path) => {
       if (!s.online) throw new Error("offline");
@@ -40,7 +40,7 @@ const rice = { n: "밥", ts: 1, serving: 1 }, soup = { n: "국", ts: 2, serving:
 const mon = { date: "2026-12-14", weight: 73 }, tue = { date: "2026-12-15", weight: 72.9 }, wed = { date: "2026-12-16", weight: 72.8 };
 
 beforeEach(() => {
-  localStorage.clear(); s.docs.clear(); s.setCalls.length = 0; s.online = true; s.cacheOnly = false;
+  localStorage.clear(); s.docs.clear(); s.setCalls.length = 0; s.online = true; s.cacheOnly = false; s.sendHangs = false;
   _resetStoreMemoryForTests(); setUserId("t1");
   localStorage.setItem("dt_t1_day:2026-12-01", "{}"); // 기록이 있는 평소 기기
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -118,6 +118,7 @@ describe("끊긴 복원 뒤 오프라인에서 적은 끼니", () => {
     await store.set(D, { meals: [rice, soup], exercises: [] });
     expect(names(server(D))).toEqual(["국x1", "달걀x1", "밥x1"]);
     expect(getPending("t1")).toEqual([]);
+    expect(localStorage.getItem("dt_restoreEdits_t1")).toBe("{}"); // 보냈으니 폰의 손댄 표시는 지운다
     await store.set(D, { meals: [rice], exercises: [] }); // 방금 넣은 국을 지움
     expect(names(server(D))).toEqual(["달걀x1", "밥x1"]);
     const all = await start();
@@ -210,6 +211,189 @@ describe("항목 가려내기(restoreEdits)", () => {
   });
 });
 
+// 폰 저장 공간이 꽉 찬 순간(감사 #136 F1) — 값이나 손댄 표시를 폰에 못 적었으면 다시 켠 뒤 보내지 않고 서버 값이 이긴다
+describe("끊긴 복원 뒤 폰 저장 공간이 꽉 찼을 때", () => {
+  // full(키 이름)이 참인 키는 적기가 실패한다. 돌려주는 함수를 부르면 풀린다
+  const fillPhone = (full) => {
+    const orig = localStorage.setItem.bind(localStorage);
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementation((k, v) => { if (full(k)) throw new DOMException("full", "QuotaExceededError"); return orig(k, v); });
+    return () => spy.mockRestore();
+  };
+  const EDITS = "dt_restoreEdits_t1";
+  const rice2 = { ...rice, serving: 2 }, rice3 = { ...rice, serving: 3 };
+  // 복원이 끊긴 뒤 다시 켠 오프라인 폰
+  const interrupted = async (key, value, opts) => {
+    s.online = false;
+    store.stage(key, value, { replace: true, ...opts });
+    restart(); await store.flushPendingSync();
+  };
+
+  it("고친 값을 폰에 못 적었으면 — 다른 기기의 밥 2공기가 백업의 1공기로 돌아가지 않는다", async () => {
+    await interrupted(D, { meals: [rice, egg], exercises: [] });
+    const free = fillPhone((k) => k === "dt_t1_" + D);
+    store.set(D, { meals: [rice3, egg, soup], exercises: [] }); await settle(); free();
+    putServer(D, { meals: [rice2, egg], exercises: [] });
+    restart(); s.online = true;
+    const all = await start();
+    expect(names(server(D))).toEqual(["달걀x1", "밥x2"]);
+    expect(names(all[D])).toEqual(["달걀x1", "밥x2"]);
+    expect(getPending("t1")).toEqual([]);
+    expect(store.takeRestoreIncomplete()).toBe(true);
+  });
+
+  it("그 상태로 다시 켜서 오프라인으로 또 적어도 — 새로 적은 것만 올라간다", async () => {
+    await interrupted(D, { meals: [rice, egg], exercises: [] });
+    const free = fillPhone((k) => k === "dt_t1_" + D);
+    store.set(D, { meals: [rice3, egg], exercises: [] }); await settle(); free();
+    restart(); await store.flushPendingSync();
+    store.set(D, { meals: [rice, egg, soup], exercises: [] }); await settle();
+    putServer(D, { meals: [rice2], exercises: [] });
+    restart(); s.online = true; await start();
+    expect(names(server(D))).toEqual(["국x1", "달걀x1", "밥x2"]);
+  });
+
+  it("손댄 표시를 못 적었으면 — 하루 기록·목표·프로필·직접 추가 음식·체성분 모두 서버 값 그대로다", async () => {
+    const cases = {
+      [D]: [{ meals: [rice], exercises: [] }, { meals: [rice, soup], exercises: [] }, { meals: [rice2, egg], exercises: [] }],
+      goals: [{ weight: 72, fatPct: 15 }, { weight: 72, fatPct: 12 }, { weight: 68, fatPct: 15 }],
+      profile: [{ height: 170, age: 30 }, { height: 170, age: 31 }, { height: 175, age: 30 }],
+      "custom-foods": [[{ n: "두부", k: 80 }], [{ n: "두부", k: 80 }, { n: "김", k: 5 }], [{ n: "두부", k: 90 }]],
+      bodylog: [[mon], [mon, wed], [{ ...mon, weight: 71 }, tue]],
+    };
+    s.online = false;
+    for (const [k, [backup]] of Object.entries(cases)) store.stage(k, backup, { replace: true });
+    restart(); await store.flushPendingSync();
+    const free = fillPhone((k) => k === EDITS || k === "dt_rebase_t1");
+    for (const [k, [, mine]] of Object.entries(cases)) store.set(k, mine);
+    await settle(); free();
+    for (const [k, [, , other]] of Object.entries(cases)) putServer(k, other);
+    restart(); s.online = true; s.setCalls.length = 0; await start();
+    for (const [k, [, , other]] of Object.entries(cases)) expect(server(k)).toEqual(other);
+    expect(s.setCalls).toEqual([]);
+    expect(store.takeRestoreIncomplete()).toBe(true);
+  });
+
+  it.each([["읽을 수 없는 글자", () => "{bad"], ["모양이 다른 표시", () => JSON.stringify({ [D]: { "meals/밥|1": 1 } })]])("손댄 표시가 깨졌으면(%s) 보내지 않고 서버 값이 이긴다", async (_n, broken) => {
+    await interrupted(D, { meals: [rice], exercises: [] });
+    store.set(D, { meals: [rice, soup], exercises: [] }); await settle();
+    putServer(D, { meals: [rice2, egg], exercises: [] });
+    localStorage.setItem(EDITS, broken());
+    restart(); s.online = true; await start();
+    expect(names(server(D))).toEqual(["달걀x1", "밥x2"]);
+    expect(getPending("t1")).toEqual([]);
+  });
+
+  it("전체 조회가 합쳐 준 뒤 표시가 깨져도 마찬가지다(보내기만 실패한 채 다시 켬)", async () => {
+    await interrupted(D, { meals: [rice], exercises: [] });
+    store.set(D, { meals: [rice, soup], exercises: [] }); await settle();
+    putServer(D, { meals: [rice2], exercises: [] });
+    restart(); s.online = true;
+    expect(names((await store.getAllData())[D])).toEqual(["국x1", "밥x2"]); // 재전송 없이 조회만 성공 — 화면은 합친 값
+    putServer(D, { meals: [rice2, egg], exercises: [] });
+    localStorage.setItem(EDITS, "{bad");
+    restart(); await start();
+    expect(names(server(D))).toEqual(["달걀x1", "밥x2"]);
+  });
+
+  it("먼저 제대로 적힌 국은 잃지 않는다 — 두 번째 고침만 폰에 못 적었을 때", async () => {
+    for (const bad of ["dt_t1_" + D, EDITS]) {
+      localStorage.clear(); localStorage.setItem("dt_t1_day:2026-12-01", "{}"); restart();
+      await interrupted(D, { meals: [rice], exercises: [] });
+      store.set(D, { meals: [rice, soup], exercises: [] }); await settle();
+      const free = fillPhone((k) => k === bad);
+      store.set(D, { meals: [rice3, soup], exercises: [] }); await settle(); free();
+      putServer(D, { meals: [rice2, egg], exercises: [] });
+      restart(); s.online = true; await start();
+      expect(names(server(D))).toEqual(["국x1", "달걀x1", "밥x2"]); // 밥은 서버 값, 국은 올라감
+      expect(getPending("t1")).toEqual([]);
+    }
+  });
+
+  it("앱을 끄지 않았으면 폰에 못 적었어도 내가 고친 것까지 올라간다", async () => {
+    await interrupted(D, { meals: [rice], exercises: [] });
+    const free = fillPhone((k) => k === "dt_t1_" + D || k === EDITS);
+    store.set(D, { meals: [rice3, soup], exercises: [] }); await settle();
+    putServer(D, { meals: [rice2, egg], exercises: [] });
+    s.online = true; await start(); free();
+    expect(names(server(D))).toEqual(["국x1", "달걀x1", "밥x3"]);
+    expect(getPending("t1")).toEqual([]);
+  });
+
+  it("보낸 뒤에는 '남은 복원'·손댄 표시가 남지 않고, 다음 저장은 평소처럼 그대로 간다", async () => {
+    await interrupted(D, { meals: [rice], exercises: [] });
+    store.set(D, { meals: [rice, soup], exercises: [] }); await settle();
+    expect(localStorage.getItem("dt_restoreLeft_t1")).toBe(JSON.stringify([D])); // 서버로 갈 때까지 둔다
+    restart(); s.online = true; await store.flushPendingSync();
+    expect(localStorage.getItem("dt_restoreLeft_t1")).toBe("[]");
+    expect(localStorage.getItem(EDITS)).toBe("{}");
+    await start();
+    await store.set(D, { meals: [soup], exercises: [] });
+    expect(names(server(D))).toEqual(["국x1"]);
+    s.online = false; store.set(D, { meals: [soup, egg], exercises: [] }); await settle();
+    expect(localStorage.getItem(EDITS)).toBe("{}"); // 화면이 서버 값으로 맞춰진 뒤의 저장은 손댄 표시를 남기지 않는다
+  });
+
+  it("앞서 제대로 적힌 고침은 내 값으로 올라간다 — 뒤의 저장을 폰에 못 적어 폰 값이 낡았어도", async () => {
+    s.online = false;
+    store.stage(D, { meals: [rice], exercises: [] }, { replace: true });
+    store.stage("goals", { weight: 72, fatPct: 15 }, { replace: true });
+    restart(); await store.flushPendingSync();
+    store.set(D, { meals: [rice3], exercises: [] }); store.set("goals", { weight: 72, fatPct: 12 });
+    const free = fillPhone((k) => k === "dt_t1_" + D || k === "dt_t1_goals");
+    store.set(D, { meals: [rice3, soup], exercises: [] }); store.set("goals", { weight: 60, fatPct: 12 });
+    await settle(); free();
+    putServer(D, { meals: [rice2, egg], exercises: [] }); putServer("goals", { weight: 68, fatPct: 15 });
+    restart(); s.online = true; await start();
+    expect(names(server(D))).toEqual(["달걀x1", "밥x3"]);
+    expect(server("goals")).toEqual({ weight: 68, fatPct: 12 });
+  });
+
+  it("처음엔 폰에 못 적었어도 서버와 합친 값을 적을 때 자리가 났으면, 보내다 끊겨도 내 고침이 남는다", async () => {
+    await interrupted(D, { meals: [rice], exercises: [] });
+    putServer(D, { meals: [rice2, egg], exercises: [] });
+    s.online = true; s.sendHangs = true;
+    let left = 1;
+    const free = fillPhone((k) => k === "dt_t1_" + D && left-- > 0);
+    store.set(D, { meals: [rice3], exercises: [] }); await settle(); free();
+    s.sendHangs = false; restart(); await start();
+    expect(names(server(D))).toEqual(["달걀x1", "밥x3"]);
+  });
+
+  it("복원 값부터 폰에 못 적었던 체성분도, 표시를 못 적었으면 옛 값으로 서버를 덮지 않는다", async () => {
+    localStorage.setItem("dt_t1_bodylog", JSON.stringify([mon]));
+    s.online = false;
+    let free = fillPhone((k) => k === "dt_t1_bodylog");
+    store.stage("bodylog", [mon, tue], { replace: true, known: [mon.date, tue.date] }); free();
+    restart();
+    free = fillPhone((k) => k === EDITS);
+    store.set("bodylog", [mon, wed]); await settle(); free();
+    putServer("bodylog", [{ ...mon, weight: 71 }]);
+    restart(); s.online = true; await start();
+    expect(server("bodylog")).toEqual([{ ...mon, weight: 71 }]);
+  });
+
+  it("재전송 목록을 못 적었어도, 화면을 맞추기 전의 다음 저장이 앞의 고침을 함께 올린다", async () => {
+    await interrupted(D, { meals: [rice], exercises: [] });
+    const free = fillPhone((k) => k === "dt_pendingSync_t1");
+    store.set(D, { meals: [rice3], exercises: [] }); await settle(); free();
+    putServer(D, { meals: [rice2, egg], exercises: [] });
+    restart(); s.online = true;
+    await store.flushPendingSync(); await store.getAllData(); // 화면은 아직 밥 3공기
+    await store.set(D, { meals: [rice3, soup], exercises: [] });
+    expect(names(server(D))).toEqual(["국x1", "달걀x1", "밥x3"]);
+  });
+
+  it("계정이 바뀐 뒤 늦게 끝난 저장도 — 그 계정으로 돌아오면 새로 적은 국만 올라간다", async () => {
+    await interrupted(D, { meals: [rice], exercises: [] });
+    const mine = store.forUser("t1");
+    setUserId("t2");
+    await mine.set(D, { meals: [rice, soup], exercises: [] });
+    putServer(D, { meals: [rice2, egg], exercises: [] });
+    restart(); s.online = true; await start();
+    expect(names(server(D))).toEqual(["국x1", "달걀x1", "밥x2"]);
+  });
+});
+
 describe("바뀌지 않아야 하는 것(#132)", () => {
   it("손대지 않은 남은 복원은 여전히 보내지 않고, 다시 복원하라고 한 번 알린다", async () => {
     putServer(D, { meals: [egg], exercises: [] });
@@ -264,6 +448,27 @@ describe("바뀌지 않아야 하는 것(#132)", () => {
     await store.flushPendingSync();
     expect(names(server(D))).toEqual(["밥x1"]);
     expect(localStorage.getItem("dt_restoreEdits_t1")).toBe("{}");
+  });
+
+  it("다시 복원한 것도 끊기면 '남은 복원'이다 — 앞의 손댄 표시가 남아 보내지는 일이 없다", async () => {
+    putServer(D, { meals: [egg], exercises: [] });
+    s.online = false;
+    store.stage(D, { meals: [rice], exercises: [] }, { replace: true });
+    restart();
+    store.set(D, { meals: [rice, soup], exercises: [] }); await settle();
+    store.stage(D, { meals: [rice], exercises: [] }, { replace: true });
+    restart(); s.online = true; await start();
+    expect(names(server(D))).toEqual(["달걀x1"]);
+  });
+
+  it("서버에서 읽어 폰 값이 맞춰진 키는 '남은 복원'에서 빠진다", async () => {
+    putServer("profile", { height: 175 });
+    s.online = false;
+    store.stage("profile", { height: 170 }, { replace: true });
+    restart(); await store.flushPendingSync();
+    s.online = true;
+    expect(await store.get("profile")).toEqual({ height: 175 });
+    expect(localStorage.getItem("dt_restoreLeft_t1")).toBe("[]");
   });
 
   it("평범한 오프라인 저장은 예전처럼 그대로 보낸다(합치려고 서버를 더 읽지 않음)", async () => {
