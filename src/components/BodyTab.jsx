@@ -164,6 +164,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   }, [prev, latest, allDays]);
 
   const fetchCoaching = async (current, previous) => {
+    const uid = getCurrentUserId();
     setCoachLoading(true); setCoaching(""); setCoachError("");
     try {
       const res = await postAI("/api/analyze-body", {
@@ -179,7 +180,8 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
         const latestDate = current.date || date;
         setCoachDate(latestDate);
         // 캐시 저장 (Firestore + localStorage)
-        store.set("body-coaching", { text: data.coaching, latestDate, savedAt: new Date().toISOString() });
+        // 답을 기다리는 사이 계정이 바뀌었으면 새 계정에 적지 않는다
+        (store.forUser ? store.forUser(uid) : store).set("body-coaching", { text: data.coaching, latestDate, savedAt: new Date().toISOString() });
       } else {
         setCoachError(coachErrorText(res.status, data.error));
       }

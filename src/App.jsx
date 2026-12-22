@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { keepLocalWritten } from "./resyncLocal.js";
-import store, { getCurrentUserId, setUserId, logout, getMembership, joinWithInvite, getMigratedMark, getSharedFoods, addSharedFood, getSharedExercises, addSharedExercise } from "./store.js";
+import rootStore, { getCurrentUserId, setUserId, logout, getMembership, joinWithInvite, getMigratedMark, getSharedFoods, addSharedFood, getSharedExercises, addSharedExercise } from "./store.js";
 import { copyKey, removeCopied, buildBodyEntry, rolloverDate, asManualCopy } from "./recordSafety.js";
 import { addTombstone, getTombstoneIds } from "./syncQueue.js";
 import { watchAuth, signInWithGoogle, signOutUser, isOwnerEmail, getIdToken } from "./auth.js";
@@ -93,11 +93,15 @@ export default function App() {
   // 세대 카운터 — 비동기 콜백이 진행되는 동안 계정이 또 바뀌면 이전 실행을 무효화
   // (느린 네트워크에서 A→B 연속 로그인 시 늦게 끝난 A의 판정이 B의 화면을 덮는 레이스 차단)
   const authGen = useRef(0);
+  const shownUid = useRef(null); // 지금 화면의 계정 — 로그아웃을 거치지 않고 바뀌는 경우를 알아본다
 
   // 멤버 확정 후 공통 진입: 프로필 있으면 ready, 없으면 온보딩
   const enterApp = async (gen) => {
-    const prof = await store.get("profile");
+    const prof = await rootStore.get("profile");
     if (gen !== authGen.current) return;
+    // 다른 계정으로 바뀌었으면 앞사람 기록을 이 기기에서 정리한다 — 못 올린 기록이 있으면 남기고 알린다
+    const moved = rootStore.enterAccount?.();
+    if (moved?.switched && moved.kept > 0) { try { window.alert(`이 기기에 앞서 쓰던 계정의 못 올린 기록이 ${moved.kept}건 있어요.\n지우지 않고 그대로 두었어요. 그 계정으로 다시 로그인하면 이어서 올라가요.`); } catch { /* 알림 창 없음 */ } }
     if (prof && prof.name) { setProfile(prof); setPhase("ready"); }
     else setPhase("onboarding");
   };
@@ -105,9 +109,14 @@ export default function App() {
   useEffect(() => {
     return watchAuth(async (u) => {
       const gen = ++authGen.current;
+      const before = shownUid.current;
+      shownUid.current = u ? u.uid : null;
       if (!u) { logout(); setAccount(null); setProfile(null); setPhase("signedout"); return; }
       setUserId(u.uid);
       setAccount(u);
+      // 로그아웃 화면을 거치지 않고 다른 계정이 됐다(다른 탭에서 바꿔 로그인 등) — 앞사람 화면을 바로 내린다.
+      // 예전에는 화면이 그대로 남아, 앞사람 기록이 보이고 저장하면 새 계정에 들어갔다.
+      if (before && before !== u.uid) { setProfile(null); setPhase("checking"); }
       let member = await getMembership();
       if (gen !== authGen.current) return;
       if (!member && isOwnerEmail(u.email)) {
@@ -132,7 +141,7 @@ export default function App() {
   // ⚠️ store.set을 await하지 않는다 — 오프라인에서 setDoc은 무한 대기라 화면 전이가
   // 영원히 막힌다. 로컬 기록+큐 선등록은 store.set 내부에서 동기적으로 끝나므로 안전.
   const handleProfileSave = (p) => {
-    store.set("profile", p);
+    rootStore.set("profile", p);
     setProfile(p);
     setPhase("ready");
   };
@@ -155,12 +164,12 @@ export default function App() {
     const uid = getCurrentUserId();
     const within = (p, ms) => Promise.race([Promise.resolve().then(() => p).catch(() => {}), new Promise(r => setTimeout(r, ms))]);
     try {
-      if (uid) await within(store.flushPendingSync?.(), 8000);
+      if (uid) await within(rootStore.flushPendingSync?.(), 8000);
       // 기다리는 사이 다른 계정으로 바뀌었으면 멈춘다 — 알림 해제보다 **먼저** 본다(#135 재검수 2차 16:
       // 늦게 보면 새 계정의 알림 구독을 꺼 버렸다)
       if (getCurrentUserId() !== uid) return;
-      const left = uid ? (store.unsentCount?.(uid) || 0) : 0;
-      const seen = uid ? (store.unsentSnapshot?.(uid) || {}) : {};
+      const left = uid ? (rootStore.unsentCount?.(uid) || 0) : 0;
+      const seen = uid ? (rootStore.unsentSnapshot?.(uid) || {}) : {};
       if (left > 0 && !window.confirm(`아직 서버에 못 올린 기록이 ${left}건 있어요.\n지금 로그아웃하면 이 기록은 사라져요.\n\n그래도 로그아웃할까요? (취소하고 인터넷에 연결되면 다시 해 보세요)`)) return;
       if (getCurrentUserId() !== uid) return;
       await within(disablePush(uid), 6000); // 기다리는 사이 계정이 바뀌면 해제하지 않는다(#135 재검수 3차 12)
@@ -170,11 +179,11 @@ export default function App() {
       // 확인한 뒤에 새로 생긴 못 올린 기록(자동 수신 등)이 있으면 지우지 않고 알린다 — 사용자가 동의한 건
       // 그때 본 기록이다. 건수가 아니라 기록마다 비교한다(#135 재검수 2차 17).
       if (!uid) return;
-      if (store.hasNewUnsent ? store.hasNewUnsent(seen, uid) : (store.unsentCount?.(uid) || 0) > left) {
+      if (rootStore.hasNewUnsent ? rootStore.hasNewUnsent(seen, uid) : (rootStore.unsentCount?.(uid) || 0) > left) {
         try { window.alert("로그아웃하는 동안 새 기록이 생겨, 이 기기의 기록은 지우지 않았어요.\n같은 계정으로 다시 로그인하면 이어서 올라가요."); } catch { /* 알림 창 없음 */ }
         return;
       }
-      store.clearLocalUserData?.(uid);
+      rootStore.clearLocalUserData?.(uid);
     } finally { logoutBusy.current = false; setLoggingOut(false); }
   };
   const logoutCover = loggingOut && (
@@ -185,7 +194,7 @@ export default function App() {
 
   if (phase === "checking") return <><GlobalStyles /><div style={{ background: THEME.bg, color: THEME.sub, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>로딩 중...</div></>;
   if (phase === "signedout") return <><GlobalStyles /><LoginScreen onGoogle={signInWithGoogle} externalError={loginError} /></>;
-  if (phase === "invite") return <><GlobalStyles /><InviteGate email={account?.email} onSubmit={handleInvite} onSignOut={handleLogout} />{logoutCover}</>;
+  if (phase === "invite") return <><GlobalStyles /><InviteGate key={account?.uid} email={account?.email} onSubmit={handleInvite} onSignOut={handleLogout} />{logoutCover}</>;
   if (phase === "onboarding") return <><GlobalStyles />
     <div style={{ background: THEME.bg, minHeight: "100vh", maxWidth: 480, margin: "0 auto", padding: "26px 24px 60px" }}>
       {/* 로그인·초대 화면과 공통 모티프 (G+C 확정안) — 좌상단 브랜드 도트 */}
@@ -193,17 +202,20 @@ export default function App() {
         <span style={{ width: 5, height: 5, borderRadius: "50%", background: THEME.gold }} />
         <span style={{ color: THEME.text, fontSize: 14, fontWeight: 500, letterSpacing: "-0.5px" }}>{APP_NAME}</span>
       </div>
-      <ProfileSetup defaultName={account?.displayName || ""} colorSeed={account?.uid || ""} onSave={handleProfileSave} />
+      <ProfileSetup key={account?.uid} defaultName={account?.displayName || ""} colorSeed={account?.uid || ""} onSave={handleProfileSave} />
     </div></>;
 
   const user = { ...profile, uid: account?.uid, email: account?.email, isOwner: isOwnerEmail(account?.email) };
   // profile은 저장된 원본(name·height·age·targetFat) — user와 달리 uid·email이 섞이지 않는다.
   // 백업 파일은 클라우드·메일로 옮겨지므로 계정 식별자가 실리면 안 된다(감사 R-07·R-43).
-  return <><GlobalStyles /><MainApp user={user} profile={profile} onProfileRestore={setProfile} onLogout={handleLogout} />{logoutCover}</>;
+  return <><GlobalStyles /><MainApp key={account?.uid} user={user} profile={profile} onProfileRestore={setProfile} onLogout={handleLogout} />{logoutCover}</>;
 }
 
 // 메인 앱
 function MainApp({ user, profile, onProfileRestore, onLogout }) {
+  // 이 화면의 주인 — 화면이 뜬 때의 계정에 묶는다. 계정이 바뀌면 App 이 이 화면을 새로 만든다(key).
+  const [myUid] = useState(() => getCurrentUserId());
+  const store = useMemo(() => (rootStore.forUser ? rootStore.forUser(myUid) : rootStore), [myUid]);
   const [tab, setTab] = useState("home");
   // 설정의 "Firestore 동기화" 줄(코드 검수 #22) — 화면이 그려질 때마다 대기열을 읽는다(작은 JSON 하나)
   const syncStatus = (() => {
@@ -306,7 +318,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     try { const lsf = localStorage.getItem("dt_shared_foods"); if (lsf) setSharedFoods(JSON.parse(lsf)); } catch {}
     try { const lse = localStorage.getItem("dt_shared_exercises"); if (lse) setSharedExercises(JSON.parse(lse)); } catch {}
     // 계정 생성일 기록 (최초 1회)
-    const uid = getCurrentUserId();
+    const uid = myUid;
     if (uid && !localStorage.getItem("dt_" + uid + "_createdAt")) {
       localStorage.setItem("dt_" + uid + "_createdAt", today());
     }
@@ -328,6 +340,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     try { await store.flushPendingSync?.(); } catch { /* flush 실패는 동기화를 막지 않음 — 큐에 남아 재시도 */ }
     const mark = store.writeMark?.();
     const [remote, sf, se] = await Promise.all([store.getAllData(), getSharedFoods(), getSharedExercises()]);
+    if (getCurrentUserId() !== myUid) return; // 기다리는 사이 계정이 바뀌었다 — 앞사람 화면은 더 하지 않는다
     // 조회하는 동안 화면이 저장한 키는 폰 값으로(공용 목록을 기다리는 사이 포함, 서버에 없던 새 날도) — #131 Codex 3
     if (mark && remote && store.writtenSince) keepLocalWritten(remote, store.getLocalAll(), (k) => store.writtenSince(mark, k));
     // 앞 세션의 복원이 끝나지 않았으면 남은 부분은 보내지 않았다 — 같은 백업을 다시 넣어 달라고 알린다(#132 Codex 최종 1·2)
@@ -498,7 +511,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     // 삭제 흔적을 남긴다 — 오프라인 대기분을 나중에 재전송할 때 원격과 합치는데(감사 R-02),
     // 흔적이 없으면 "다른 기기엔 아직 남아 있는 그 기록"이 되살아난다.
     const removed = bodyLog[idx];
-    if (removed && removed.date) addTombstone(getCurrentUserId(), "bodylog", removed.date);
+    if (removed && removed.date) addTombstone(myUid, "bodylog", removed.date);
     const nl = bodyLog.filter((_, i) => i !== idx);
     setBodyLog(nl); await store.set("bodylog", nl);
   };
@@ -533,7 +546,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     // 날짜가 아니라 **측정 단위**(date|sampleTs)로 기억한다 — 같은 날 다시 재면 새 측정이므로
     // 정상적으로 들어와야 한다.
     const discardTs = drafts[d] && drafts[d].sampleTs;
-    addTombstone(getCurrentUserId(), "body-drafts", `${d}|${discardTs}`);
+    addTombstone(myUid, "body-drafts", `${d}|${discardTs}`);
     const nd = { ...drafts }; delete nd[d];
     setBodyDrafts(nd); await store.set("body-drafts", nd);
   };
@@ -719,6 +732,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     let obj;
     try { obj = JSON.parse(await file.text()); }
     catch { alert("복원 실패: JSON 파일을 읽을 수 없어요"); return; }
+    if (getCurrentUserId() !== myUid) return; // 파일을 읽는 사이 계정이 바뀌었다
     const v = validateBackup(obj);
     if (!v.ok) { alert(`복원할 수 없어요: ${v.error}`); return; }
     const s = summarizeBackup(obj);
@@ -837,7 +851,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     const safety = buildBackup({ allDays, bodyLog, goals, customFoods, customExercises: customEx, bodyDrafts, profile }, new Date().toISOString());
     downloadFile(JSON.stringify(safety), `bodyplan_safety_${today()}.json`, "application/json");
 
-    const uid = getCurrentUserId();
+    const uid = myUid;
     for (const d of bulkPlan.bodyDates) addTombstone(uid, "bodylog", d);
     for (const k of bulkPlan.draftKeys) addTombstone(uid, "body-drafts", k);
 
@@ -865,7 +879,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const accountMature = useMemo(() => {
     const matureSince = (ds) => ds && (new Date(today()) - new Date(ds)) / 86400000 >= 15;
     try {
-      const created = localStorage.getItem("dt_" + getCurrentUserId() + "_createdAt");
+      const created = localStorage.getItem("dt_" + myUid + "_createdAt");
       if (created) return matureSince(created.slice(0, 10));
     } catch { /* 저장소 접근 불가 — 아래 기록 기준으로 판단 */ }
     const firstRecord = Object.keys(allDays).sort()[0];
@@ -955,7 +969,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const dayTargetK = (m, ds) => dayTargets(m, ds).k;
 
   // "나중에" 누른 제안 — 같은 보정값 제안은 7일 동안 숨긴다(코드 검수 #15). 기기 로컬(데이터 키 밖).
-  const snoozeKey = "dt_tdeeSnooze_" + (getCurrentUserId() || "");
+  const snoozeKey = "dt_tdeeSnooze_" + (myUid || "");
   const [tdeeSnooze, setTdeeSnooze] = useState(() => { try { return JSON.parse(localStorage.getItem(snoozeKey) || "null"); } catch { return null; } });
   const snoozeTdee = (delta) => {
     const v = { delta, until: shiftDays(today(), 7) };
@@ -982,7 +996,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     // accountMature=false로 읽어 백업 리마인더가 조용히 꺼진다(감사 R-46).
     // 서버 쪽에서도 기존 값을 null로 덮지 않도록 막아 뒀다(mergePushState, R-44).
     let accountCreatedAt = null;
-    try { accountCreatedAt = localStorage.getItem("dt_" + getCurrentUserId() + "_createdAt") || null; } catch { /* 무시 */ }
+    try { accountCreatedAt = localStorage.getItem("dt_" + myUid + "_createdAt") || null; } catch { /* 무시 */ }
     if (!accountCreatedAt) {
       const firstRecord = Object.keys(allDays).sort()[0];
       const firstWeigh = bodyLog.length ? bodyLog[0].date : null;
@@ -1048,8 +1062,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // opts.force: 설정 카드 "지금 확인" — 서버가 인바디 클라우드 스로틀(30분)을 건너뛰고 즉시 당긴다
   const syncImports = useCallback(async (opts) => {
     const force = !!(opts && opts.force === true);
-    const uid = getCurrentUserId();
-    if (!uid) return;
+    const uid = myUid;
+    if (!uid || getCurrentUserId() !== uid) return; // 계정이 바뀐 뒤의 옛 화면은 새 계정 수신함을 건드리지 않는다
     // 빈 기기에서 서버 기록을 아직 못 받았으면 워치·인바디 자동 수신을 미룬다 — 그 사이 생긴 하루 기록 때문에 다시 켰을 때
     // "평소 기기"로 보여 덮개가 안 떴다(#135 Codex 최종 2). 수신함에서 지우지 않았으니 받은 뒤에 그대로 온다.
     if (store.isFreshBeforeSync?.() === true) return;
@@ -2132,7 +2146,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                 "정리했는데 옛 분석이 그대로"가 된다(감사 R-26). 서버 사본까지 지운다.
                 오프라인이면 서버 삭제가 실패하므로 조용히 성공했다고 하지 않는다. */}
             <div {...pressable(async () => {
-              const uid = getCurrentUserId();
+              const uid = myUid;
               try { localStorage.removeItem("dt_" + uid + "_body-coaching"); } catch { /* 저장소 접근 불가 */ }
               const ok = await store.delete("body-coaching");   // 체성분 탭은 재진입 시 다시 읽으므로 별도 상태 초기화 불필요
               alert(ok ? "AI 코칭 캐시가 초기화되었습니다."

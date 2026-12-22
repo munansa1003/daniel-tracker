@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { listProgressPhotos, saveProgressPhoto, deleteProgressPhoto } from "../store.js";
+import { listProgressPhotos, saveProgressPhoto, deleteProgressPhoto, getCurrentUserId } from "../store.js";
 import { UI, NUM } from "../theme.jsx";
 import { Icon } from "./ui/Icon.jsx";
 import { pressable } from "./ui/pressable.js";
@@ -57,7 +57,9 @@ export function ProgressPhotos({ date, bodyLog }) {
     if (typeof navigator !== "undefined" && navigator.onLine === false) { alert("사진 저장은 온라인에서만 가능해요."); return; }
     setBusy(true);
     try {
+      const uid = getCurrentUserId();
       const image = await compress(file);
+      if (getCurrentUserId() !== uid) return; // 줄이는 사이 계정이 바뀌었다 — 새 계정에 앞사람 사진을 넣지 않는다
       const photo = { date, ts: Date.now(), image };
       const id = await saveProgressPhoto(photo);
       setPhotos((prev) => [...(prev || []), { id, ...photo }].sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.ts || 0) - (b.ts || 0)));
