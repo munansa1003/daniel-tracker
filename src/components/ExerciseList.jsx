@@ -17,7 +17,8 @@ const nowrap = { whiteSpace: "nowrap" };   // 숫자와 단위는 줄 가운데�
 
 function Card({ e, lp, onOpen, onDelete }) {
   const km = kmText(e), min = `${fmt(e.duration)}분`;
-  const [, num, unit] = /^([\d.,]+)(.*)$/.exec(km || min);
+  // 뒤의 단위만 떼어 작게 쓴다. 옛 기록에는 "-5분" 같은 값도 있을 수 있어, 무엇이 와도 카드는 그려져야 한다(그래야 지울 수 있다)
+  const big = km || min, unit = /[^\d]*$/.exec(big)[0], num = big.slice(0, big.length - unit.length);
   // 분이 크게 나가면 작은 글자에서는 뺀다
   const small = [`${periodOf(e.hour).name} ${e.hour || 0}시`, km && min, `${fmt(e.kcal)}kcal`].filter(Boolean);
   // 근력의 평균 심박은 창에서만 보인다

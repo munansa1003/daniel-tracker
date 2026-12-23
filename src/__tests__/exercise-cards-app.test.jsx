@@ -54,6 +54,14 @@ const hold = async (el) => {
 };
 const watchArrives = async () => { await act(async () => { h.pull({ entries: [early], enabled: true, log: h.log }); }); await tick(); await tick(); };
 
+const openExerciseTab = async () => {
+  div = document.createElement("div"); document.body.appendChild(div);
+  root = createRoot(div);
+  await act(async () => { root.render(<App />); });
+  await tick(); await tick();
+  await click([...document.querySelectorAll("button, [role=button], [role=tab]")].find((b) => b.textContent.trim() === "운동"));
+};
+
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 11, 24, 22, 0, 0));
   localStorage.clear(); document.body.innerHTML = ""; h.stored.clear(); h.log = [];
@@ -64,11 +72,7 @@ beforeEach(async () => {
     const send = (data) => ok({ ok: true, json: async () => data });
     if (JSON.parse(o.body).action === "pull") h.pull = send; else send({});
   })));
-  div = document.createElement("div"); document.body.appendChild(div);
-  root = createRoot(div);
-  await act(async () => { root.render(<App />); });
-  await tick(); await tick();
-  await click([...document.querySelectorAll("button, [role=button], [role=tab]")].find((b) => b.textContent.trim() === "운동"));
+  await openExerciseTab();
 });
 afterEach(async () => { await act(async () => { root.unmount(); }); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -84,6 +88,32 @@ describe("카드 모양", () => {
     expect(div.textContent).not.toMatch(/0km|NaN|undefined/);
     expect(div.textContent).toContain("누르면 자세히 보고 고칠 수 있어요 · 꾹 누르면 수정/삭제");
     expect(div.textContent).toContain("86분 · 소모 622 kcal"); // 하루 합계는 제목 오른쪽에 그대로
+  });
+
+  // 감사 F1 — 분 칸에 "-5"를 적으면 음수 시간이 저장된다. 그 기록 때문에 운동 화면이 통째로 안 열리면 지울 길도 없다
+  it("운동 시간이 음수인 기록도 카드로 그려지고, 창과 띠에서 지울 수 있다", async () => {
+    const bad = (n, ts) => ({ n, m: 5, duration: -5, kcal: -34, hour: 8, ts });
+    // 이미 저장된 기록으로 앱을 새로 연다
+    await act(async () => { root.unmount(); }); div.remove();
+    h.stored.set("day:" + T, { mode: "cut", meals: [], exercises: [bad("계단", 800), run, bad("요가", 801)] });
+    await openExerciseTab();
+    expect(card("계단").textContent).toBe("계단아침 8시 · -34kcal-5분");
+    await click(card("계단"));
+    await click(btn("삭제"));
+    expect(names()).toEqual(["러닝", "요가"]);
+    await hold(card("요가"));
+    await click(btn("삭제"));
+    expect(names()).toEqual(["러닝"]);
+  });
+
+  it("분 칸에 -5를 적어 넣어도 화면이 죽지 않는다", async () => {
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent.includes("운동 넣기")));
+    await fill("운동 검색", "계단 오르기");
+    await fill("계단 오르기 시간(분)", "-5");
+    await click(btn("계단 오르기 추가"));
+    expect(day()).toHaveLength(4);
+    expect(cards()).toHaveLength(4);
+    expect(div.querySelector(".bp-exlist").textContent).toContain("-5분");
   });
 
   it("운동을 모두 지우면 빈 날 안내", async () => {
