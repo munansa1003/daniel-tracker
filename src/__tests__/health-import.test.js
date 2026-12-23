@@ -492,9 +492,139 @@ describe("본문 인코딩 — 문자열/버퍼 본문(비JSON Content-Type) 수
     expect(out(res).message).toContain("파싱 실패");
   });
 
-  it("본문 4MB 초과는 400 — GPS 경로 포함 실측 대비 상한 (content-length 기준)", async () => {
+  // 2026-12-24: 상한을 4MB → 4.5MB 로 올림. 4.5MB 는 Vercel 이 함수에 넘겨주는 끝이라 서버까지 온 파일은 모두 읽는다
+  // (https://vercel.com/docs/functions/limitations). 긴 야외 운동의 경로 때문에 4~4.5MB 파일이 거절되던 구간을 없앤다.
+  it("본문 4.5MB 초과는 400, 4.4MB 는 받는다 — GPS 경로 포함 실측 대비 상한 (content-length 기준)", async () => {
     const res = await importPost(envelope([W()]), { "content-length": String(5 * 1024 * 1024) });
     expect(res.statusCode).toBe(400);
-    expect(out(res).message).toContain("4MB 초과");
+    expect(out(res).message).toBe("본문 4.5MB 초과");
+    const ok = await importPost(envelope([W()]), { "content-length": String(Math.round(4.4 * 1024 * 1024)) });
+    expect(out(ok)).toMatchObject({ accepted: 1 });
+  });
+});
+
+// ── 거리·페이스·평균 심박 (2026-12-24) — 없거나 이상하면 그 칸만 빠지고 운동은 지금처럼 들어온다 ──
+describe("거리·페이스·평균 심박", () => {
+  const hae = (over = {}) => ({ data: { workouts: [{
+    name: "Outdoor Run", start: "2026-08-06 06:20:00 +0900", end: "2026-08-06 06:51:09 +0900", duration: 1869,
+    activeEnergyBurned: { qty: 312.4, units: "kcal" }, ...over,
+  }] } });
+  // 한 건을 보내고 사서함에 들어온 모습을 돌려준다. 어느 경우에도 운동은 받아야 한다.
+  const receive = async (body) => {
+    __kvReset();
+    const res = await importPost(body);
+    expect(out(res)).toEqual({ accepted: 1, ignored: 0, filtered: 0, rejected: 0, message: "1건 추가" });
+    return (await pullInbox()).entries[0];
+  };
+  const kmOf = async (qty, units) => (await receive(hae({ distance: { qty, units } }))).km;
+  const log = () => JSON.parse(__kvState().lists.get(`import:log:${UID}`)[0]);
+
+  it("거리와 심박이 온 러닝: 5.12km · 1km 6분 05초(365초) · 심박 148", async () => {
+    const e = await receive(hae({ distance: { qty: 5.1234, units: "km" }, heartRate: { min: { qty: 90 }, avg: { qty: 148.3, units: "bpm" }, max: { qty: 171 } } }));
+    expect(e).toMatchObject({ n: "러닝", duration: 31, kcal: 312, km: 5.12, pace: 365, hr: 148 });
+  });
+
+  it("단위 네 가지를 km 로 바꾼다(대소문자·앞뒤 빈칸 무시)", async () => {
+    expect(await kmOf(5, "km")).toBe(5);
+    expect(await kmOf(5000, " M ")).toBe(5);
+    expect(await kmOf(3.1, "Mi")).toBe(4.99);
+    expect(await kmOf(5468, "yd")).toBe(5);
+  });
+
+  it("단위가 없거나 모르는 단위·거리 0·범위 밖·글자로 온 숫자면 거리와 페이스만 빠진다", async () => {
+    const bad = [
+      { qty: 5, units: "ft" }, { qty: 5 }, { qty: 5, units: "constructor" }, { qty: 0, units: "km" }, { qty: 0.04, units: "km" },
+      { qty: 301, units: "km" }, { qty: -5, units: "km" }, { qty: "5.1", units: "km" }, { qty: null, units: "km" }, "5km", 5, null, [],
+    ];
+    for (const distance of bad) {
+      const e = await receive(hae({ distance, avgHeartRate: { qty: 148 } }));
+      expect(e, JSON.stringify(distance)).not.toHaveProperty("km");
+      expect(e).not.toHaveProperty("pace");
+      expect(e.hr).toBe(148);
+    }
+  });
+
+  it("범위의 끝 값은 받는다: 0.05km · 300km · 심박 30·250", async () => {
+    expect(await kmOf(0.05, "km")).toBe(0.05);
+    expect(await kmOf(300, "km")).toBe(300);
+    expect((await receive(hae({ avgHeartRate: { qty: 30 } }))).hr).toBe(30);
+    expect((await receive(hae({ avgHeartRate: { qty: 250 } }))).hr).toBe(250);
+  });
+
+  it("페이스가 60~3,600초 밖이면 페이스만 빠지고 거리는 남는다", async () => {
+    const e = await receive(hae({ distance: { qty: 0.4, units: "km" } })); // 1km 에 78분꼴
+    expect(e.km).toBe(0.4);
+    expect(e).not.toHaveProperty("pace");
+    expect(await receive(hae({ distance: { qty: 120, units: "km" } }))).not.toHaveProperty("pace"); // 1km 에 16초꼴
+  });
+
+  it("심박 칸의 두 모양을 읽고, 앞의 것(heartRate.avg)이 먼저다", async () => {
+    expect((await receive(hae({ heartRate: { avg: { qty: 148 } }, avgHeartRate: { qty: 120 } }))).hr).toBe(148);
+    expect((await receive(hae({ heartRate: { max: { qty: 170 } }, avgHeartRate: { qty: 120.6 } }))).hr).toBe(121);
+  });
+
+  it("심박 300·20·글자·빈 칸이면 심박만 빠진다", async () => {
+    for (const over of [{ avgHeartRate: { qty: 300 } }, { avgHeartRate: { qty: 20 } }, { avgHeartRate: { qty: "148" } }, { heartRate: null, avgHeartRate: null }, { heartRate: 148 }, {}]) {
+      const e = await receive(hae({ distance: { qty: 5, units: "km" }, ...over }));
+      expect(e, JSON.stringify(over)).not.toHaveProperty("hr");
+      expect(e.km).toBe(5);
+    }
+  });
+
+  it("거리는 정해 둔 운동에만, 심박은 근력까지 모두", async () => {
+    const over = { distance: { qty: 1.2, units: "km" }, avgHeartRate: { qty: 118 } };
+    for (const name of ["전통적 근력 운동", "계단 오르기", "식히기"]) {
+      const e = await receive(hae({ ...over, name }));
+      expect(e, name).not.toHaveProperty("km");
+      expect(e).not.toHaveProperty("pace");
+      expect(e.hr).toBe(118);
+    }
+    for (const name of ["실외 달리기", "실외 사이클링", "실외 걷기", "축구", "하이킹", "수영"]) expect((await receive(hae({ ...over, name }))).km, name).toBe(1.2);
+  });
+
+  it("표준 봉투도 km·hr 를 받고, 숫자가 아니면 400 없이 그 칸만 뺀다", async () => {
+    expect(await receive(envelope([W({ km: 5, hr: 150.4 })]))).toMatchObject({ km: 5, pace: 360, hr: 150 });
+    const e = await receive(envelope([W({ km: "5", hr: { avg: 150 } })]));
+    for (const k of ["km", "pace", "hr"]) expect(e).not.toHaveProperty(k);
+  });
+
+  it("새 값이 없는 운동은 예전과 같은 칸만 가진다", async () => {
+    const e = await receive(envelope([W()]));
+    expect(Object.keys(e).sort()).toEqual(["date", "device", "duration", "end", "hour", "importKey", "kcal", "n", "receivedAt", "source", "start", "ts"]);
+    const { updatedDays } = mergeImports({}, [e], { weight: 74 });
+    expect(Object.keys(updatedDays["2026-08-06"].exercises[0]).sort()).toEqual(["device", "duration", "hour", "importKey", "kcal", "m", "memo", "n", "source", "ts"]);
+  });
+
+  it("이미 받은 운동을 거리와 함께 다시 보내면 중복으로 넘어가고 기록이 바뀌지 않는다", async () => {
+    await importPost(hae());
+    const first = await pullInbox();
+    const { updatedDays } = mergeImports({}, first.entries, { weight: 74 });
+    await ackInbox(first.entries.map((e) => e.importKey));
+    const again = await importPost(hae({ distance: { qty: 5.12, units: "km" }, avgHeartRate: { qty: 148 } }));
+    expect(out(again)).toMatchObject({ accepted: 0, ignored: 1 });
+    expect((await pullInbox()).entries).toEqual([]);
+    // 사서함에 남아 있다가 다시 와도(ack 유실) 이미 적힌 기록은 그대로
+    const late = [{ ...first.entries[0], km: 5.12, pace: 365, hr: 148 }];
+    expect(mergeImports(updatedDays, late, { weight: 74 }).updatedDays).toEqual({});
+  });
+
+  it("병합: 숫자인 칸만 기록으로 넘기고 undefined 를 만들지 않는다", () => {
+    const base = { importKey: "k", n: "러닝", date: "2026-08-06", hour: 6, ts: 1, kcal: 312, duration: 31 };
+    const merge = (over) => mergeImports({}, [{ ...base, ...over }], { weight: 74 }).updatedDays["2026-08-06"].exercises[0];
+    expect(merge({ km: 5.12, pace: 365, hr: 148 })).toMatchObject({ km: 5.12, pace: 365, hr: 148 });
+    const dirty = merge({ km: "5.12", pace: null, hr: undefined });
+    for (const k of ["km", "pace", "hr"]) expect(k in dirty).toBe(false);
+    expect(Object.values(dirty)).not.toContain(undefined);
+  });
+
+  it("수신 기록에 거리·심박이 들어 있던 운동 수를 남긴다 — 새것과 중복을 합쳐, 제외·거부는 빼고", async () => {
+    const run = hae({ distance: { qty: 5, units: "km" } }).data.workouts[0];                       // 운동 직후: 심박이 아직 없다
+    const lift = { ...run, name: "근력 운동", start: "2026-08-06 19:00:00 +0900", end: "2026-08-06 19:45:00 +0900", duration: 2700, avgHeartRate: { qty: 118 } };
+    const res = await importPost({ data: { workouts: [run] } });
+    expect(Object.keys(out(res)).sort()).toEqual(["accepted", "filtered", "ignored", "message", "rejected"]); // 응답은 그대로
+    expect(log()).toMatchObject({ accepted: 1, ignored: 0, km: 1, hr: 0 });
+    const yoga = { ...lift, name: "요가" }, broken = { ...lift, activeEnergyBurned: { qty: 9999, units: "kcal" } };
+    await importPost({ data: { workouts: [{ ...run, avgHeartRate: { qty: 148 } }, lift, yoga, broken] } }); // 저녁 백업
+    expect(log()).toMatchObject({ accepted: 1, ignored: 1, filtered: 1, rejected: 1, km: 1, hr: 2 });
   });
 });

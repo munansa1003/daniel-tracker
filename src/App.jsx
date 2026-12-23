@@ -1,17 +1,17 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { keepLocalWritten } from "./resyncLocal.js";
 import rootStore, { getCurrentUserId, setUserId, logout, getMembership, joinWithInvite, getMigratedMark, getSharedFoods, addSharedFood, getSharedExercises, addSharedExercise } from "./store.js";
-import { copyKey, removeCopied, buildBodyEntry, rolloverDate, asManualCopy } from "./recordSafety.js";
+import { copyKey, removeCopied, buildBodyEntry, rolloverDate, asManualCopy, indexOfItem } from "./recordSafety.js";
 import { addTombstone, getTombstoneIds } from "./syncQueue.js";
 import { watchAuth, signInWithGoogle, signOutUser, isOwnerEmail, getIdToken } from "./auth.js";
 import { postAI } from "./aiApi.js";
-import { mergeImports, recalcExerciseKcal, findWatchOverlap } from "./importMerge.js";
+import { mergeImports, applyExerciseEdit, findWatchOverlap } from "./importMerge.js";
 import { mergeBodyDrafts, draftToRecord, autoConfirmDrafts, lastMeasuredDate } from "./bodyDraft.js";
 import { planAutoDelete } from "./bulkDelete.js";
 import { shiftDays } from "./analysisExport.js";   // 순수 날짜 유틸 — ClaudeExport가 이미 쓰는 모듈
 import { APP_NAME, DEFAULT_FOODS, DEFAULT_EX, TARGETS as DEFAULT_TARGETS } from "./data.js";
 import { THEME, UI, NUM, rise, GlobalStyles } from "./theme.jsx";
-import { today, nowHour, isCompletedDay, calcTargets, sortByHour, periodOf, TIME_PERIODS, groupMealsByTime, groupExercisesByTime, aggregateDay, exFeedback, isCalOk, adjustForDate, effectiveTdeeHistory, REST_K, restTargets, effectiveDayMode, isRestStamp, makeDayTargets } from "./utils.js";
+import { today, nowHour, isCompletedDay, calcTargets, sortByHour, periodOf, TIME_PERIODS, groupMealsByTime, aggregateDay, exFeedback, isCalOk, adjustForDate, effectiveTdeeHistory, REST_K, restTargets, effectiveDayMode, isRestStamp, makeDayTargets } from "./utils.js";
 import { estimateTDEE } from "./adaptiveTDEE.js";
 import { pendingReminders } from "./reminders.js";
 import { pushConfigured, enablePush, disablePush, syncPushState } from "./push.js";
@@ -50,7 +50,8 @@ import { HealthEvents } from "./components/HealthEvents.jsx";
 import { AddFoodForm } from "./components/AddFoodForm.jsx";
 import { AddExForm } from "./components/AddExForm.jsx";
 import { EditMealForm } from "./components/EditMealForm.jsx";
-import { EditExForm } from "./components/EditExForm.jsx";
+import { ExerciseList } from "./components/ExerciseList.jsx";
+import { ExerciseSheet } from "./components/ExerciseSheet.jsx";
 import { LoginScreen } from "./components/LoginScreen.jsx";
 import { InviteGate } from "./components/InviteGate.jsx";
 import { ProfileSetup } from "./components/ProfileSetup.jsx";
@@ -249,12 +250,11 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [showAddFood, setShowAddFood] = useState(false);
   const [showAddEx, setShowAddEx] = useState(false);
   const [editMealIdx, setEditMealIdx] = useState(null);
-  const [editExIdx, setEditExIdx] = useState(null);
+  const [editEx, setEditEx] = useState(null);            // 열어 둔 운동 { date, id } — 순번이 아니라 이름표(itemId)로 기억
   const lpMeal = useLongPress(400);
   const [foodSheet, setFoodSheet] = useState(false);     // R2: 음식 넣기 시트
   const [closedSlots, setClosedSlots] = useState({});    // R2: 접은 끼니 칸(기본은 모두 펼침)
   const [exSheet, setExSheet] = useState(false);         // R3: 운동 넣기 시트
-  const lpEx = useLongPress(400);
   const [showManage, setShowManage] = useState(false);
   const [manageTab, setManageTab] = useState("freq");
   const [lastBackup, setLastBackup] = useState(null);
@@ -304,7 +304,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   }, []);
 
   // 탭 변경 시 Long Press 선택 해제
-  useEffect(() => { lpMeal.clear(); lpEx.clear(); setShowHeaderMenu(false); setShowCalendar(false); }, [tab]);
+  useEffect(() => { lpMeal.clear(); setShowHeaderMenu(false); setShowCalendar(false); }, [tab]);
 
   // ── 초기 로드: localStorage-first + Firestore 백그라운드 동기화 ──
   useEffect(() => {
@@ -384,8 +384,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const closeEditorsRef = useRef(null);
   useEffect(() => {
     closeEditorsRef.current = () => {
-      setEditMealIdx(null); setEditExIdx(null);
-      lpMeal.clear(); lpEx.clear();
+      setEditMealIdx(null); setEditEx(null);
+      lpMeal.clear();
     };
   });
   const dateRef = useRef(date);
@@ -486,12 +486,12 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   };
   const removeExercise = (idx) => { const ne = exercises.filter((_, i) => i !== idx); setExercises(ne); saveDay(date, meals, ne); };
   const editExercise = (idx, updated) => {
-    // 워치 실측 항목은 kcal을 MET 근사로 덮지 않는다(감사 R-42) — recalcExerciseKcal 참조
-    const ne = sortByHour(exercises.map((e, i) => i === idx
-      ? { ...e, ...updated, kcal: recalcExerciseKcal(e, updated.duration, TARGETS.weight) }
-      : e));
-    setExercises(ne); saveDay(date, meals, ne); setEditExIdx(null);
+    // 워치 실측 항목은 kcal을 MET 근사로 덮지 않는다(감사 R-42) — applyExerciseEdit 참조
+    const ne = sortByHour(exercises.map((e, i) => i === idx ? applyExerciseEdit(e, updated, TARGETS.weight) : e));
+    setExercises(ne); saveDay(date, meals, ne); setEditEx(null);
   };
+  // 창에서 보는 운동의 지금 자리. 날짜가 바뀌었거나 그 운동이 사라졌으면 -1(창이 닫힘)
+  const editExIdx = editEx && editEx.date === date ? indexOfItem(exercises, editEx.id) : -1;
 
   const addBody = async (w, muscle, fatPct, score) => {
     // 같은 날 기록이 있으면 빈 칸은 그 값을 유지한다(코드 검수 #3 — 체중만 다시 적으면 골격근·체지방이 0 이 되던 것)
@@ -1791,7 +1791,6 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             </div>
           );
           const srcLabel = (color, text) => <div style={{ fontSize: 12, color: UI.sub, margin: "16px 4px 4px", display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 6, height: 6, borderRadius: 3, background: color }} />{text}</div>;
-          const groups = groupExercisesByTime(exercises);
           const main = (
             <div>
               <div className="bp-rise" style={rise(0)}>
@@ -1800,40 +1799,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               <PillButton tone="gold" onClick={() => setExSheet(true)} style={{ width: "100%", height: 52, borderRadius: 26, fontSize: 15, fontWeight: 600, marginTop: 4 }}><Icon name="plus" sw={2} />운동 넣기</PillButton>
               <div className="bp-rise" style={{ marginTop: 32, ...rise(1) }}>
                 <SectionHeader right={`${exMinTotal}분 · 소모 ${exTotal.toLocaleString()} kcal`}>오늘 운동</SectionHeader>
-                <Tile padding="8px 16px">
-                  {!exercises.length && <div style={{ padding: "16px 0", fontSize: 13, color: UI.muted, textAlign: "center" }}>아직 기록이 없습니다</div>}
-                  {groups.map((group, gi) => {
-                    const gKcal = Math.round(group.items.reduce((s, e) => s + (e.kcal || 0), 0));
-                    const gMin = group.items.reduce((s, e) => s + (e.duration || 0), 0);
-                    return (
-                      <div key={group.key} style={{ borderTop: gi ? `1px solid ${UI.line}` : "none" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "12px 0 4px", fontSize: 12, color: UI.muted, ...NUM }}>
-                          <span style={{ color: UI.sub, fontWeight: 500 }}>{periodOf(group.items[0].hour).name} · {group.items.length}건</span>
-                          <span>{gMin}분 · -{gKcal}kcal</span>
-                        </div>
-                        {group.items.map((e) => (
-                          <div key={e._idx}>
-                            <div className="dbp-lp-item" {...lpEx.bind(e._idx)} onClick={() => { if (!lpEx.wasLongPress()) setEditExIdx(e._idx); }}
-                              style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 52, cursor: "pointer", borderRadius: 12, background: lpEx.selectedIdx === e._idx ? UI.goldSoft : "transparent" }}>
-                              <span style={{ width: 36, fontSize: 12, color: UI.muted, flexShrink: 0, ...NUM }}>{String(e.hour || 0).padStart(2, "0")}시</span>
-                              <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: UI.gold, display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-                                {e.n}
-                                {e.source === "watch" && <span title="워치 자동 기록" aria-label="워치 자동 기록" style={{ color: UI.muted, display: "inline-flex" }}><Icon name="watch" size={14} /></span>}
-                                <span style={{ color: UI.muted, fontSize: 12, ...NUM }}>{e.duration}분{e.memo ? ` · ${e.memo}` : ""}</span>
-                              </span>
-                              <span style={{ fontSize: 14, color: UI.text, ...NUM }}>-{e.kcal}</span>
-                              <span style={{ color: UI.muted, display: "inline-flex" }}><Icon name="right" size={16} /></span>
-                            </div>
-                            {lpEx.selectedIdx === e._idx && (
-                              <LongPressActionBar onEdit={() => { lpEx.clear(); setEditExIdx(e._idx); }} onDelete={() => { lpEx.clear(); removeExercise(e._idx); }} onCancel={lpEx.clear} />
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })}
-                  {exercises.length > 0 && <div style={{ fontSize: 11, color: UI.muted, padding: "4px 0 8px" }}>누르면 수정 · 꾹 눌러서 수정/삭제</div>}
-                </Tile>
+                <ExerciseList exercises={exercises} onOpen={(id) => setEditEx({ date, id })} onDelete={(id) => removeExercise(indexOfItem(exercises, id))} />
               </div>
             </div>
           );
@@ -2228,10 +2194,11 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               <div {...pressable(() => { if (!syncingImports) syncImports({ force: true }); })} style={{ background: "#2f2f2f", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 6, padding: "4px 10px", fontSize: 11, color: syncingImports ? "#857f73" : "#efe9de", cursor: syncingImports ? "default" : "pointer", flexShrink: 0 }}>{syncingImports ? "확인 중…" : "지금 확인"}</div>
             </div>
             {(importInfo?.log || []).slice(0, 5).map((g, i, arr) => (
-              <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 12px", borderBottom: i < arr.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none", fontSize: 10, fontVariantNumeric: "tabular-nums", color: "#b0a99b" }}>
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 12px", borderBottom: i < arr.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none", fontSize: 10, fontVariantNumeric: "tabular-nums", color: "#b0a99b", flexWrap: "wrap" }}>
                 <span>{fmtLogAt(g.at)}</span>
                 <span>{({ "workout-end": "운동종료", "evening-backup": "저녁백업", "manual-tap": "원탭" })[g.source] || g.source}</span>
-                <span>+{g.accepted} 중복{g.ignored} 제외{g.filtered} 거부{g.rejected}</span>
+                {/* 거리·심박이 들어 있던 운동 수 — 이 개수가 없는 옛 기록은 예전 모습 그대로 */}
+                <span>+{g.accepted} 중복{g.ignored} 제외{g.filtered} 거부{g.rejected}{Number.isFinite(g.km) && Number.isFinite(g.hr) ? ` 거리${g.km} 심박${g.hr}` : ""}</span>
               </div>
             ))}
             {importInfo !== null && (importInfo.log || []).length === 0 && (
@@ -2294,10 +2261,9 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         {editMealIdx !== null && meals[editMealIdx] && <EditMealForm meal={meals[editMealIdx]} onSave={(updated) => editMeal(editMealIdx, updated)} onCancel={() => setEditMealIdx(null)} onDelete={() => { removeMeal(editMealIdx); setEditMealIdx(null); }} />}
       </Modal>
 
-      {/* Edit Exercise Modal */}
-      <Modal open={editExIdx !== null} onClose={() => setEditExIdx(null)} title="운동 수정">
-        {editExIdx !== null && exercises[editExIdx] && <EditExForm exercise={exercises[editExIdx]} onSave={(updated) => editExercise(editExIdx, updated)} onCancel={() => setEditExIdx(null)} onDelete={() => { removeExercise(editExIdx); setEditExIdx(null); }} weight={TARGETS.weight} />}
-      </Modal>
+      {/* 운동 보기·고치기 창 */}
+      <ExerciseSheet ex={exercises[editExIdx]} id={editEx?.id} weight={TARGETS.weight} onClose={() => setEditEx(null)}
+        onSave={(updated) => editExercise(editExIdx, updated)} onDelete={() => { removeExercise(editExIdx); setEditEx(null); }} />
 
       {/* 날짜별 복사 모달 (컨셉 3 끼니 시트) */}
       <Modal open={dateCopyType !== null} onClose={() => setDateCopyType(null)} title={dateCopyType === "exercise" ? "날짜별 운동 가져오기" : "날짜별 식단 가져오기"}>

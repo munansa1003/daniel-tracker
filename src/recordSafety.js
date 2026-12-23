@@ -8,6 +8,14 @@
    (복사 뒤 손으로 더 넣은 항목도 지워지지 않는다.) 항목 구분은 이름|ts — 복사 항목은 새 ts 를 받는다. */
 export const copyKey = (it) => `${it && it.n}|${it && it.ts}`;
 
+/* 목록 안에서 항목 하나를 가리키는 이름표 — copyKey 에 "같은 것 중 몇 번째"를 붙인다(옛 기록에는 ts 가 겹치거나 없는 항목이 있다).
+   순번으로 기억하면 창이 열린 사이 워치 운동이 끼어들 때 다른 운동을 고치거나 지울 수 있다(2026-12-24). */
+export function itemId(list, idx) {
+  const k = copyKey(list[idx]);
+  return `${k}|${list.slice(0, idx).filter((it) => copyKey(it) === k).length}`;
+}
+export const indexOfItem = (list, id) => list.findIndex((_, i) => itemId(list, i) === id);
+
 export function removeCopied(list, addedKeys) {
   const want = new Map();
   for (const k of addedKeys || []) want.set(k, (want.get(k) || 0) + 1);
@@ -53,10 +61,12 @@ export function rolloverDate(selected, lastToday, nowToday) {
 /* #14 복사한 워치 운동 (코드 검수 2026-12-17) ─────────────────────────────
    워치가 보낸 운동을 다른 날로 복사하면 출처 표시(source:"watch"·device·importKey)까지 따라가
    "자동 수신 일괄 삭제"에 손으로 복사한 운동도 함께 지워졌다. 복사본은 손 입력으로 바꾼다.
-   kcal·m(역산한 강도)·시간은 그대로 — 같은 운동을 한 번 더 한 것으로 본다. */
+   kcal·m(역산한 강도)·시간은 그대로 — 같은 운동을 한 번 더 한 것으로 본다.
+   거리·페이스·심박(km·pace·hr)은 워치가 그날 잰 값이라 따라가지 않는다(2026-12-24). */
 export function asManualCopy(ex) {
   if (!ex || typeof ex !== "object" || ex.source !== "watch") return ex;
   const out = { ...ex };
   delete out.source; delete out.device; delete out.importKey;
+  delete out.km; delete out.pace; delete out.hr;
   return out;
 }

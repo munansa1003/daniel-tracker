@@ -227,7 +227,9 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
 | components/AddFoodForm.jsx | AddFoodForm | COLORS(data.js) 사용 |
 | components/AddExForm.jsx | AddExForm | **weight prop 필요** |
 | components/EditMealForm.jsx | EditMealForm | periodOf 사용 |
-| components/EditExForm.jsx | EditExForm | **weight prop 필요**, periodOf 사용 |
+| components/ExerciseList.jsx | ExerciseList | 운동 탭 "오늘 운동" — 운동마다 카드(거리 또는 분을 크게). 꾹 눌러 뜨는 띠와 창은 순번이 아니라 이름표(recordSafety.itemId)로 운동을 가리킨다 |
+| components/ExerciseSheet.jsx | ExerciseSheet | 운동 보기·고치기 창(옛 EditExForm). **weight prop 필요**, 미리보기 = 저장 함수(importMerge.applyExerciseEdit) |
+| exerciseDetail.js | kmText, paceParts, paceText, hrText | 거리·페이스·평균 심박(km·pace·hr, 모두 없어도 되는 칸)을 글자로. 계산에는 안 씀. analysisExport 를 가져오지 않는다 |
 | components/ProfileSetup.jsx | ProfileSetup | 온보딩(경로 B): 이름·키·나이·목표체지방 → `data/profile` 저장. 비밀번호 필드는 Auth 대체로 제거. uid 시드 결정적 색상 |
 | components/LoginScreen.jsx | LoginScreen | Google 로그인 버튼 + 오류 표시(경로 B 전면 재작성). 프로필 선택·PBKDF2·마스터키 로직 제거 — 인증은 auth.js/Firebase가 전담 |
 | components/InviteGate.jsx | InviteGate | 초대 코드 입력(비멤버 로그인 후). 코드 검증은 클라이언트가 아니라 보안 규칙(invites/{code}.active) |

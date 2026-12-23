@@ -6,7 +6,7 @@
 // ack 유실·다중 기기 동시 병합에도 중복이 생기지 않는다.
 import { sortByHour } from "./utils.js";
 
-/* 편집 시 소모 kcal을 어떻게 다시 구할 것인가 — App과 EditExForm 공용 단일 출처.
+/* 편집 시 소모 kcal을 어떻게 다시 구할 것인가 — App과 ExerciseSheet 공용 단일 출처.
    워치 자동 수신 항목의 kcal은 **기계가 실제로 측정한 값**이다. 그런데 편집 폼이 이를
    MET 근사(m × 체중 × 분/60)로 갈아치워, 메모만 고쳐도 실측값이 추정값으로 바뀌었다
    (2026-08 감사 R-42). 이제 실측 항목은 시간 비율로만 조정하고 근사로 대체하지 않는다.
@@ -19,7 +19,18 @@ export function recalcExerciseKcal(ex, nextDuration, weight) {
   return Math.round(((ex && ex.m) || 0) * (weight || 0) * dur / 60);
 }
 
-// 수정 화면(EditExForm)이 kcal을 m×체중×분/60으로 재계산하므로, 수입 항목에도
+/* 운동 한 건 고치기 — 저장(App)과 미리보기(ExerciseSheet)가 같이 쓴다.
+   시간을 고치면 페이스도 같은 비율로 바뀐다(거리는 그대로이므로). 거리·심박은 그대로 둔다.
+   페이스가 없던 운동에는 칸을 만들지 않는다 — undefined 를 쓰면 Firestore 가 저장을 거절한다. */
+export function applyExerciseEdit(ex, updated, weight) {
+  const next = { ...ex, ...updated, kcal: recalcExerciseKcal(ex, updated.duration, weight) };
+  if (Number.isFinite(ex.pace) && ex.duration > 0 && updated.duration > 0) {
+    next.pace = Math.round(ex.pace * (updated.duration / ex.duration));
+  }
+  return next;
+}
+
+// 수정 창(ExerciseSheet)이 kcal을 m×체중×분/60으로 재계산하므로, 수입 항목에도
 // 역산한 m을 넣어 기존 편집 UI가 무수정으로 동작하게 한다.
 export function deriveM(kcal, duration, weight) {
   if (!(kcal > 0) || !(duration > 0) || !(weight > 0)) return 6; // 평균 유산소 수준 폴백
@@ -27,7 +38,9 @@ export function deriveM(kcal, duration, weight) {
   return Math.min(30, Math.max(0.5, Math.round(m * 10) / 10));
 }
 
-// 사서함 항목 → 앱 운동 항목. importKey(재수입 차단 신분증)와 source(⌚ 배지)만 추가 필드.
+// 사서함 항목 → 앱 운동 항목. importKey(재수입 차단 신분증)와 source(⌚ 배지)가 추가 필드이고,
+// 거리·페이스·평균 심박(km·pace·hr)은 숫자일 때만 넘긴다(없으면 칸 자체가 없다).
+const MEASURED = ["km", "pace", "hr"];
 export function importEntryToExercise(entry, weight) {
   return {
     n: entry.n,
@@ -35,6 +48,7 @@ export function importEntryToExercise(entry, weight) {
     memo: "",
     duration: entry.duration,
     kcal: entry.kcal,
+    ...Object.fromEntries(MEASURED.filter((k) => Number.isFinite(entry[k])).map((k) => [k, entry[k]])),
     ts: entry.ts,      // 시작 시각 epoch(ms) — 기기 간 결정적이라 병합 dedup(n|ts)과도 일관
     hour: entry.hour,
     importKey: entry.importKey,
