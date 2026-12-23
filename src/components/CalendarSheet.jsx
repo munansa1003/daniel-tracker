@@ -5,6 +5,7 @@
 import { useEffect } from "react";
 import { UI, NUM, rise } from "../theme.jsx";
 import { Icon } from "./ui/Icon.jsx";
+import { useMediaQuery } from "../hooks/useMediaQuery.js";
 import { aggregateDay, effectiveDayMode, isCalOk, isRestStamp } from "../utils.js";
 import { eventsForDate, typeMeta } from "../healthEvents.js";
 
@@ -156,7 +157,14 @@ export function CalendarSheet({ open, onClose, calMonth, setCalMonth, date, toda
 export const TITLE_FS_PORTRAIT = `clamp(${UI.fs.lg + 2}px, 6vw, ${UI.fs.xl}px)`;
 
 // 맨 위 머리줄 — 상태 줄 + 큰 날짜 제목(누르면 달력 창). 오른쪽 메뉴는 App이 children으로 넘긴다.
+// 머리줄 오른쪽 버튼이 둘(보내기·메뉴)이라 좁은 폰에서는 날짜가 "…"으로 잘린다 — 폭 375 미만은 여백을 줄이고,
+// 360 미만은 "요일" 두 글자도 뺀다("오늘 · 12월 31일 수"). 375 이상과 가로는 그대로.
+export const HEADER_NARROW_QUERY = "(max-width: 374px)";
+export const HEADER_TINY_QUERY = "(max-width: 359px)";
+
 export function AppHeader({ appName, mode, targetFat, userName, date, todayStr, calOpen, onToggleCal, landscape, children }) {
+  const narrow = useMediaQuery(HEADER_NARROW_QUERY) && !landscape;
+  const tiny = useMediaQuery(HEADER_TINY_QUERY) && !landscape;
   const status = (
     <div style={{ fontSize: UI.fs.sm, color: UI.sub, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
       {appName} · <span style={{ color: UI.gold }}>{mode === "maintain" ? "유지 모드" : "감량 모드"}</span> · 체지방 {targetFat}% · {userName}
@@ -164,14 +172,14 @@ export function AppHeader({ appName, mode, targetFat, userName, date, todayStr, 
   );
   const title = (
     <button type="button" aria-expanded={calOpen} aria-haspopup="dialog" onClick={onToggleCal}
-      style={{ ...btnReset, minHeight: UI.hit, maxWidth: "100%", flexShrink: landscape ? 0 : 1, display: "flex", alignItems: "center", gap: 6, textAlign: "left",
+      style={{ ...btnReset, minHeight: UI.hit, maxWidth: "100%", flexShrink: landscape ? 0 : 1, display: "flex", alignItems: "center", gap: narrow ? 4 : 6, textAlign: "left",
         fontSize: landscape ? UI.fs.lg : TITLE_FS_PORTRAIT, fontWeight: 600, letterSpacing: "-0.3px", color: UI.text, ...NUM }}>
-      <span style={{ minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{date === todayStr ? "오늘 · " : ""}{longDate(date)}</span>
+      <span style={{ minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{date === todayStr ? "오늘 · " : ""}{tiny ? longDate(date).replace(/요일$/, "") : longDate(date)}</span>
       <span style={{ color: UI.sub, display: "flex", flexShrink: 0 }}><Icon name={calOpen ? "up" : "down"} size={landscape ? 18 : 20} /></span>
     </button>
   );
   return (
-    <div style={{ padding: landscape ? "2px 12px 2px 20px" : "12px 12px 8px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+    <div style={{ padding: landscape ? "2px 12px 2px 20px" : narrow ? "12px 4px 8px 20px" : "12px 12px 8px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: narrow ? 4 : 8 }}>
       {landscape
         ? <div style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 12 }}>{title}{status}</div>
         : <div style={{ minWidth: 0 }}>{status}{title}</div>}

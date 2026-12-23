@@ -8,7 +8,9 @@ import { netCalStatus } from "../netCal.js";
 import { workoutStreak } from "../workoutStreak.js";
 import { Icon } from "./ui/Icon.jsx";
 import { Tile, IconBadge } from "./ui/Tile.jsx";
-import { Chip } from "./ui/Pill.jsx";
+import { Chip, PillButton } from "./ui/Pill.jsx";
+import { IconButton } from "./ui/Field.jsx";
+import { exerciseBandTitle } from "../dayCard.js";
 import { SectionHeader } from "./ui/SectionHeader.jsx";
 import { Stat } from "./ui/Stat.jsx";
 import { Ring } from "./ui/Ring.jsx";
@@ -44,6 +46,23 @@ function Banner({ icon, iconColor, title, sub, action, onClick, riseIndex }) {
         <span style={{ display: "block", fontSize: UI.fs.sm, color: UI.sub, marginTop: 2, ...NUM }}>{sub}</span>
       </span>
       {action}
+    </Tile>
+  );
+}
+
+// 운동 뒤 알림 띠 — "보내기"와 닫기(×)가 따로라, 전체가 버튼 하나인 Banner 를 쓰지 않는다.
+function ShareBand({ title, onSend, onClose }) {
+  return (
+    <Tile padding="12px 8px 12px 16px" style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+      <IconBadge color={UI.gold}><Icon name="exercise" /></IconBadge>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: "block", fontSize: UI.fs.base, fontWeight: 500, color: UI.text, wordBreak: "keep-all", overflowWrap: "anywhere" }}>{title}</span>
+        <span style={{ display: "block", fontSize: UI.fs.sm, color: UI.sub, marginTop: 2, wordBreak: "keep-all" }}>친구들에게 알릴까요?</span>
+      </span>
+      <span style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+        <PillButton onClick={onSend} style={{ fontWeight: 600 }}>보내기</PillButton>
+        <IconButton icon="close" label="오늘은 그만 보기" size={UI.hit} onClick={onClose} style={{ background: "transparent", color: UI.muted }} />
+      </span>
     </Tile>
   );
 }
@@ -152,7 +171,7 @@ export function HomeTab(props) {
     restStamped, restReverted, onToggleRest, activeHealth, onOpenHealth,
     pendingRmd, onGoTab, justBacked, showBackupBanner, lastBackup, backupDaysAgo, onBackup,
     totals, exTotal, effectiveTargetK, homeMode, homeTargets, adjustedC, carbBonus,
-    meals, exercises,
+    meals, exercises, shareBandClosed, onShareBand, onCloseShareBand,
   } = props;
 
   const nc = netCalStatus({ intake: totals.k, exercise: exTotal, targetK: effectiveTargetK, mode: homeMode });
@@ -164,6 +183,8 @@ export function HomeTab(props) {
   const tone = ZONE_TONE[nc.zone.key];
   const leftText = nc.left >= 0 ? `${fmt(nc.left)} 남음` : `${fmt(-nc.left)} 초과`;
   const isToday = date === todayStr;
+  // 알림 띠: 오늘 화면이고, 오늘 운동이 있고, 오늘 닫거나 내보내지 않았을 때만
+  const bandTitle = isToday && onShareBand && !shareBandClosed ? exerciseBandTitle(exercises) : null;
   // 가로인데 폭이 좁은 화면(작은 폰 가로, 예 568px): 2열로 나누면 오른쪽 "오늘의 기록" 칸이 160px 쯤으로 좁아져
   // 음식 이름이 글자마다 꺾였다(감사 #123 새 발견). 이때만 세로처럼 한 줄로 쌓는다. 640px 이상 가로는 예전 2열 그대로.
   const narrowLandscape = useMediaQuery(HOME_NARROW_QUERY);
@@ -195,6 +216,7 @@ export function HomeTab(props) {
       ) : showBackupBanner && (
         <Banner icon="backup" iconColor={UI.gold} title="백업을 해주세요" sub={`마지막 백업: ${lastBackup ? `${backupDaysAgo}일 전` : "없음"}`} action={<PillLabel>백업</PillLabel>} onClick={onBackup} />
       )}
+      {bandTitle && <ShareBand title={bandTitle} onSend={onShareBand} onClose={onCloseShareBand} />}
     </>
   );
 

@@ -245,3 +245,20 @@ describe("AppHeader — 머리줄", () => {
     expect(div.textContent).toContain("12월 4일 금요일");
   });
 });
+
+describe("AppHeader — 좁은 폰에서 버튼 둘과 날짜가 함께 보이게", () => {
+  const at = async (width, landscape = false) => {
+    vi.stubGlobal("matchMedia", (q) => ({ matches: width <= Number(q.match(/max-width: (\d+)px/)[1]), addEventListener() {}, removeEventListener() {} }));
+    const div = document.createElement("div");
+    document.body.appendChild(div);
+    await act(async () => { createRoot(div).render(<AppHeader appName="Body Plan" mode="cut" targetFat={15} userName="견본" date="2026-12-23" todayStr="2026-12-23" calOpen={false} landscape={landscape} onToggleCal={() => {}} />); });
+    vi.unstubAllGlobals();
+    return { title: div.querySelector("button").textContent, pad: div.firstChild.style.padding };
+  };
+  it("360 미만은 '요일'을 빼고, 375 미만은 여백만 줄이고, 그 위와 가로는 그대로", async () => {
+    expect(await at(320)).toEqual({ title: "오늘 · 12월 23일 수", pad: "12px 4px 8px 20px" });
+    expect(await at(360)).toEqual({ title: "오늘 · 12월 23일 수요일", pad: "12px 4px 8px 20px" });
+    expect(await at(375)).toEqual({ title: "오늘 · 12월 23일 수요일", pad: "12px 12px 8px 20px" });
+    expect((await at(320, true)).title).toBe("오늘 · 12월 23일 수요일");
+  });
+});
