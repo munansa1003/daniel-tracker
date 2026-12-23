@@ -165,6 +165,13 @@ describe("꾹 눌러 뜨는 띠", () => {
   });
 });
 
+it("홈의 오늘의 기록: 거리가 있는 운동만 거리를 함께 적는다", async () => {
+  await click([...document.querySelectorAll("button, [role=button], [role=tab]")].find((b) => b.textContent.trim() === "홈"));
+  expect(div.textContent).toContain("러닝· 5.1km · 31분");
+  expect(div.textContent).toContain("근력 운동· 45분");
+  expect(div.textContent).not.toMatch(/심박/);
+});
+
 it("설정의 수신 기록: 거리·심박 개수가 있으면 붙이고, 없는 옛 기록은 예전 모습", async () => {
   const g = { source: "workout-end", accepted: 1, ignored: 2, filtered: 0, rejected: 0 };
   h.log = [{ ...g, at: "2026-12-24T01:00:00Z", km: 1, hr: 0 }, { ...g, at: "2026-12-23T01:00:00Z" }];
