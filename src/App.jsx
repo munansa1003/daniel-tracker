@@ -33,6 +33,8 @@ import { SectionHeader } from "./components/ui/SectionHeader.jsx";
 import { Ring } from "./components/ui/Ring.jsx";
 import { Sheet } from "./components/ui/Sheet.jsx";
 import { FIELD, NUM_FIELD, IconButton, FieldLabel } from "./components/ui/Field.jsx";
+import { ShareSheet } from "./components/ShareSheet.jsx";
+import { readNudges } from "./dayCard.js";
 import { netCalStatus } from "./netCal.js";
 import { NextMealTip } from "./components/NextMealTip.jsx";
 import { MacroRatioBar } from "./components/MacroRatioBar.jsx";
@@ -259,6 +261,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [justBacked, setJustBacked] = useState(false);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const [showHealth, setShowHealth] = useState(false);
+  const [shareTab, setShareTab] = useState(null);         // 친구에게 보내기 창: null | "card" | "nudge"
+  const [shareExOnly, setShareExOnly] = useState(false);  // 알림 띠로 열면 운동만 고른 채 시작
   const [showCalendar, setShowCalendar] = useState(false);
   const closeCalendar = useCallback(() => setShowCalendar(false), []);
   const [calMonth, setCalMonth] = useState(() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); });
@@ -976,6 +980,17 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     setTdeeSnooze(v);
     try { localStorage.setItem(snoozeKey, JSON.stringify(v)); } catch { /* 무시 — 이번 화면에서는 숨겨짐 */ }
   };
+  // 친구에게 보내기 — 알림 띠를 닫은(또는 오늘 카드를 내보낸) 날짜. 기기 로컬: `dt_<uid>_` 로 시작하면
+  // 기록으로 읽혀 계정 이전 때 서버로 올라가므로 이름 앞을 다르게 짓는다.
+  const shareBandKey = "dt_shareBand_" + (myUid || "");
+  const [shareBandDay, setShareBandDay] = useState(() => { try { return localStorage.getItem(shareBandKey); } catch { return null; } });
+  const closeShareBand = () => {
+    setShareBandDay(today());
+    try { localStorage.setItem(shareBandKey, today()); } catch { /* 무시 — 이번 화면에서는 숨겨짐 */ }
+  };
+  const nudges = useMemo(() => readNudges(goals.nudges), [goals.nudges]);
+  const openShare = (exOnly) => { setShareExOnly(exOnly); setShareTab("card"); };
+
   // 보정 제안: 켜짐 + 신뢰도 높음 + 현재 보정과 40kcal↑ 벌어질 때만
   const adaptiveProposal = useMemo(() => {
     if (!adaptiveOn || !tdeeEstimate.valid || !tdeeEstimate.confident) return null;
@@ -1438,7 +1453,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       <AppHeader appName={APP_NAME} mode={mode} targetFat={user.targetFat || 15} userName={user.name} date={date} todayStr={today()}
         calOpen={showCalendar} landscape={landscape}
         onToggleCal={() => { setShowCalendar(v => { if (!v) setCalMonth(date.slice(0, 7)); return !v; }); }}>
-          <div style={{ position: "relative" }}>
+          <div style={{ position: "relative", display: "flex", flexShrink: 0 }}>
+            <button type="button" aria-label="친구에게 보내기" aria-haspopup="dialog" onClick={() => openShare(false)} style={{ width: UI.hit, height: UI.hit, borderRadius: UI.hit / 2, display: "flex", alignItems: "center", justifyContent: "center", color: UI.text, cursor: "pointer", background: "transparent", border: "none", padding: 0 }}><Icon name="send" size={22} /></button>
             <button type="button" aria-label="메뉴" aria-expanded={showHeaderMenu} onClick={() => setShowHeaderMenu(v => !v)} style={{ width: UI.hit, height: UI.hit, borderRadius: UI.hit / 2, display: "flex", alignItems: "center", justifyContent: "center", color: UI.sub, cursor: "pointer", background: showHeaderMenu ? UI.chip : "transparent", border: "none", padding: 0 }}><Icon name="more" /></button>
             {showHeaderMenu && (<>
               <div onClick={() => setShowHeaderMenu(false)} style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, zIndex: 99 }} />
@@ -1482,6 +1498,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             justBacked={justBacked} showBackupBanner={!!(rmdOn("backup") && accountMature && backupDaysAgo >= 15)} lastBackup={lastBackup} backupDaysAgo={backupDaysAgo} onBackup={exportJson}
             totals={totals} exTotal={exTotal} effectiveTargetK={effectiveTargetK} homeMode={homeMode} homeTargets={HOME_TARGETS} adjustedC={adjustedC} carbBonus={carbBonus}
             meals={meals} exercises={exercises}
+            shareBandClosed={shareBandDay === today()} onShareBand={() => openShare(true)} onCloseShareBand={closeShareBand}
           />
         )}
 
@@ -2297,6 +2314,12 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           />
         )}
       </Modal>
+
+      {/* 친구에게 보내기 — 고른 날짜의 카드 글 | 재촉 문구. 보내는 일은 폰의 공유창이 한다 */}
+      <ShareSheet open={shareTab !== null} onClose={() => setShareTab(null)} tab={shareTab || "card"} setTab={setShareTab}
+        date={date} todayStr={today()} meals={meals} exercises={exercises} exOnly={shareExOnly}
+        mine={nudges} onSaveMine={(list) => saveGoals({ ...goals, nudges: list })}
+        onCardOut={() => { if (date === today()) closeShareBand(); }} />
 
       {/* 레거시 데이터 가져오기 (운영자 전용) — 프로필 선택 시절 uid의 데이터를 Auth uid로 병합 복사 */}
       <Modal open={showMigrate} onClose={() => { setShowMigrate(false); setMigrateMsg(null); }} title="기존 데이터 가져오기">
