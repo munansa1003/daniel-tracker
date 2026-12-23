@@ -21,12 +21,14 @@ export function recalcExerciseKcal(ex, nextDuration, weight) {
 
 /* 운동 한 건 고치기 — 저장(App)과 미리보기(ExerciseSheet)가 같이 쓴다.
    시간을 고치면 페이스도 같은 비율로 바뀐다(거리는 그대로이므로). 거리·심박은 그대로 둔다.
-   페이스가 없던 운동에는 칸을 만들지 않는다 — undefined 를 쓰면 Firestore 가 저장을 거절한다. */
+   페이스가 없던 운동에는 칸을 만들지 않는다 — undefined 를 쓰면 Firestore 가 저장을 거절한다.
+   근력 부위·대표 종목(parts·lifts)은 비어서 오면 칸 자체를 지운다. */
 export function applyExerciseEdit(ex, updated, weight) {
   const next = { ...ex, ...updated, kcal: recalcExerciseKcal(ex, updated.duration, weight) };
   if (Number.isFinite(ex.pace) && ex.duration > 0 && updated.duration > 0) {
     next.pace = Math.round(ex.pace * (updated.duration / ex.duration));
   }
+  for (const k of ["parts", "lifts"]) if (k in updated && !updated[k]?.length) delete next[k];
   return next;
 }
 

@@ -1499,6 +1499,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             totals={totals} exTotal={exTotal} effectiveTargetK={effectiveTargetK} homeMode={homeMode} homeTargets={HOME_TARGETS} adjustedC={adjustedC} carbBonus={carbBonus}
             meals={meals} exercises={exercises}
             shareBandClosed={shareBandDay === today()} onShareBand={() => openShare(true)} onCloseShareBand={closeShareBand}
+            onOpenExercise={(id) => setEditEx({ date, id })}
           />
         )}
 
@@ -2262,7 +2263,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       </Modal>
 
       {/* 운동 보기·고치기 창 */}
-      <ExerciseSheet ex={exercises[editExIdx]} id={editEx?.id} weight={TARGETS.weight} onClose={() => setEditEx(null)}
+      <ExerciseSheet ex={exercises[editExIdx]} id={editEx?.id} allDays={allDays} date={date} weight={TARGETS.weight} onClose={() => setEditEx(null)}
         onSave={(updated) => editExercise(editExIdx, updated)} onDelete={() => { removeExercise(editExIdx); setEditEx(null); }} />
 
       {/* 날짜별 복사 모달 (컨셉 3 끼니 시트) */}
