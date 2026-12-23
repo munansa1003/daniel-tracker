@@ -149,7 +149,7 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
   `push:*` / `share:{token}`(TTL 1h~7d)
 - **Firestore**: `users/{uid}/data/{day:*, bodylog, body-drafts, goals, profile, …}` — 규칙은 **경로 단위**
   (`isSelf && isMember`)이고 필드 검증은 없다. 즉 `auto:true`는 클라이언트가 붙이는 값이다(본인 데이터 한정).
-- **localStorage**: `dt_{uid}_*` 미러 + `dt_pendingSync_{uid}`(재전송 큐) + `dt_tombstones_{uid}`(삭제 흔적)
+- **localStorage**: `dt_{uid}_*` 미러 + `dt_pendingSync_{uid}`(재전송 큐) + `dt_tombstones_{uid}`(삭제 흔적) + `dt_restoreEdits_{uid}`(끊긴 복원 위에 내가 손댄 항목) + `dt_accounts`(이 기기에 들어온 계정 — 앞사람 기록 정리용)
 
 ### 소비처 — 이 데이터를 읽어 무언가를 산출하는 곳 (14)
 
