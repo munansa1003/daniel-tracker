@@ -11,6 +11,7 @@ import { Tile, IconBadge } from "./ui/Tile.jsx";
 import { Chip, PillButton } from "./ui/Pill.jsx";
 import { IconButton } from "./ui/Field.jsx";
 import { exerciseBandTitle } from "../dayCard.js";
+import { kmText } from "../exerciseDetail.js";
 import { SectionHeader } from "./ui/SectionHeader.jsx";
 import { Stat } from "./ui/Stat.jsx";
 import { Ring } from "./ui/Ring.jsx";
@@ -148,7 +149,7 @@ function Timeline({ meals, exercises }) {
                   {it.n}
                   {!ex && it.serving !== 1 && <span style={{ color: UI.muted, ...NUM }}>×{it.serving}</span>}
                   {ex && it.source === "watch" && <span title="워치 자동 기록" aria-label="워치 자동 기록" style={{ color: UI.muted, display: "inline-flex" }}><Icon name="watch" size={14} /></span>}
-                  {ex && <span style={{ color: UI.muted, ...NUM }}>· {it.duration}분</span>}
+                  {ex && <span style={{ color: UI.muted, ...NUM }}>· {[kmText(it), `${it.duration}분`].filter(Boolean).join(" · ")}</span>}
                 </span>
                 <span style={{ fontSize: UI.fs.md, color: ex ? UI.gold : UI.sub, flexShrink: 0, textAlign: "right", ...NUM }}>
                   {ex ? `−${fmt(it.kcal || 0)}` : fmt(it.k * it.serving)}

@@ -11,6 +11,7 @@ import { sampleTimeLabel, isEveningSample, earliestRuleApplies, EARLIEST_RULE_FR
 import { fatMassOf } from "./bodyMetrics.js";
 import { bodySummary, pickMorningDaily, fmtSigned, countNote } from "./bodySummary.js";
 import { rollingAverage } from "./bodyTrend.js";
+import { paceParts, hrText, kmText, kmShort } from "./exerciseDetail.js";
 
 /* 유입 출처 표기 (2026-08 감사 R-04).
    체성분 레코드는 실제로 출처를 들고 있는데(auto·sampleTs·source) 이 문서에는 하나도
@@ -103,6 +104,14 @@ export function exCategory(name) {
   for (const [cat, kws] of EX_CATS) if (kws.some((k) => (name || "").includes(k))) return cat;
   return "기타";
 }
+// 근력 계열인지 — 부위가 적힌 이름(상체·하체·코어)도 근력이다
+export const isStrength = (name) => ["근력", "상체", "하체", "코어"].includes(exCategory(name));
+
+// 워치가 잰 값 — 있을 때만 " (5.12km, 6:05/km, 심박 148)". 하나도 없으면 빈 글자라 옛 기록의 줄은 그대로다.
+const measuredNote = (e) => {
+  const bits = [kmText(e) && `${Math.round(e.km * 100) / 100}km`, paceParts(e)?.short, hrText(e) && `심박 ${hrText(e)}`].filter(Boolean);
+  return bits.length ? ` (${bits.join(", ")})` : "";
+};
 
 // opts.detail: true=정밀 상세본(끼니별 식단·운동 세션 포함), false=코치 요약본(기본 — 문서 비대화 방지)
 export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {}) {
@@ -310,7 +319,7 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
             // ⌚ = 워치 자동 수신분. 손입력과 구분되지 않으면 "이 사람이 직접 적은 운동"과
             // "기계가 넣어준 운동"을 분석자가 같은 무게로 읽는다(감사 R-04).
             const exs = [...(day.exercises || [])].sort((x, y) => (x.hour || 0) - (y.hour || 0));
-            if (exs.length) L.push(`      운동: ${exs.map((e) => `${String(e.hour || 0).padStart(2, "0")}시 ${e.source === "watch" ? "⌚" : ""}${e.n} ${e.duration || 0}분 ${Math.round(e.kcal || 0)}`).join(" · ")}`);
+            if (exs.length) L.push(`      운동: ${exs.map((e) => `${String(e.hour || 0).padStart(2, "0")}시 ${e.source === "watch" ? "⌚" : ""}${e.n} ${e.duration || 0}분 ${Math.round(e.kcal || 0)}${measuredNote(e)}`).join(" · ")}`);
           }
         } catch (e) {
           if (ds >= recentStart) L.push(`${ds.slice(5)}  [생성 실패: 이 날짜 데이터 — ${errMsg(e)}]`);
@@ -500,7 +509,8 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
           foodFreq.set(m.n, f);
         }
         for (const e of (Array.isArray(allDays[ds].exercises) ? allDays[ds].exercises : [])) {
-          const x = exFreq.get(e.n) || { n: 0, min: 0, k: 0 };
+          const x = exFreq.get(e.n) || { n: 0, min: 0, k: 0, km: 0, kmN: 0 };
+          if (kmText(e)) { x.km += e.km; x.kmN++; }
           x.n++; x.min += e.duration || 0; x.k += e.kcal || 0;
           exFreq.set(e.n, x);
         }
@@ -514,7 +524,9 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       if (exFreq.size) {
         L.push("## 운동 종목별 집계");
         for (const [name, x] of [...exFreq.entries()].sort((a, b) => b[1].n - a[1].n)) {
-          L.push(`- ${name}: ${x.n}회 · 총 ${x.min}분 · ${Math.round(x.k).toLocaleString()}kcal`);
+          // 일부에만 거리가 있으면(기능 전 기록·손 입력) 몇 번의 합인지 밝힌다
+          const dist = x.kmN ? ` · 거리 ${kmShort(x.km)}${x.kmN < x.n ? `(${x.n}회 중 ${x.kmN}회)` : ""}` : "";
+          L.push(`- ${name}: ${x.n}회 · 총 ${x.min}분 · ${Math.round(x.k).toLocaleString()}kcal${dist}`);
         }
         L.push("");
       }

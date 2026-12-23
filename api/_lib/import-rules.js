@@ -8,14 +8,24 @@
 
 export const IMPORT_SOURCES = ["workout-end", "evening-backup", "manual-tap", "hae"];
 // 실외 자전거·러닝은 GPS 경로가 통째로 실려 수백 KB를 넘는다(2026-08-09 실측 —
-// 100KB 상한이 자전거 운동을 이틀간 거부). 서버는 이름·시각·시간·kcal만 읽고
-// 경로·심박은 버리므로 큰 본문도 파싱 비용뿐. 상한은 Vercel 함수 한계(4.5MB) 아래.
-export const MAX_BODY_BYTES = 4 * 1024 * 1024;
+// 100KB 상한이 자전거 운동을 이틀간 거부). 서버는 이름·시각·시간·kcal·거리·평균 심박만 읽고
+// 경로는 버리므로 큰 본문도 파싱 비용뿐. 상한은 Vercel 이 함수에 넘겨주는 끝(4.5MB,
+// https://vercel.com/docs/functions/limitations)과 같다 — 서버까지 온 파일은 모두 읽는다(2026-12-24, 예전 4MB).
+export const MAX_BODY_BYTES = 4.5 * 1024 * 1024;
 export const MAX_WORKOUTS = 100;
 export const KCAL_MIN = 1;
 export const KCAL_MAX = 2000;   // kJ 오염(×4.184)·이상치 차단
 export const DUR_MIN = 1;
 export const DUR_MAX = 600;
+// 거리·페이스·평균 심박(2026-12-24) — 없어도 되는 칸. 범위 밖이거나 숫자가 아니면 그 칸만 빼고 운동은 받는다.
+export const KM_MIN = 0.05;
+export const KM_MAX = 300;
+export const PACE_MIN = 60;     // 1km 에 걸린 초
+export const PACE_MAX = 3600;
+export const HR_MIN = 30;
+export const HR_MAX = 250;
+// 거리를 남기는 운동(대표 이름). 심박은 근력을 포함한 모든 운동에 남긴다.
+export const DISTANCE_TYPES = ["러닝", "사이클링", "걷기", "축구", "하이킹", "수영"];
 
 // ── 유형 화이트리스트 (한국어/영어 병기 — 기기 언어에 따라 어느 쪽이든 온다) ──
 // n = 저장용 대표 이름. 통계 분류(analysisExport의 exCategory)가 이름 키워드 기반이므로
@@ -110,6 +120,20 @@ export function validateWorkoutSchema(w, i) {
   return null;
 }
 
+// 거리·페이스·평균 심박 — 쓸 수 있는 값만 담아 돌려준다(없으면 칸 자체가 없다).
+// 표준 봉투는 w.km·w.hr, HAE 는 convertHae 가 같은 이름으로 옮겨 온다. 페이스는 서버가 반올림 전의 시간과 거리로 구한다.
+const inRange = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+export function measuredFields(w, name) {
+  const out = {};
+  if (DISTANCE_TYPES.includes(name) && inRange(w.km, KM_MIN, KM_MAX)) {
+    out.km = Math.round(w.km * 100) / 100;
+    const pace = Math.round((w.durationMin * 60) / w.km);
+    if (inRange(pace, PACE_MIN, PACE_MAX)) out.pace = pace;
+  }
+  if (inRange(w.hr, HR_MIN, HR_MAX)) out.hr = Math.round(w.hr);
+  return out;
+}
+
 // ── 운동 1건 판정 계획 (스키마 통과본 대상 — 규칙 2·3·6·7) ──
 // { verdict:"filtered", cause:"unknown", type } — 화이트리스트 밖 유형(요가 등)
 // { verdict:"rejected", reason }
@@ -143,6 +167,7 @@ export function planWorkout(w, { cutoverDate }) {
       n: cls.n,
       kcal,
       duration,
+      ...measuredFields(w, cls.n),
       date,          // 귀속일 (YYYY-MM-DD, 시작 시각 로컬)
       hour: Number.isFinite(hour) ? hour : 0,
       ts: startMs,   // 앱 항목의 ts로 사용 — 시작 시각 기반이라 기기 간 결정적
@@ -200,6 +225,20 @@ function haeEnergyKcal(w) {
   return String(e.units || "kcal").toLowerCase().includes("kj") ? e.qty / 4.184 : e.qty;
 }
 
+// 거리 { qty, units } → km. 단위가 없거나 모르는 단위면 undefined(거리만 빠진다).
+const KM_PER_UNIT = { km: 1, m: 0.001, mi: 1.609344, yd: 0.0009144 };
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+function haeDistanceKm(w) {
+  const d = w.distance;
+  if (!d || typeof d !== "object" || !isNum(d.qty)) return undefined;
+  const unit = String(d.units || "").trim().toLowerCase();
+  return Object.hasOwn(KM_PER_UNIT, unit) ? d.qty * KM_PER_UNIT[unit] : undefined;
+}
+// 평균 심박 — heartRate.avg.qty, 없으면 avgHeartRate.qty
+function haeAvgHr(w) {
+  return [w.heartRate?.avg?.qty, w.avgHeartRate?.qty].find(isNum);
+}
+
 // HAE 페이로드 → 표준 workouts 배열. 필수값이 깨진 항목은 dropped로 집계(응답에서 rejected로 보고).
 export function convertHae(body, tzOffsetMin = HAE_TZ_OFFSET_MIN_DEFAULT) {
   const workouts = [];
@@ -218,7 +257,8 @@ export function convertHae(body, tzOffsetMin = HAE_TZ_OFFSET_MIN_DEFAULT) {
       const asMin = w.duration / 60;
       if (asMin >= wallMin * 0.25 && asMin <= wallMin + 1) durationMin = asMin;
     }
-    workouts.push({ type: name, start, end, durationMin, kcal, device: HAE_DEVICE });
+    const km = haeDistanceKm(w), hr = haeAvgHr(w);
+    workouts.push({ type: name, start, end, durationMin, kcal, ...(km !== undefined ? { km } : {}), ...(hr !== undefined ? { hr } : {}), device: HAE_DEVICE });
   }
   return { workouts, dropped };
 }

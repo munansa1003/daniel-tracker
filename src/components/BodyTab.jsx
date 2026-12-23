@@ -552,7 +552,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
         </div>
         {/* LBM 오타 가드 — 자동 수신 레코드(lbm 보유)만 발동, 경고 전용(1.3) */}
         {editGuard.warn && <div style={warnBox}>골격근/제지방 비율 {editGuard.ratio} — 보통 0.53~0.61. 입력값을 확인하세요 (저장은 가능)</div>}
-        {/* 삭제는 식사(EditMealForm)·운동(EditExForm) 수정 폼과 같은 자리.
+        {/* 삭제는 식사(EditMealForm)·운동(ExerciseSheet) 수정 창과 같은 자리.
             꾹 누르기 액션바에만 있으면 탭→수정 경로로 들어온 사용자가 영영 못 찾는다(실사용 신고). */}
         <div style={{ display: "flex", gap: 8, marginTop: 24 }}>
           <PillButton tone="soft" onClick={() => handleDeleteDate(editDate)} style={{ color: UI.warn }}>삭제</PillButton>

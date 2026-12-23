@@ -62,7 +62,7 @@ export default async function handler(req, res) {
   const clen = parseInt(req.headers["content-length"] || "0", 10);
   const size = Number.isFinite(clen) && clen > 0 ? clen : JSON.stringify(req.body || {}).length;
   if (size > MAX_BODY_BYTES) {
-    return res.status(400).json({ error: "bad-request", message: `본문 ${Math.round(MAX_BODY_BYTES / 1024 / 1024)}MB 초과` });
+    return res.status(400).json({ error: "bad-request", message: `본문 ${MAX_BODY_BYTES / 1024 / 1024}MB 초과` });
   }
 
   // HAE 폴백(단축어에 '운동 찾기' 동작이 없는 기기): { data:{ workouts:[...] } } 페이로드를
@@ -102,6 +102,7 @@ export default async function handler(req, res) {
 
   // 운동 단위 판정 (부분 성공 허용)
   let accepted = 0, ignored = 0, unknown = 0, rejected = 0;
+  let km = 0, hr = 0; // 거리·심박이 들어 있던 운동 수(수신 기록용) — 새로 받은 것과 중복을 합쳐 센다
   let firstRejectReason = "";
   const unknownTypes = [];
   const inboxKey = `import:inbox:${UID}`;
@@ -119,6 +120,10 @@ export default async function handler(req, res) {
         if (!firstRejectReason) firstRejectReason = plan.reason;
         continue;
       }
+
+      // 중복까지 세야 "운동 직후에는 심박이 없다가 저녁 백업에는 있는지"를 알 수 있다
+      if (plan.entry.km !== undefined) km++;
+      if (plan.entry.hr !== undefined) hr++;
 
       // 규칙 4·5: insert-only + 동시 도착 원자성.
       // 순서가 중요 — ① seen 조회(평시 중복 차단) ② 사서함 기입(같은 field라 멱등)
@@ -140,7 +145,7 @@ export default async function handler(req, res) {
     const filtered = unknown;
     try {
       await kv("LPUSH", `import:log:${UID}`, JSON.stringify({
-        at: new Date().toISOString(), source: body.source, accepted, ignored, filtered, rejected,
+        at: new Date().toISOString(), source: body.source, accepted, ignored, filtered, rejected, km, hr,
       }));
       await kv("LTRIM", `import:log:${UID}`, "0", "19");
     } catch (e) { console.error("[health-import] log write failed:", e); }

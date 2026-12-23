@@ -1,8 +1,9 @@
 // 톡방에 보내는 글 — 하루 기록을 사람이 읽는 몇 줄로 바꾸는 순수 함수(화면 코드 없음).
-// 넣는 것: 날짜 · 운동 종류·분·kcal · 끼니별 음식 이름 · 합계 kcal·단백질 g (2026-12-23 결정)
-// 넣지 않는 것: 체중·체지방·골격근·목표·컨디션·메모·사진·정확한 시각·앱 주소.
+// 넣는 것: 날짜 · 운동 종류·거리·분·kcal · 끼니별 음식 이름 · 합계 kcal·단백질 g (2026-12-23 결정, 거리는 12-24)
+// 넣지 않는 것: 심박·체중·체지방·골격근·목표·컨디션·메모·사진·정확한 시각·앱 주소.
 // 그래서 하루 기록을 통째로 받지 않고 날짜·식단·운동만 받는다.
 import { periodOf, TIME_PERIODS, aggregateDay } from "./utils.js";
+import { kmText } from "./exerciseDetail.js";
 
 const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 const num = (v) => (Number.isFinite(v) ? v : 0);
@@ -17,14 +18,16 @@ export const cardDate = (ds) => {
 };
 
 // 같은 이름의 운동은 한 줄로 합친다(워치가 끊어 보낸 러닝 20분 + 11분 → 러닝 31분)
+// 거리는 합친 운동 모두에 있을 때만 더한다 — 한쪽만 있으면 31분에 3km 처럼 짧게 뛴 것으로 보인다.
 export function mergeExercises(exercises) {
   const by = new Map();
   for (const e of list(exercises)) {
     const n = clean(e.n);
     if (!n) continue;
-    const cur = by.get(n) || { n, min: 0, kcal: 0 };
+    const cur = by.get(n) || { n, min: 0, kcal: 0, km: 0 };
     cur.min += num(e.duration);
     cur.kcal += num(e.kcal);
+    cur.km = cur.km === null || !kmText(e) ? null : cur.km + e.km;
     by.set(n, cur);
   }
   return [...by.values()];
@@ -50,7 +53,7 @@ export function dayCardText({ date, meals, exercises, withEx = true, withMeals =
   if (withEx) {
     // 한 줄에 하나 — 쉼표로 이으면 톡방 말풍선 폭에서 "280kcal"만 다음 줄로 떨어진다
     mergeExercises(exercises).forEach((e, i) => {
-      const parts = [e.n, Math.round(e.min) > 0 && `${fmt(e.min)}분`, Math.round(e.kcal) > 0 && `${fmt(e.kcal)}kcal`];
+      const parts = [e.n, kmText(e), Math.round(e.min) > 0 && `${fmt(e.min)}분`, Math.round(e.kcal) > 0 && `${fmt(e.kcal)}kcal`];
       lines.push((i === 0 ? "💪 " : "") + parts.filter(Boolean).join(" "));
     });
   }
@@ -75,7 +78,7 @@ export function exerciseBandTitle(exercises) {
   }
   if (!last) return null;
   const min = Math.round(num(last.duration));
-  const what = min > 0 ? `${clean(last.n)} ${min}분` : `${clean(last.n)} 기록`;
+  const what = min > 0 ? [clean(last.n), kmText(last), `${min}분`].filter(Boolean).join(" ") : `${clean(last.n)} 기록`;
   return last.source === "watch" ? `${what}이 들어왔어요` : min > 0 ? `${what}을 기록했어요` : `${what}을 남겼어요`;
 }
 
