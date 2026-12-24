@@ -44,7 +44,9 @@ src/
 ├── auth.js          Firebase Auth 래퍼(watchAuth·signInWithGoogle·getIdToken·OWNER_EMAIL).
 │                    App.jsx/push.js가 firebase/auth를 직접 안 만지는 seam — 테스트는 이 모듈만 mock
 ├── data.js          기본 음식/운동 DB, DEFAULT_TARGETS, COLORS
-├── importMerge.js   워치 사서함 → day 문서 병합(순수). importKey 멱등 — ack 유실·다중 기기에도 중복 없음
+├── importMerge.js   워치 사서함 → day 문서 병합(순수). importKey 멱등 — ack 유실·다중 기기에도 중복 없음.
+│                    fillRoutes = 늦게 온 길만 채우기(운동을 새로 만들거나 다른 칸을 바꾸지 않는다)
+├── routeLine.js     달린 길 글자(Encoded Polyline) 풀기·칸에 맞추기·거리 표시 자리(순수). 구간 간격 splitKmOf 는 서버와 공용
 ├── bodyDraft.js     체성분 사서함 → "완성 대기 초안" 병합·잠금·스윕(순수). bodylog를 절대 쓰지 않는다
 │                    (muscle 미입력이 통계를 0으로 오염하지 않는 불변 조건의 구현). 자동 확정도 여기
 ├── analysisExport.js 클로드 분석 패키지 생성(순수 문자열). 공유 링크 본문도 이 산출물
@@ -60,7 +62,7 @@ api/                 서버리스
 ├── import-inbox.js   앱의 사서함 창구(pull/ack) + **인바디 클라우드 직수신**이 여기 편승
 ├── export-view.js    공유 뷰 SSR (checkOrigin 미적용 — §6-11)
 ├── share-create/revoke.js · push-sync.js · cron-reminders.js · analyze-{food,exercise,body}.js
-└── _lib/             import-rules(운동 규칙 단일 출처) · body-import-rules(체성분 B1~B9) ·
+└── _lib/             import-rules(운동 규칙 단일 출처) · route-rules(달린 길 줄이기·1km 시간) · body-import-rules(체성분 B1~B9) ·
                       inbody-cloud(비공식 API 클라이언트) · body-inbox-store · kv · security ·
                       share-store · verify-auth · verify-uid · sample-state
 vitest.config.js     테스트 전용 설정 (PWA 플러그인 미로딩)
@@ -144,7 +146,8 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
 
 ### 저장소
 
-- **KV**(서버 전용): `import:inbox`·`import:seen`(TTL 없음 = insert-only의 근거)·`import:log` /
+- **KV**(서버 전용): `import:inbox`·`import:seen`(TTL 없음 = insert-only의 근거. 길까지 받은 운동은 값 끝에 `|route`)·`import:log` /
+  `import:route-inbox`(길 없이 받은 운동에 늦게 온 길만. 앱이 채운 뒤 지움) /
   `import:body-inbox`·`import:body-seen`·`import:body-log` / `import:body-cloud-{at,fail,authblock,lock}` /
   `push:*` / `share:{token}`(TTL 1h~7d)
 - **Firestore**: `users/{uid}/data/{day:*, bodylog, body-drafts, goals, profile, …}` — 규칙은 **경로 단위**
@@ -230,6 +233,8 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
 | components/ExerciseList.jsx | ExerciseList | 운동 탭 "오늘 운동" — 운동마다 카드(거리 또는 분을 크게). 꾹 눌러 뜨는 띠와 창은 순번이 아니라 이름표(recordSafety.itemId)로 운동을 가리킨다 |
 | components/ExerciseSheet.jsx | ExerciseSheet | 운동 보기·고치기 창(옛 EditExForm). **weight prop 필요**, 미리보기 = 저장 함수(importMerge.applyExerciseEdit) |
 | exerciseDetail.js | kmText, paceParts, paceText, hrText | 거리·페이스·평균 심박(km·pace·hr, 모두 없어도 되는 칸)을 글자로. 계산에는 안 씀. analysisExport 를 가져오지 않는다 |
+| components/RouteArt.jsx | RouteArt | 달린 길 선 그림(SVG). 북쪽이 위, 끝난 곳은 하얀 점. 바깥 연결 없음 |
+| routeLine.js | decodeLine, readSplits, kmMarks, fitLine | 운동의 `route`·`splits`(모두 없어도 되는 칸)를 그림으로. **위치라서 톡방 글·AI 공유 글·CSV·복사본에 넣지 않는다**. 계산에는 안 씀 |
 | components/ProfileSetup.jsx | ProfileSetup | 온보딩(경로 B): 이름·키·나이·목표체지방 → `data/profile` 저장. 비밀번호 필드는 Auth 대체로 제거. uid 시드 결정적 색상 |
 | components/LoginScreen.jsx | LoginScreen | Google 로그인 버튼 + 오류 표시(경로 B 전면 재작성). 프로필 선택·PBKDF2·마스터키 로직 제거 — 인증은 auth.js/Firebase가 전담 |
 | components/InviteGate.jsx | InviteGate | 초대 코드 입력(비멤버 로그인 후). 코드 검증은 클라이언트가 아니라 보안 규칙(invites/{code}.active) |
