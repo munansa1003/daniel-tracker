@@ -5,6 +5,7 @@
 // 계산만 한다. 병합은 importKey 기준 멱등: 이미 반영된 항목은 다시 넣지 않으므로
 // ack 유실·다중 기기 동시 병합에도 중복이 생기지 않는다.
 import { sortByHour } from "./utils.js";
+import { hasRoute, readSplits } from "./routeLine.js";
 
 /* 편집 시 소모 kcal을 어떻게 다시 구할 것인가 — App과 ExerciseSheet 공용 단일 출처.
    워치 자동 수신 항목의 kcal은 **기계가 실제로 측정한 값**이다. 그런데 편집 폼이 이를
@@ -46,6 +47,8 @@ export function deriveM(kcal, duration, weight) {
 // 사서함 항목 → 앱 운동 항목. importKey(재수입 차단 신분증)와 source(⌚ 배지)가 추가 필드이고,
 // 거리·페이스·평균 심박(km·pace·hr)은 숫자일 때만 넘긴다(없으면 칸 자체가 없다).
 const MEASURED = ["km", "pace", "hr"];
+// 길과 구간 시간 — 앱이 읽을 수 있는 값일 때만 넘긴다(깨진 값은 칸 자체를 안 만든다)
+const routePart = (x) => (hasRoute(x) ? { route: x.route, ...(readSplits(x).length ? { splits: x.splits } : {}) } : {});
 export function importEntryToExercise(entry, weight) {
   return {
     n: entry.n,
@@ -54,6 +57,7 @@ export function importEntryToExercise(entry, weight) {
     duration: entry.duration,
     kcal: entry.kcal,
     ...Object.fromEntries(MEASURED.filter((k) => Number.isFinite(entry[k])).map((k) => [k, entry[k]])),
+    ...routePart(entry),
     ts: entry.ts,      // 시작 시각 epoch(ms) — 기기 간 결정적이라 병합 dedup(n|ts)과도 일관
     hour: entry.hour,
     importKey: entry.importKey,
@@ -101,6 +105,19 @@ export function mergeImports(days, entries, { weight = 0, todayStr = "", mode = 
     ackKeys.push(entry.importKey);
   }
   return { updatedDays, ackKeys };
+}
+
+/* 늦게 온 길을 하루 기록(rec)의 이미 있는 운동에 채운다. 길이 없는 워치 운동에만 넣고, 지운 운동을 되살리거나
+   다른 칸을 바꾸지 않는다. 채운 새 기록을 돌려주고, 채울 것이 없으면 undefined */
+export function fillRoutes(rec, routes) {
+  let list = Array.isArray(rec?.exercises) ? rec.exercises : [], filled = false;
+  for (const r of routes || []) {
+    const part = r ? routePart(r) : {};
+    const at = part.route ? list.findIndex((x) => x && x.importKey === r.importKey && x.source === "watch" && !hasRoute(x)) : -1;
+    if (at < 0) continue;
+    list = list.map((x, i) => (i === at ? { ...x, ...part } : x)); filled = true;
+  }
+  return filled ? { ...rec, exercises: list } : undefined;
 }
 
 /* 수동 입력이 자동 수신분과 겹치는지 — 이중 계상 경고 (2026-08 감사 R-18).

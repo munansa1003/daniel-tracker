@@ -36,7 +36,7 @@ export function GlobalStyles() {
       .dbp-lp-item { transition: background 0.15s ease; -webkit-user-select: none; user-select: none; }
       /* 운동 카드 — 칸이 300 보다 좁으면(가로 화면의 왼쪽 단) 그림 동그라미를 숨겨 글자 자리를 남긴다 */
       .bp-exlist { container-type: inline-size; }
-      @container (max-width: 299px) { .bp-exicon { display: none !important; } }
+      @container (max-width: 299px) { .bp-exicon { display: none !important; } .bp-exroute { width: 96px !important; } }
       input:focus, select:focus { outline: none; border-color: rgba(212,175,55,0.3) !important; }
       ::-webkit-scrollbar { width: 4px; }
       ::-webkit-scrollbar-track { background: transparent; }

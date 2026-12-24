@@ -5,7 +5,7 @@ import { copyKey, removeCopied, buildBodyEntry, rolloverDate, asManualCopy, inde
 import { addTombstone, getTombstoneIds } from "./syncQueue.js";
 import { watchAuth, signInWithGoogle, signOutUser, isOwnerEmail, getIdToken } from "./auth.js";
 import { postAI } from "./aiApi.js";
-import { mergeImports, applyExerciseEdit, findWatchOverlap } from "./importMerge.js";
+import { mergeImports, fillRoutes, applyExerciseEdit, findWatchOverlap } from "./importMerge.js";
 import { mergeBodyDrafts, draftToRecord, autoConfirmDrafts, lastMeasuredDate } from "./bodyDraft.js";
 import { planAutoDelete } from "./bulkDelete.js";
 import { shiftDays } from "./analysisExport.js";   // 순수 날짜 유틸 — ClaudeExport가 이미 쓰는 모듈
@@ -1168,6 +1168,26 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         } catch { /* ack 실패 → 다음 pull에서 멱등 재처리 */ }
       }
     }
+    // 운동보다 늦게 온 길 — 폰에 있던 그날 기록이 아니라 서버의 지금 기록에 길만 얹는다. 폰 값이 옛것이면 다른 기기가
+    // 고친 분·메모·끼니를 덮었다(감사 #140 F1). 서버를 못 봤으면 길을 사서함에 두고 다음에 다시 한다(F2).
+    // 서버 기록을 봤는데 그 운동이 없으면 지운 운동이라 길도 지운다.
+    const routes = (Array.isArray(data.routes) ? data.routes : []).filter(r => r && typeof r.importKey === "string" && r.importKey);
+    const routeKeys = [];
+    for (const d of new Set(routes.map(r => r.date))) {
+      const list = routes.filter(r => r.date === d);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d || "")) {
+        const rec = await store.changeOnServer?.(`day:${d}`, cur => fillRoutes(cur, list));
+        if (!sameUser()) return; // #19
+        if (!rec) continue;
+        setAllDays(prev => ({ ...prev, [d]: rec }));
+      }
+      routeKeys.push(...list.map(r => r.importKey));
+    }
+    if (routeKeys.length) {
+      try {
+        await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: [], routeKeys }) });
+      } catch { /* ack 실패 → 다음 pull에서 멱등 재처리 */ }
+    }
   }, [monthWeight, mode]);
   useEffect(() => { syncImportsRef.current = syncImports; }, [syncImports]);
 
@@ -2092,7 +2112,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             <div {...pressable(exportJson)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>JSON 전체 백업</div>
-                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>모든 기록·설정 포함 · 복원 가능한 유일한 형태</div>
+                <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>모든 기록·설정 포함(달린 길의 위치도) · 복원 가능한 유일한 형태</div>
               </div>
               <span style={{ fontSize: 12, color: "#d4af37" }}>💾</span>
             </div>
@@ -2198,8 +2218,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 12px", borderBottom: i < arr.length - 1 ? "0.5px solid rgba(255,255,255,0.04)" : "none", fontSize: 10, fontVariantNumeric: "tabular-nums", color: "#b0a99b", flexWrap: "wrap" }}>
                 <span>{fmtLogAt(g.at)}</span>
                 <span>{({ "workout-end": "운동종료", "evening-backup": "저녁백업", "manual-tap": "원탭" })[g.source] || g.source}</span>
-                {/* 거리·심박이 들어 있던 운동 수 — 이 개수가 없는 옛 기록은 예전 모습 그대로 */}
-                <span>+{g.accepted} 중복{g.ignored} 제외{g.filtered} 거부{g.rejected}{Number.isFinite(g.km) && Number.isFinite(g.hr) ? ` 거리${g.km} 심박${g.hr}` : ""}</span>
+                {/* 거리·심박·길이 들어 있던 운동 수 — 이 개수가 없는 옛 기록은 예전 모습 그대로 */}
+                <span>+{g.accepted} 중복{g.ignored} 제외{g.filtered} 거부{g.rejected}{Number.isFinite(g.km) && Number.isFinite(g.hr) ? ` 거리${g.km} 심박${g.hr}` : ""}{Number.isFinite(g.route) ? ` 길${g.route}${g.routeBad > 0 ? `(못 읽음${g.routeBad})` : ""}` : ""}</span>
               </div>
             ))}
             {importInfo !== null && (importInfo.log || []).length === 0 && (

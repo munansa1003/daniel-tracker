@@ -62,11 +62,11 @@ export function rolloverDate(selected, lastToday, nowToday) {
    워치가 보낸 운동을 다른 날로 복사하면 출처 표시(source:"watch"·device·importKey)까지 따라가
    "자동 수신 일괄 삭제"에 손으로 복사한 운동도 함께 지워졌다. 복사본은 손 입력으로 바꾼다.
    kcal·m(역산한 강도)·시간은 그대로 — 같은 운동을 한 번 더 한 것으로 본다.
-   거리·페이스·심박(km·pace·hr)은 워치가 그날 잰 값이라 따라가지 않는다(2026-12-24). */
+   거리·페이스·심박(km·pace·hr)과 달린 길(route·splits)은 워치가 그날 잰 값이라 따라가지 않는다(2026-12-24). */
 export function asManualCopy(ex) {
   if (!ex || typeof ex !== "object" || ex.source !== "watch") return ex;
   const out = { ...ex };
   delete out.source; delete out.device; delete out.importKey;
-  delete out.km; delete out.pace; delete out.hr;
+  delete out.km; delete out.pace; delete out.hr; delete out.route; delete out.splits;
   return out;
 }

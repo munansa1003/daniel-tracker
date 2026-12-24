@@ -3,6 +3,7 @@
 // iOS 단축어가 운동 종료/저녁 백업/원탭 버튼(3중 자동화)으로 POST하는 수신 창구.
 // 같은 운동이 여러 번 도착하는 것이 기본 동작이므로 insert-only로만 받는다:
 // 한 번 접수된 운동(seen 키)은 영구히 다시 받지 않고(ignored), 절대 갱신하지 않는다.
+// 예외는 하나 — 길 없이 받은 운동에 길이 늦게 오면 길만 따로 한 번 넘긴다(import:route-inbox).
 //
 // 서버는 Firestore 자격증명을 갖지 않는다(이 저장소의 의도된 보안 태세 — share-store.js 참조).
 // 합격한 운동은 KV 사서함(import:inbox)에 넣어 두고, 앱이 열릴 때 가져가(import-inbox.js)
@@ -18,8 +19,9 @@
 //   IMPORT_CUTOVER_DATE 이 날짜(YYYY-MM-DD) 이전에 시작된 운동은 거부 — 과거 수동 기록과 이중 계상 차단
 //
 // KV 키:
-//   import:seen:{uid}:{dedupKey}   (Str)  접수 도장 — TTL 없음(영구). insert-only의 근거
+//   import:seen:{uid}:{dedupKey}   (Str)  접수 도장 — TTL 없음(영구). insert-only의 근거. 길까지 받은 운동은 값 끝에 "|route"
 //   import:inbox:{uid}             (Hash) 사서함 — field=dedupKey, value=항목 JSON. 앱이 병합 후 HDEL
+//   import:route-inbox:{uid}       (Hash) 늦게 온 길 — 길 없이 받은 운동에 나중에 온 길만. 앱이 채운 후 HDEL
 //   import:log:{uid}               (List) 최근 수신 요약 20건 — 설정 카드 표시용
 //
 // 로그 위생(규칙 8): 본문 전문을 남기지 않는다 — 건수·출처·결과 요약과
@@ -30,6 +32,9 @@ import {
   MAX_BODY_BYTES, validateEnvelope, validateWorkoutSchema, planWorkout, buildMessage,
   isHaePayload, convertHae, parseTzOffset, HAE_TZ_OFFSET_MIN_DEFAULT,
 } from "./_lib/import-rules.js";
+import { ROUTE_TYPES, routeCame } from "./_lib/route-rules.js";
+
+const ROUTE_STAMP = "|route"; // 접수 도장 뒤에 붙는 표시: 이 운동은 길까지 받았다
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
@@ -102,7 +107,8 @@ export default async function handler(req, res) {
 
   // 운동 단위 판정 (부분 성공 허용)
   let accepted = 0, ignored = 0, unknown = 0, rejected = 0;
-  let km = 0, hr = 0; // 거리·심박이 들어 있던 운동 수(수신 기록용) — 새로 받은 것과 중복을 합쳐 센다
+  let km = 0, hr = 0, route = 0; // 거리·심박·길이 들어 있던 운동 수(수신 기록용) — 새로 받은 것과 중복을 합쳐 센다
+  let routeBad = 0;              // 길이 왔는데 못 읽은 운동 수 — "안 왔다"와 "못 읽었다"를 가른다(좌표는 남기지 않는다)
   let firstRejectReason = "";
   const unknownTypes = [];
   const inboxKey = `import:inbox:${UID}`;
@@ -124,6 +130,8 @@ export default async function handler(req, res) {
       // 중복까지 세야 "운동 직후에는 심박이 없다가 저녁 백업에는 있는지"를 알 수 있다
       if (plan.entry.km !== undefined) km++;
       if (plan.entry.hr !== undefined) hr++;
+      if (plan.entry.route !== undefined) route++;
+      else if (routeCame(w) && ROUTE_TYPES.includes(plan.entry.n)) routeBad++;
 
       // 규칙 4·5: insert-only + 동시 도착 원자성.
       // 순서가 중요 — ① seen 조회(평시 중복 차단) ② 사서함 기입(같은 field라 멱등)
@@ -131,9 +139,18 @@ export default async function handler(req, res) {
       // 먼저 해 "도장은 찍혔는데 사서함에 없음"(영구 유실) 창을 없앤다 — 실패 시 재전송이 복구.
       const seenKey = `import:seen:${UID}:${plan.entry.importKey}`;
       const already = await kv("GET", seenKey);
-      if (already) { ignored++; continue; }
+      if (already) {
+        ignored++;
+        // 늦게 온 길 — 애플 건강은 운동을 먼저 저장하고 길을 나중에 붙인다. 길 없이 받은 운동이면 길만 따로 넣어 둔다(한 번만)
+        if (plan.entry.route && !String(already).endsWith(ROUTE_STAMP)) {
+          const { importKey, date, route: line, splits } = plan.entry;
+          await kv("HSET", `import:route-inbox:${UID}`, importKey, JSON.stringify({ importKey, date, route: line, ...(splits ? { splits } : {}) }));
+          await kv("SET", seenKey, new Date().toISOString() + ROUTE_STAMP);
+        }
+        continue;
+      }
       await kv("HSET", inboxKey, plan.entry.importKey, JSON.stringify({ ...plan.entry, source: body.source, receivedAt: new Date().toISOString() }));
-      const nx = await kv("SET", seenKey, new Date().toISOString(), "NX");
+      const nx = await kv("SET", seenKey, new Date().toISOString() + (plan.entry.route ? ROUTE_STAMP : ""), "NX");
       if (nx === null) { ignored++; continue; } // 동시 도착 race 패자 — 사서함 field는 동일 내용 1개
       accepted++;
     }
@@ -145,7 +162,7 @@ export default async function handler(req, res) {
     const filtered = unknown;
     try {
       await kv("LPUSH", `import:log:${UID}`, JSON.stringify({
-        at: new Date().toISOString(), source: body.source, accepted, ignored, filtered, rejected, km, hr,
+        at: new Date().toISOString(), source: body.source, accepted, ignored, filtered, rejected, km, hr, route, ...(routeBad ? { routeBad } : {}),
       }));
       await kv("LTRIM", `import:log:${UID}`, "0", "19");
     } catch (e) { console.error("[health-import] log write failed:", e); }

@@ -200,7 +200,7 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "Not configured" });
   }
 
-  const { uid, idToken, action, keys, bodyKeys, force } = req.body || {};
+  const { uid, idToken, action, keys, bodyKeys, routeKeys, force } = req.body || {};
   if (!uid || typeof uid !== "string" || uid.length > 128) {
     return res.status(400).json({ error: "uid required" });
   }
@@ -210,9 +210,20 @@ export default async function handler(req, res) {
 
   const inboxKey = `import:inbox:${uid}`;
   const bodyInboxKey = `import:body-inbox:${uid}`;
+  const routeInboxKey = `import:route-inbox:${uid}`;
 
   try {
     if (action === "pull") {
+      // 늦게 온 길(별도 키) — 구 클라이언트는 이 필드를 무시한다. 실패해도 운동 pull 은 계속.
+      // 운동보다 먼저 읽는다: 반대로 읽으면 그 사이에 운동과 길이 함께 들어왔을 때 길만 보여,
+      // 앱이 "지운 운동의 길"로 알고 사서함에서 지운다
+      const routes = [];
+      try {
+        for (const [, v] of hashToEntries(await kv("HGETALL", routeInboxKey))) {
+          try { routes.push(JSON.parse(v)); } catch { /* 손상 항목은 건너뜀 */ }
+        }
+      } catch { /* 격리 */ }
+
       const raw = await kv("HGETALL", inboxKey);
       const entries = [];
       for (const [, v] of hashToEntries(raw)) {
@@ -250,6 +261,7 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         entries,
+        routes,
         log,
         cutover: process.env.IMPORT_CUTOVER_DATE || null,
         enabled: !!(process.env.IMPORT_TOKEN && process.env.IMPORT_UID && process.env.IMPORT_CUTOVER_DATE),
@@ -270,7 +282,8 @@ export default async function handler(req, res) {
       const sanitize = (arr) => (Array.isArray(arr) ? arr.filter((k) => typeof k === "string" && k.length > 0 && k.length <= 300) : []);
       const safe = sanitize(keys);
       const safeBody = sanitize(bodyKeys);
-      if (!safe.length && !safeBody.length) return res.status(400).json({ error: "keys required" });
+      const safeRoute = sanitize(routeKeys);
+      if (!safe.length && !safeBody.length && !safeRoute.length) return res.status(400).json({ error: "keys required" });
       // 옛 동작은 500건을 넘으면 400으로 거절했다. 그런데 사서함 **적재**에는 상한이 없다 —
       // 오래 안 열어 쌓이면 ack가 영영 실패하고, 실패하면 사서함이 안 비니 다음 pull에서도
       // 같은 수가 내려와 교착이 된다(감사 R-37). 게다가 오류 메시지가 "keys required"라
@@ -285,7 +298,8 @@ export default async function handler(req, res) {
       };
       const removed = safe.length ? await hdelChunked(inboxKey, safe) : 0;
       const bodyRemoved = safeBody.length ? await hdelChunked(bodyInboxKey, safeBody) : 0;
-      return res.status(200).json({ ok: true, removed, bodyRemoved });
+      const routeRemoved = safeRoute.length ? await hdelChunked(routeInboxKey, safeRoute) : 0;
+      return res.status(200).json({ ok: true, removed, bodyRemoved, routeRemoved });
     }
 
     return res.status(400).json({ error: "unknown action" });

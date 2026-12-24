@@ -11,6 +11,8 @@ import { groupExercisesByTime, periodOf } from "../utils.js";
 import { copyKey, itemId } from "../recordSafety.js";
 import { exCategory, isStrength } from "../analysisExport.js";
 import { kmText, paceText, hrText, partNames, readLifts, liftNums, asksPart } from "../exerciseDetail.js";
+import { decodeLine } from "../routeLine.js";
+import { RouteArt } from "./RouteArt.jsx";
 
 const fmt = (v) => Math.round(Number.isFinite(v) ? v : 0).toLocaleString("ko-KR");
 const nowrap = { whiteSpace: "nowrap" };   // 숫자와 단위는 줄 가운데서 끊기지 않게 한 덩어리로
@@ -22,7 +24,14 @@ export const AskPart = () => (
 // 종목 이름은 길면 줄을 바꾸고, 숫자는 한 덩어리로 둔다
 const Lift = ({ l }) => <><span style={{ wordBreak: "keep-all", overflowWrap: "anywhere" }}>{l.n}</span> <span style={{ display: "inline-block" }}>{liftNums(l)}</span></>;
 
+const Big = ({ num, unit, size, style }) => (
+  <span style={{ color: UI.gold, ...nowrap, ...NUM, ...style }}>
+    <span style={{ fontSize: size, fontWeight: 600, letterSpacing: "-0.03em" }}>{num}</span><span style={{ fontSize: size > 30 ? UI.fs.lg : UI.fs.md, marginLeft: 2 }}>{unit}</span>
+  </span>
+);
+
 function Card({ e, lp, onOpen, onDelete }) {
+  const points = decodeLine(e.route), art = points.length > 1;   // 길이 있으면 숫자는 왼쪽 아래로, 길 그림은 오른쪽에
   const km = kmText(e), min = `${fmt(e.duration)}분`;
   // 뒤의 단위만 떼어 작게 쓴다. 옛 기록에는 "-5분" 같은 값도 있을 수 있어, 무엇이 와도 카드는 그려져야 한다(그래야 지울 수 있다)
   const big = km || min, unit = /[^\d]*$/.exec(big)[0], num = big.slice(0, big.length - unit.length);
@@ -37,7 +46,7 @@ function Card({ e, lp, onOpen, onDelete }) {
       <div className="dbp-lp-item" {...lp.bind(e.id)} {...pressable(() => { if (!lp.wasLongPress()) onOpen(e.id); })}
         style={{ padding: 16, borderRadius: UI.radius.tile, cursor: "pointer", background: picked ? UI.goldSoft : "transparent" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <span className="bp-exicon" style={{ display: "inline-flex" }}><IconBadge color={UI.gold} size={44}><Icon name={exCategory(e.n) === "유산소" ? "route" : "exercise"} size={22} /></IconBadge></span>
+          {!art && <span className="bp-exicon" style={{ display: "inline-flex" }}><IconBadge color={UI.gold} size={44}><Icon name={exCategory(e.n) === "유산소" ? "route" : "exercise"} size={22} /></IconBadge></span>}
           <span style={{ flex: 1, minWidth: 0 }}>
             <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: UI.fs.lg, fontWeight: 600, color: UI.text }}>
               <span style={{ minWidth: 0, wordBreak: "keep-all", overflowWrap: "anywhere" }}>{e.n}</span>
@@ -46,10 +55,9 @@ function Card({ e, lp, onOpen, onDelete }) {
             <span style={{ display: "block", fontSize: UI.fs.sm, color: UI.sub, marginTop: 3, lineHeight: 1.4, ...NUM }}>
               {small.map((t, i) => <span key={i}>{i > 0 && " · "}<span style={nowrap}>{t}</span></span>)}
             </span>
+            {art && <Big num={num} unit={unit} size={34} style={{ display: "block", marginTop: 8 }} />}
           </span>
-          <span style={{ color: UI.gold, flexShrink: 0, ...nowrap, ...NUM }}>
-            <span style={{ fontSize: 28, fontWeight: 600, letterSpacing: "-0.03em" }}>{num}</span><span style={{ fontSize: UI.fs.md, marginLeft: 2 }}>{unit}</span>
-          </span>
+          {art ? <span className="bp-exroute" style={{ width: 132, flexShrink: 0 }}><RouteArt points={points} w={132} h={104} line={3.2} pad={9} /></span> : <Big num={num} unit={unit} size={28} style={{ flexShrink: 0 }} />}
         </div>
         {asksPart(e) && <div style={{ marginTop: 14 }}><AskPart /></div>}
         {chips.length > 0 && (

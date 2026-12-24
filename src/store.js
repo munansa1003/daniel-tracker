@@ -1,6 +1,6 @@
 // Firebase Firestore 기반 저장소 (다중 사용자 지원)
 import { db } from "./firebase.js";
-import { doc, getDoc, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
+import { doc, getDoc, setDoc, deleteDoc, collection, getDocs, runTransaction } from "firebase/firestore";
 import { getPending, addPending, removePending, getTombstoneIds, _resetPendingMemoryForTests } from "./syncQueue.js";
 import { earliestRuleApplies, prefersMeasurement } from "./bodyDraft.js";
 import { stableJson, dayItemId, noteEdits, mergeEdits } from "./restoreEdits.js";
@@ -824,6 +824,7 @@ const store = {
       set: orElse("set", async (k, v) => { keepForAway(uid, k, v); return false; }),
       stage: orElse("stage", (k, v) => keepForAway(uid, k, v)),
       get: orElse("get", async () => null),
+      changeOnServer: orElse("changeOnServer", async () => null),
       delete: orElse("delete", async () => false),
       list: orElse("list", async () => []),
       getLocalAll: () => readLocalAll(uid),
@@ -950,6 +951,34 @@ const store = {
     } catch {
       return false; // 큐에 남아 다음 시작/online 이벤트에 재시도
     }
+  },
+
+  /* 폰 값이 아니라 **서버의 지금 값** 위에 고친다(늦게 온 길 채우기용, 감사 #140 F1·F2).
+     읽고 쓰기를 한 묶음(트랜잭션)으로 해서, 그 사이 다른 기기가 저장하면 새 값을 다시 읽어 그 위에 고친다.
+     change(서버 값) → 새 값, 고칠 것이 없으면 undefined. 여러 번 불릴 수 있으니 계산만 해야 한다.
+     반환: 서버에 있는 값(폰에도 적는다). null = 모른다 — 서버를 못 읽었거나, 서버에 그 문서가 없거나, 이 기기에
+     아직 못 보낸 저장·끝나지 않은 복원이 있거나, 기다리는 사이 이 기기가 같은 키를 새로 저장했다. 부른 쪽은 다음에 다시 한다.
+     실패해도 재전송 목록에 올리지 않고 폰 값도 그대로 둔다. */
+  async changeOnServer(key, change) {
+    const uid = getCurrentUserId();
+    if (!uid) return null;
+    const busy = () => getPending(uid).includes(key) || isRebase(uid, key) || isReplace(uid, key) || !!editsOf(uid, key) || readRestoreLeft(uid).includes(key);
+    if (busy()) return null;
+    const seq = currentWriteSeq(uid, key);
+    try {
+      const ref = doc(db, "users", uid, "data", key);
+      const value = await withTimeout(runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return null;
+        const cur = snap.data().value, next = change(cur);
+        if (next === undefined) return cur;
+        tx.set(ref, { value: next, updatedAt: new Date().toISOString() });
+        return next;
+      }), 15000);
+      if (!value || getCurrentUserId() !== uid || !isLatestWrite(uid, key, seq) || busy()) return null;
+      writeLocalMirror(uid, key, value, { quiet: true });
+      return value;
+    } catch { return null; }
   },
 
   // 로컬에만 먼저 적고 재전송 목록에 올린다(서버 전송 없음, 동기). 복원처럼 여러 키를 한꺼번에

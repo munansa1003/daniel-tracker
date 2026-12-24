@@ -6,10 +6,12 @@
 // 순수 모듈 — KV/네트워크 접근 없음. HAE 등 다른 브릿지로 갈아탈 때는 이 모듈을
 // 재사용하고 페이로드 → {type,start,end,durationMin,kcal} 변환 파서만 추가하면 된다.
 
+import { routeFields, routeCame } from "./route-rules.js";
+
 export const IMPORT_SOURCES = ["workout-end", "evening-backup", "manual-tap", "hae"];
 // 실외 자전거·러닝은 GPS 경로가 통째로 실려 수백 KB를 넘는다(2026-08-09 실측 —
-// 100KB 상한이 자전거 운동을 이틀간 거부). 서버는 이름·시각·시간·kcal·거리·평균 심박만 읽고
-// 경로는 버리므로 큰 본문도 파싱 비용뿐. 상한은 Vercel 이 함수에 넘겨주는 끝(4.5MB,
+// 100KB 상한이 자전거 운동을 이틀간 거부). 서버는 이름·시각·시간·kcal·거리·평균 심박을 읽고
+// 경로는 짧게 솎아(route-rules.js) 남기므로 큰 본문도 파싱 비용뿐. 상한은 Vercel 이 함수에 넘겨주는 끝(4.5MB,
 // https://vercel.com/docs/functions/limitations)과 같다 — 서버까지 온 파일은 모두 읽는다(2026-12-24, 예전 4MB).
 export const MAX_BODY_BYTES = 4.5 * 1024 * 1024;
 export const MAX_WORKOUTS = 100;
@@ -159,6 +161,7 @@ export function planWorkout(w, { cutoverDate }) {
   // 규칙 4: dedup 키 = 정규화 유형 + 시작 + 종료 (kcal 제외 — 워치가 칼로리를 나중에
   // 고쳐 재전송해도 같은 운동으로 인식되게). 시각은 epoch(ms)로 정규화해 +09:00/Z 표기 차이를 흡수.
   const importKey = `${cls.n}|${startMs}|${endMs}`;
+  const measured = measuredFields(w, cls.n);
 
   return {
     verdict: "candidate",
@@ -167,7 +170,8 @@ export function planWorkout(w, { cutoverDate }) {
       n: cls.n,
       kcal,
       duration,
-      ...measuredFields(w, cls.n),
+      ...measured,
+      ...routeFields(w.route, { name: cls.n, km: measured.km, seconds: w.durationMin * 60, toMs: (s) => Date.parse(haeDateToIso(s) || s) }),
       date,          // 귀속일 (YYYY-MM-DD, 시작 시각 로컬)
       hour: Number.isFinite(hour) ? hour : 0,
       ts: startMs,   // 앱 항목의 ts로 사용 — 시작 시각 기반이라 기기 간 결정적
@@ -258,7 +262,7 @@ export function convertHae(body, tzOffsetMin = HAE_TZ_OFFSET_MIN_DEFAULT) {
       if (asMin >= wallMin * 0.25 && asMin <= wallMin + 1) durationMin = asMin;
     }
     const km = haeDistanceKm(w), hr = haeAvgHr(w);
-    workouts.push({ type: name, start, end, durationMin, kcal, ...(km !== undefined ? { km } : {}), ...(hr !== undefined ? { hr } : {}), device: HAE_DEVICE });
+    workouts.push({ type: name, start, end, durationMin, kcal, ...(km !== undefined ? { km } : {}), ...(hr !== undefined ? { hr } : {}), ...(routeCame(w) ? { route: w.route } : {}), device: HAE_DEVICE });
   }
   return { workouts, dropped };
 }

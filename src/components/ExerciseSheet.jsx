@@ -1,6 +1,6 @@
 // 운동 한 건 보기·고치기 창 — 워치가 잰 거리·페이스·평균 심박을 크게 보여 주고, 분·시간대·메모를 고친다.
 // 거리·심박은 여기서 고치지 않는다. 근력은 부위와 대표 종목을 적고, 평균 심박은 윗줄에 작게만 보여 준다.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { UI, NUM } from "../theme.jsx";
 import { Sheet } from "./ui/Sheet.jsx";
 import { Icon } from "./ui/Icon.jsx";
@@ -8,6 +8,8 @@ import { PillButton, Chip } from "./ui/Pill.jsx";
 import { FIELD, FieldLabel, IconButton } from "./ui/Field.jsx";
 import { periodOf } from "../utils.js";
 import { applyExerciseEdit } from "../importMerge.js";
+import { decodeLine, readSplits, kmMarks, splitKmOf } from "../routeLine.js";
+import { RouteArt } from "./RouteArt.jsx";
 import { isStrength } from "../analysisExport.js";
 import {
   kmText, paceParts, hrText, PARTS, LIFT_FIELDS, LIFT_NAME_LEN, readParts, readLifts, partsRest, restText,
@@ -47,6 +49,35 @@ function Step({ label, unit, k, value, set }) {
         </label>
         <IconButton icon="plus" label={`${label} 늘리기`} size={UI.hit} onClick={() => move(step)} style={{ background: "transparent" }} />
       </span>
+    </div>
+  );
+}
+
+const mmss = (v) => `${Math.floor(v / 60)}:${String(Math.round(v) % 60).padStart(2, "0")}`;
+// 1km(자전거 5km)마다 걸린 시간 — 둥근 기둥. 높을수록 빨랐고, 가장 빠른 곳만 금색. 많으면 옆으로 민다
+function Splits({ values, every }) {
+  const fast = Math.min(...values), slow = Math.max(...values), H = 72;
+  const wide = values.length > 8;
+  return (
+    <div style={{ marginTop: 20 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "0 4px 10px" }}>
+        <span style={{ fontSize: UI.fs.base, fontWeight: 600, color: UI.text }}>{every}km마다 걸린 시간</span>
+        <span style={{ fontSize: UI.fs.xs, color: UI.muted }}>{wide ? "옆으로 밀어 보세요" : "높을수록 빨랐어요"}</span>
+      </div>
+      <div style={{ background: UI.chip, borderRadius: UI.radius.inner, padding: "16px 8px 12px", overflowX: wide ? "auto" : "visible" }}>
+        <div style={{ display: "flex", gap: 4, alignItems: "flex-end", width: wide ? values.length * 42 : "auto" }}>
+          {values.map((v, i) => {
+            const h = 24 + (slow === fast ? 1 : (slow - v) / (slow - fast)) * (H - 24), best = v === fast;
+            return (
+              <div key={i} style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+                <div style={{ height: H, display: "flex", alignItems: "flex-end", justifyContent: "center" }}><div style={{ width: 24, height: h, borderRadius: 12, background: best ? UI.gold : UI.fill }} /></div>
+                <div style={{ fontSize: UI.fs.sm, fontWeight: best ? 600 : 400, color: best ? UI.gold : UI.text, marginTop: 8, ...NUM }}>{mmss(v)}</div>
+                <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 2, whiteSpace: "nowrap", ...NUM }}>{(i + 1) * every}km</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -113,7 +144,11 @@ function Body({ ex, allDays, date, weight, onSave, onDelete }) {
   const stats = strength ? [] : [kmText(ex) && ["거리", kmText(ex)], pace && [pace.label, pace.v], hr && ["평균 심박", hr]].filter(Boolean);
   const [parts, setParts] = useState(() => readParts(ex));
   const [lift, setLift] = useState(() => { const l = readLifts(ex)[0]; return l ? liftDraft(l.n, l) : null; });
-  const [more, setMore] = useState(!strength);   // 근력은 분·시간대·메모를 접어 둔다
+  const points = useMemo(() => decodeLine(ex.route), [ex.route]), splits = readSplits(ex), every = splitKmOf(ex.n);
+  const marks = kmMarks(ex.km, every);
+  const [more, setMore] = useState(!strength && points.length < 2);   // 근력과 길이 있는 운동은 분·시간대·메모를 접어 둔다
+  // 길이 있는 창은 길어서, 펼친 칸이 화면 아래에 숨는다 — 펼친 자리로 데려간다
+  const fields = useRef(null), unfold = () => { setMore(true); if (points.length > 1) setTimeout(() => fields.current?.scrollIntoView?.({ block: "center" }), 0); };
   const updated = { duration: parseInt(duration) || ex.duration || 30, hour, memo: memo.trim(), ...(strength ? { parts, lifts: buildLifts(lift) } : {}) };
   // 저장될 값과 같은 함수로 미리 보여 준다 — 워치 실측은 근사로 바뀌지 않는다(감사 R-42)
   const kcal = applyExerciseEdit(ex, updated, weight).kcal;
@@ -124,12 +159,14 @@ function Body({ ex, allDays, date, weight, onSave, onDelete }) {
         {facts.map((t, i) => <span key={i} style={{ whiteSpace: "nowrap" }}>{i > 0 && "· "}{t}</span>)}
         {watch && <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap" }}>· <Icon name="watch" size={14} />워치 기록</span>}
       </div>
+      {points.length > 1 && <RouteArt points={points} w={350} h={250} pad={30} line={4.5} marks={marks} style={{ marginTop: 14, borderRadius: 20, background: UI.chip }} />}
       {stats.length > 0 && <StatTiles items={stats} />}
+      {splits.length > 1 && <Splits values={splits} every={every} />}
       {strength && <StrengthPane allDays={allDays} date={date} parts={parts} setParts={setParts} lift={lift} setLift={setLift} />}
-      {!more && <PillButton tone="ghost" onClick={() => setMore(true)} style={{ padding: "0 4px", marginTop: 12, fontWeight: 400 }}>시간과 메모 고치기<Icon name="down" size={16} /></PillButton>}
+      {!more && <PillButton tone="ghost" onClick={unfold} style={{ padding: "0 4px", marginTop: 12, fontWeight: 400 }}>시간과 메모 고치기<Icon name="down" size={16} /></PillButton>}
       {more && (
         <>
-          <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+          <div ref={fields} style={{ display: "flex", gap: 8, marginTop: 4 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <FieldLabel>운동 시간(분)</FieldLabel>
               <input inputMode="numeric" aria-label="운동 시간(분)" value={duration} onChange={(e) => setDuration(e.target.value.replace(/\D/g, "").slice(0, 3))} style={{ ...FIELD, ...NUM, fontSize: 16 }} />
@@ -147,10 +184,10 @@ function Body({ ex, allDays, date, weight, onSave, onDelete }) {
         </>
       )}
       {/* 창이 길어져도 "저장"은 늘 보인다 — 시트 아래 여백(32)까지 덮는다 */}
-      <div style={{ position: "sticky", bottom: -32, margin: "8px -20px -32px", padding: "12px 20px 32px", background: UI.tile, display: "flex", gap: 8 }}>
+      {(more || strength) && <div style={{ position: "sticky", bottom: -32, margin: "8px -20px -32px", padding: "12px 20px 32px", background: UI.tile, display: "flex", gap: 8 }}>
         <PillButton tone="soft" onClick={onDelete} style={{ height: 52, borderRadius: 26, padding: "0 20px", color: UI.warn }}>삭제</PillButton>
         <PillButton tone="gold" onClick={() => onSave(updated)} style={{ flex: 1, height: 52, borderRadius: 26, fontSize: 15, fontWeight: 600 }}>저장</PillButton>
-      </div>
+      </div>}
     </>
   );
 }
