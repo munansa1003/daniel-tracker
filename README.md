@@ -78,6 +78,7 @@ daniel-tracker/
 | `CRON_SECRET` | 서버리스 | **✅ 필수** | 크론 엔드포인트 보호 (Vercel이 헤더 자동 첨부). **미설정 시 예약 푸시가 503으로 정지한다** — 값이 없을 때 열어두면 아무나 구독자 전원에게 푸시를 쏠 수 있어 fail-closed로 바꿨다(2026-08 감사 R-40). 생성: `openssl rand -hex 32` · 확인: `curl -i <도메인>/api/cron-reminders` → `503`이면 미설정, `401`이면 정상 |
 | `FIREBASE_WEB_API_KEY` | 서버리스 | 선택 | push-sync ID 토큰 검증용. 미설정 시 코드의 공개 웹 키 사용 |
 | `VITE_OWNER_EMAIL` | 프론트(빌드) | 선택 | 운영자 이메일 교체 시(기본 하드코딩). **firestore.rules의 isOwner()도 함께 수정** |
+| `VITE_KAKAO_MAP_KEY` | 프론트(빌드) | 선택 | 카카오 JavaScript 키. 운동 창의 달린 길 뒤에 카카오맵을 깐다. 미설정 시 길을 선으로만 보여 준다. 카카오에 등록한 주소에서만 열린다. 끄려면 값을 빼고 다시 배포 |
 | `PRODUCTION_ORIGIN` | 서버리스 | ✅ | API origin 화이트리스트(콤마로 여러 개). 미설정 시 프로덕션 도메인의 API 호출이 403 |
 | `KV_REST_API_URL` / `KV_REST_API_TOKEN` | 서버리스 | 선택 | IP별 rate limit. 미설정 시 rate limit이 **fail-open(통과)** — AI 비용 남용 위험 |
 | `UPSTASH_REDIS_REST_URL` / `_TOKEN` | 서버리스 | 선택 | 위 KV 대신 사용 가능한 대체 키 |

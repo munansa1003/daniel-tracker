@@ -8,8 +8,10 @@ import { PillButton, Chip } from "./ui/Pill.jsx";
 import { FIELD, FieldLabel, IconButton } from "./ui/Field.jsx";
 import { periodOf } from "../utils.js";
 import { applyExerciseEdit } from "../importMerge.js";
-import { decodeLine, readSplits, kmMarks, splitKmOf } from "../routeLine.js";
+import { decodeLine, readSplits, kmMarks, splitKmOf, inKorea } from "../routeLine.js";
+import { hasMapKey } from "../kakaoMap.js";
 import { RouteArt } from "./RouteArt.jsx";
+import { RouteMap } from "./RouteMap.jsx";
 import { isStrength } from "../analysisExport.js";
 import {
   kmText, paceParts, hrText, PARTS, LIFT_FIELDS, LIFT_NAME_LEN, readParts, readLifts, partsRest, restText,
@@ -145,7 +147,7 @@ function Body({ ex, allDays, date, weight, onSave, onDelete }) {
   const [parts, setParts] = useState(() => readParts(ex));
   const [lift, setLift] = useState(() => { const l = readLifts(ex)[0]; return l ? liftDraft(l.n, l) : null; });
   const points = useMemo(() => decodeLine(ex.route), [ex.route]), splits = readSplits(ex), every = splitKmOf(ex.n);
-  const marks = kmMarks(ex.km, every);
+  const marks = useMemo(() => kmMarks(ex.km, every), [ex.km, every]);
   const [more, setMore] = useState(!strength && points.length < 2);   // 근력과 길이 있는 운동은 분·시간대·메모를 접어 둔다
   // 길이 있는 창은 길어서, 펼친 칸이 화면 아래에 숨는다 — 펼친 자리로 데려간다
   const fields = useRef(null), unfold = () => { setMore(true); if (points.length > 1) setTimeout(() => fields.current?.scrollIntoView?.({ block: "center" }), 0); };
@@ -159,7 +161,9 @@ function Body({ ex, allDays, date, weight, onSave, onDelete }) {
         {facts.map((t, i) => <span key={i} style={{ whiteSpace: "nowrap" }}>{i > 0 && "· "}{t}</span>)}
         {watch && <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap" }}>· <Icon name="watch" size={14} />워치 기록</span>}
       </div>
-      {points.length > 1 && <RouteArt points={points} w={350} h={250} pad={30} line={4.5} marks={marks} style={{ marginTop: 14, borderRadius: 20, background: UI.chip }} />}
+      {points.length > 1 && (hasMapKey() && inKorea(points)
+        ? <RouteMap points={points} marks={marks} km={kmText(ex)} facts={[ex.duration > 0 && `${ex.duration}분`, pace && pace.v + pace.unit].filter(Boolean).join(" · ")} />
+        : <RouteArt points={points} w={350} h={250} pad={30} line={4.5} marks={marks} style={{ marginTop: 14, borderRadius: 20, background: UI.chip }} />)}
       {stats.length > 0 && <StatTiles items={stats} />}
       {splits.length > 1 && <Splits values={splits} every={every} />}
       {strength && <StrengthPane allDays={allDays} date={date} parts={parts} setParts={setParts} lift={lift} setLift={setLift} />}
