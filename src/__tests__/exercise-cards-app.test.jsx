@@ -210,6 +210,17 @@ describe("근력 부위와 대표 종목", () => {
     expect(card("근력 운동").textContent).toBe("근력 운동저녁 19시 · 280kcal45분가슴가슴 위주");
   });
 
+  it("손 입력·복사본도 부위만 적으면 소모 kcal 이 그대로다(감사 #139 F1)", async () => {
+    const { source, importKey, hr, ...copy } = lift;
+    h.stored.set("day:" + T, { mode: "cut", meals: [], exercises: [{ ...copy, kcal: 312 }] });
+    await reopen();
+    await click(card("근력 운동")); await click(chip("가슴"));
+    await click(btn("시간과 메모 고치기"));
+    expect(dialog().textContent).toContain("예상 소모 312kcal");
+    await click(btn("저장"));
+    expect(lifted()).toEqual({ ...copy, kcal: 312, parts: ["가슴"] });
+  });
+
   it("종목을 고르면 지난번 값이 채워지고, 모두 풀면 칸이 없어진다", async () => {
     past("2026-12-10", 50); past("2026-12-23", 57.5); past("2026-12-25", 90);
     await reopen();

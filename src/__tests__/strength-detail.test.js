@@ -4,7 +4,7 @@ import {
   PARTS, readParts, readLifts, partsText, liftNums, asksPart, fieldNumber, buildLifts, liftDraft,
   partsRest, restText, recentLifts, liftChoices,
 } from "../exerciseDetail.js";
-import { applyExerciseEdit } from "../importMerge.js";
+import { applyExerciseEdit, recalcExerciseKcal } from "../importMerge.js";
 import { asManualCopy } from "../recordSafety.js";
 import { buildBackup, validateBackup } from "../backup.js";
 import { dayCardText } from "../dayCard.js";
@@ -74,6 +74,19 @@ describe("고치기·복사·백업", () => {
   });
   it("부위를 보내지 않는 고치기는 적은 것을 건드리지 않는다", () => {
     expect(applyExerciseEdit(full, base, 74)).toEqual(full);
+  });
+  // 감사 #139 F1 — 손 입력·복사본은 kcal 이 MET × 지금 체중이라, 체중이 달라지면 부위만 적어도 바뀌었다
+  it.each([["복사본", asManualCopy(plain)], ["손 입력", { n: "벤치프레스", m: 6, duration: 45, kcal: 333, hour: 19, ts: 2 }], ["워치", plain], ["소수 분", { ...asManualCopy(plain), duration: 45.5 }]])("%s: 분을 안 바꾸면 저장된 kcal 그대로", (_, ex) => {
+    for (const weight of [60, 74, 90]) {
+      expect(applyExerciseEdit(ex, { ...base, memo: "x", parts: ["가슴"], lifts: [bench] }, weight).kcal).toBe(ex.kcal);
+      expect(applyExerciseEdit(ex, { ...base, parts: [], lifts: [] }, weight).kcal).toBe(ex.kcal);
+    }
+  });
+  it("분을 바꾸면 예전 계산 그대로, 근력이 아닌 손 입력도 예전 그대로", () => {
+    const copy = asManualCopy(plain);
+    for (const ex of [copy, plain]) expect(applyExerciseEdit(ex, { ...base, duration: 60, parts: ["가슴"], lifts: [] }, 80).kcal).toBe(recalcExerciseKcal(ex, 60, 80));
+    const jog = { n: "러닝", m: 8, duration: 45, kcal: 400, hour: 19 };
+    expect(applyExerciseEdit(jog, base, 80).kcal).toBe(480);
   });
   it("소모 kcal 과 하루 합계는 바뀌지 않는다", () => {
     expect(aggregateDay(exs(full))).toEqual(aggregateDay(exs(plain)));
@@ -150,7 +163,7 @@ describe("AI 공유 글", () => {
     const weeks = now.split("\n").filter((l) => /^12\/\d\d주/.test(l));
     expect(weeks[0]).toMatch(/휴식 \d일$/); // 안 적은 주는 줄 끝 그대로
     expect(weeks[1]).toMatch(/휴식 \d일 \| 부위 가슴2·팔2·하체1$/);
-    expect(now).toContain("비중(%)은 상체/하체/코어로 나누지 않고, 부위는 적은 날만 줄 끝에 횟수로 센다");
+    expect(now).toContain("비중(%)은 상체/하체/코어로 나누지 않고, 부위는 적은 기록만 줄 끝에 횟수로 센다(운동 한 건에 한 번)");
     expect(now).not.toContain("부위 정보가 없어");
     expect(now.split("\n")[0]).toBe(old.split("\n")[0]);
   });
