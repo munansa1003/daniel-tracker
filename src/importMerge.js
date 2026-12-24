@@ -107,22 +107,17 @@ export function mergeImports(days, entries, { weight = 0, todayStr = "", mode = 
   return { updatedDays, ackKeys };
 }
 
-/* 늦게 온 길을 이미 있는 운동에 채운다. 길이 없는 워치 운동에만 넣고, 지운 운동을 되살리거나 다른 칸을 바꾸지 않는다.
-   days = 이번에 받은 운동까지 합친 기록. 돌려주는 모양은 mergeImports 와 같고,
-   missing = 이 기기 기록에 그 운동이 없는 길(지웠거나, 다른 기기가 받은 운동을 아직 못 본 것) */
-export function fillRoutes(days, routes) {
-  const updatedDays = {}, ackKeys = [], missing = [];
+/* 늦게 온 길을 하루 기록(rec)의 이미 있는 운동에 채운다. 길이 없는 워치 운동에만 넣고, 지운 운동을 되살리거나
+   다른 칸을 바꾸지 않는다. 채운 새 기록을 돌려주고, 채울 것이 없으면 undefined */
+export function fillRoutes(rec, routes) {
+  let list = Array.isArray(rec?.exercises) ? rec.exercises : [], filled = false;
   for (const r of routes || []) {
-    if (!r || typeof r.importKey !== "string" || !r.importKey) continue;
-    ackKeys.push(r.importKey);
-    const day = updatedDays[r.date] || days[r.date], list = Array.isArray(day?.exercises) ? day.exercises : [];
-    if (!list.some((x) => x && x.importKey === r.importKey)) { missing.push({ importKey: r.importKey, date: r.date }); continue; }
-    const at = list.findIndex((x) => x && x.importKey === r.importKey && x.source === "watch" && !hasRoute(x));
-    const part = routePart(r);
-    if (at < 0 || !part.route) continue;
-    updatedDays[r.date] = { ...day, exercises: list.map((x, i) => (i === at ? { ...x, ...part } : x)) };
+    const part = r ? routePart(r) : {};
+    const at = part.route ? list.findIndex((x) => x && x.importKey === r.importKey && x.source === "watch" && !hasRoute(x)) : -1;
+    if (at < 0) continue;
+    list = list.map((x, i) => (i === at ? { ...x, ...part } : x)); filled = true;
   }
-  return { updatedDays, ackKeys, missing };
+  return filled ? { ...rec, exercises: list } : undefined;
 }
 
 /* 수동 입력이 자동 수신분과 겹치는지 — 이중 계상 경고 (2026-08 감사 R-18).

@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { encodeLine } from "../../api/_lib/route-rules.js";
 
 const T = "2026-12-24";
-const h = vi.hoisted(() => ({ stored: new Map(), pull: null, sent: [], durable: true }));
+const h = vi.hoisted(() => ({ stored: new Map(), pull: null, sent: [], reach: true }));
 vi.mock("../auth.js", () => ({
   watchAuth: (cb) => { cb({ uid: "uid-1", email: "tester@example.com", displayName: "Tester" }); return () => {}; },
   signInWithGoogle: async () => {}, signOutUser: async () => {}, isOwnerEmail: () => true, getIdToken: async () => "tok",
@@ -19,7 +19,7 @@ vi.mock("../store.js", () => ({
     getAllData: async () => Object.fromEntries(h.stored),
     get: async (k) => h.stored.get(k) ?? null,
     set: async (k, v) => { h.stored.set(k, v); },
-    isDurable: () => h.durable,
+    changeOnServer: async (k, change) => { if (!h.reach || !h.stored.has(k)) return null; const v = change(h.stored.get(k)) ?? h.stored.get(k); h.stored.set(k, v); return v; },
     flushPendingSync: async () => 0,
   },
   getCurrentUserId: () => "uid-1", setUserId: () => {}, logout: () => {},
@@ -62,7 +62,7 @@ const open = async (exercises) => {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 11, 24, 22, 0, 0));
-  localStorage.clear(); document.body.innerHTML = ""; h.stored.clear(); h.sent = []; h.durable = true;
+  localStorage.clear(); document.body.innerHTML = ""; h.stored.clear(); h.sent = []; h.reach = true;
   h.stored.set("profile", { name: "Tester", height: 175, age: 42, targetFat: 15 });
   vi.stubGlobal("fetch", vi.fn((_, o) => new Promise((ok) => {
     const body = JSON.parse(o.body), send = (data) => ok({ ok: true, json: async () => data });
@@ -82,12 +82,12 @@ describe("길이 앱에 들어오는 흐름", () => {
     expect(acks()).toEqual([{ keys: [], routeKeys: ["run"] }]);
   });
 
-  it("운동과 길이 함께 와도 한 번에 합쳐진다", async () => {
+  it("운동과 길이 함께 와도 한 건으로 합쳐진다", async () => {
     await open([]);
     const { n, m, memo, source, ...rest } = run;
     await arrive({ entries: [{ ...rest, n, date: T }], routes: [late] });
     expect(day()).toHaveLength(1); expect(day()[0]).toMatchObject({ n: "러닝", route, splits });
-    expect(acks()).toEqual([{ keys: ["run"], routeKeys: ["run"] }]);
+    expect(acks()).toEqual([{ keys: ["run"], routeKeys: undefined }, { keys: [], routeKeys: ["run"] }]);
   });
 
   it("창을 연 채 길이 와도 적던 메모가 그 운동에 저장되고 길이 남는다", async () => {
@@ -107,8 +107,8 @@ describe("길이 앱에 들어오는 흐름", () => {
     expect(acks()).toEqual([{ keys: [], routeKeys: ["run"] }]);
   });
 
-  it("폰에도 서버에도 못 남긴 날이면 길을 사서함에 그대로 둔다", async () => {
-    await open([run]); h.durable = false;
+  it("서버의 그날 기록을 못 봤으면 길을 사서함에 그대로 둔다", async () => {
+    await open([run]); h.reach = false;
     await arrive({ routes: [late] });
     expect(acks()).toEqual([]);
   });

@@ -1108,13 +1108,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     // 병합 기준은 localStorage 미러(세션 중 항상 최신 진실) — state 스냅샷 지연과 무관
     const local = store.getLocalAll();
     const entries = Array.isArray(data.entries) ? data.entries : [];
-    const routes = Array.isArray(data.routes) ? data.routes : [];   // 운동보다 늦게 온 길
-    if (entries.length || routes.length) {
+    if (entries.length) {
       const days = {};
       for (const k in local) { if (k.startsWith("day:")) days[k.slice(4)] = local[k]; }
       const { updatedDays, ackKeys } = mergeImports(days, entries, { weight: monthWeight, todayStr: today(), mode });
-      const late = fillRoutes({ ...days, ...updatedDays }, routes);   // 방금 받은 운동에도 채울 수 있게 합친 뒤에
-      Object.assign(updatedDays, late.updatedDays);
       // 서버에도 폰에도 못 남긴 날이 있으면(폰 공간 부족 + 서버 거절) 수신함 원본을 지우지 않는다 —
       // 지우면 그 운동은 메모리에만 남았다가 앱을 닫을 때 사라진다(교차 검수 #131 G). 다음 확인 때 다시 받는다.
       // 재검수 1: "이미 반영됨"으로 건너뛴 항목도 같은 규칙 — 반영된 날이 메모리에만 있으면(폰 공간 부족 +
@@ -1126,23 +1123,14 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       // #135 검수 5: 화면 반영도 계정 확인 뒤에 — 앞 사람 기록이 화면에 섞이지 않게
       if (!sameUser()) return; // #19 — 남의 저장소에 못 적었으니 수신함도 지우지 않는다
       if (Object.keys(updatedDays).length > 0) setAllDays(prev => ({ ...prev, ...updatedDays }));
-      const dateOf = new Map([...routes, ...entries].filter(e => e && typeof e.importKey === "string").map(e => [e.importKey, e.date]));
-      const kept = k => {
+      const dateOf = new Map(entries.filter(e => e && typeof e.importKey === "string").map(e => [e.importKey, e.date]));
+      const safeAck = ackKeys.filter(k => {
         const d = dateOf.get(k);
         return !(typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) || store.isDurable?.(`day:${d}`) !== false;
-      };
-      // 이 기기에 그 운동이 없으면 서버 기록을 한 번 본다: 다른 기기가 받아 둔 운동이면 길을 사서함에 남겨 두고
-      // (다음 전체 동기화 뒤에 채운다), 서버에도 없으면 지운 운동이라 길도 지운다
-      const notYet = new Set();
-      for (const { importKey, date: d } of late.missing) {
-        const there = await store.get(`day:${d}`);
-        if (!sameUser()) return; // #19
-        if ((there?.exercises || []).some?.(x => x && x.importKey === importKey)) notYet.add(importKey);
-      }
-      const safeAck = ackKeys.filter(kept), safeRoutes = late.ackKeys.filter(k => kept(k) && !notYet.has(k));
-      if (safeAck.length || safeRoutes.length) {
+      });
+      if (safeAck.length) {
         try {
-          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: safeAck, ...(safeRoutes.length ? { routeKeys: safeRoutes } : {}) }) });
+          await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: safeAck }) });
         } catch { /* ack 실패 → 사서함에 남아 다음 pull에서 멱등 재처리 */ }
       }
     }
@@ -1179,6 +1167,26 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", bodyKeys: bd.ackKeys }) });
         } catch { /* ack 실패 → 다음 pull에서 멱등 재처리 */ }
       }
+    }
+    // 운동보다 늦게 온 길 — 폰에 있던 그날 기록이 아니라 서버의 지금 기록에 길만 얹는다. 폰 값이 옛것이면 다른 기기가
+    // 고친 분·메모·끼니를 덮었다(감사 #140 F1). 서버를 못 봤으면 길을 사서함에 두고 다음에 다시 한다(F2).
+    // 서버 기록을 봤는데 그 운동이 없으면 지운 운동이라 길도 지운다.
+    const routes = (Array.isArray(data.routes) ? data.routes : []).filter(r => r && typeof r.importKey === "string" && r.importKey);
+    const routeKeys = [];
+    for (const d of new Set(routes.map(r => r.date))) {
+      const list = routes.filter(r => r.date === d);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d || "")) {
+        const rec = await store.changeOnServer?.(`day:${d}`, cur => fillRoutes(cur, list));
+        if (!sameUser()) return; // #19
+        if (!rec) continue;
+        setAllDays(prev => ({ ...prev, [d]: rec }));
+      }
+      routeKeys.push(...list.map(r => r.importKey));
+    }
+    if (routeKeys.length) {
+      try {
+        await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: [], routeKeys }) });
+      } catch { /* ack 실패 → 다음 pull에서 멱등 재처리 */ }
     }
   }, [monthWeight, mode]);
   useEffect(() => { syncImportsRef.current = syncImports; }, [syncImports]);

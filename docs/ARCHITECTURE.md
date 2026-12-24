@@ -45,7 +45,8 @@ src/
 │                    App.jsx/push.js가 firebase/auth를 직접 안 만지는 seam — 테스트는 이 모듈만 mock
 ├── data.js          기본 음식/운동 DB, DEFAULT_TARGETS, COLORS
 ├── importMerge.js   워치 사서함 → day 문서 병합(순수). importKey 멱등 — ack 유실·다중 기기에도 중복 없음.
-│                    fillRoutes = 늦게 온 길만 채우기(운동을 새로 만들거나 다른 칸을 바꾸지 않는다)
+│                    fillRoutes = 늦게 온 길만 채우기(운동을 새로 만들거나 다른 칸을 바꾸지 않는다).
+│                    폰 값이 아니라 서버의 지금 기록 위에 채운다(store.changeOnServer)
 ├── routeLine.js     달린 길 글자(Encoded Polyline) 풀기·칸에 맞추기·거리 표시 자리(순수). 구간 간격 splitKmOf 는 서버와 공용
 ├── bodyDraft.js     체성분 사서함 → "완성 대기 초안" 병합·잠금·스윕(순수). bodylog를 절대 쓰지 않는다
 │                    (muscle 미입력이 통계를 0으로 오염하지 않는 불변 조건의 구현). 자동 확정도 여기

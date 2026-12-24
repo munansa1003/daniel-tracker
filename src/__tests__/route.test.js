@@ -38,7 +38,7 @@ const p2 = (n) => String(n).padStart(2, "0");
 const at = (s) => `2026-12-24 06:${p2(Math.floor(s / 60))}:${p2(s % 60)} +0900`;
 const line = (n = 1081) => Array.from({ length: n }, (_, i) => ({ latitude: 36 + (i * 3000 / (n - 1)) / 111195, longitude: 125 + Math.sin(i / 40) * 0.0004, horizontalAccuracy: 5, timestamp: at(i) }));
 const run = (over = {}) => ({ name: "야외 달리기", start: at(0), end: at(1080), duration: 1080, activeEnergyBurned: { qty: 200, units: "kcal" }, distance: { qty: 3.05, units: "km" }, ...over });
-const sync = (days, data) => { const a = mergeImports(days, data.entries, { weight: 75, todayStr: "2026-12-24", mode: "cut" }); const b = { ...days, ...a.updatedDays }; const f = fillRoutes(b, data.routes); return { days: { ...b, ...f.updatedDays }, keys: a.ackKeys, routeKeys: f.ackKeys }; };
+const sync = (days, data) => { const a = mergeImports(days, data.entries, { weight: 75, todayStr: "2026-12-24", mode: "cut" }); const b = { ...days, ...a.updatedDays }; for (const d of Object.keys(b)) b[d] = fillRoutes(b[d], data.routes.filter((r) => r.date === d)) || b[d]; return { days: b, keys: a.ackKeys, routeKeys: data.routes.map((r) => r.importKey) }; };
 
 beforeEach(() => { __reset(); vi.stubEnv("IMPORT_TOKEN", "t"); vi.stubEnv("IMPORT_UID", UID); vi.stubEnv("IMPORT_CUTOVER_DATE", "2026-08-01"); });
 afterEach(() => vi.unstubAllEnvs());
@@ -190,9 +190,9 @@ describe("이런 때는 이렇게", () => {
     const copy = asManualCopy(ex); expect("route" in copy).toBe(false); expect("splits" in copy).toBe(false); expect(copy.n).toBe("러닝");
   });
   it("이미 길이 있는 운동의 길은 바꾸지 않는다", async () => {
-    const day = { "2026-12-24": { meals: [], exercises: [{ n: "러닝", ts: 1, source: "watch", importKey: "k", route: "??_ibE_seK" }] } };
+    const day = { meals: [], exercises: [{ n: "러닝", ts: 1, source: "watch", importKey: "k", route: "??_ibE_seK" }] };
     const other = (await entry({ route: line() })).route;
-    expect(fillRoutes(day, [{ importKey: "k", date: "2026-12-24", route: other }])).toEqual({ updatedDays: {}, ackKeys: ["k"], missing: [] });
+    expect(fillRoutes(day, [{ importKey: "k", date: "2026-12-24", route: other }])).toBeUndefined();
   });
   it("기록에 undefined 가 없다(Firestore 가 저장을 거절한다)", async () => {
     for (const over of [{}, { route: line() }, { route: line().map(({ timestamp, ...p }) => p) }]) {

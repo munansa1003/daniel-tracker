@@ -36,6 +36,7 @@ vi.mock("../store.js", () => ({
     get: async (k) => (h.server || h.stored).get(k) ?? null,   // server = 다른 기기가 이미 올린 기록(없으면 이 기기와 같다)
     set: async (k, v) => { h.stored.set(k, v); },
     isDurable: () => true,
+    changeOnServer: async (k, change) => { const s = h.server || h.stored; if (!s.has(k)) return null; const v = change(s.get(k)) ?? s.get(k); s.set(k, v); h.stored.set(k, v); return v; },
     flushPendingSync: async () => 0,
   },
   getCurrentUserId: () => "uid-1", setUserId: () => {}, logout: () => {},
@@ -120,13 +121,12 @@ describe("받는 곳부터 화면까지", () => {
     expect([...h.kv.get("import:route-inbox:uid-1")]).toEqual([]);
   });
 
-  it("다른 기기가 받은 운동을 이 기기가 아직 못 봤으면, 길을 버리지 않고 사서함에 남긴다", async () => {
+  it("다른 기기가 받은 운동을 이 기기가 아직 못 봤어도, 서버 기록의 그 운동에 길을 채운다", async () => {
     await send(run()); await open();
     h.server = new Map(h.stored); h.stored.set("day:" + T, { mode: "cut", meals: [], exercises: [] });   // 이 기기는 옛 기록을 보고 있다
     await send(run({ route: line })); await open();
-    expect(day()).toEqual([]); expect(h.kv.get("import:route-inbox:uid-1").size).toBe(1);
-    h.stored = h.server; h.server = null; await open();   // 전체 동기화 뒤
-    expect(day()[0].route).toBeTruthy(); expect(h.kv.get("import:route-inbox:uid-1").size).toBe(0);
+    expect(h.server.get("day:" + T).exercises[0].route).toBeTruthy(); expect(art(card())).toBeTruthy();
+    expect(h.kv.get("import:route-inbox:uid-1").size).toBe(0);
   });
 
   it("CSV 에는 길이 없고, JSON 전체 백업에는 있다", async () => {
