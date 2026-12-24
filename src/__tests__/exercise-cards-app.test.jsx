@@ -80,7 +80,7 @@ describe("카드 모양", () => {
   it("순서는 시간대 순, 거리가 있으면 거리를 크게·분은 작은 글자로", () => {
     expect(cards().map((c) => c.textContent)).toEqual([
       "러닝아침 6시 · 31분 · 312kcal5.1km6분 05초/km평균 심박 148",
-      "근력 운동저녁 19시 · 280kcal45분가슴 위주",
+      "근력 운동저녁 19시 · 280kcal45분부위 적기가슴 위주",
       expect.stringMatching(/^스트레칭.+ 21시 · 30kcal10분$/),
     ]);
     expect(card("러닝").querySelector('[aria-label="워치 자동 기록"]')).toBeTruthy();
@@ -131,6 +131,8 @@ describe("운동 창", () => {
     await click(card("근력 운동"));
     expect(dialog().textContent).toContain("평균 심박 118");
     expect(dialog().textContent).not.toMatch(/페이스|거리/);
+    expect(document.querySelector('[aria-label="메모"]')).toBeNull(); // 근력은 분·시간대·메모를 접어 둔다
+    await click(btn("시간과 메모 고치기"));
     expect(document.querySelector('[aria-label="메모"]').value).toBe("가슴 위주");
   });
 
@@ -192,6 +194,97 @@ describe("꾹 눌러 뜨는 띠", () => {
     await watchArrives();
     expect(div.querySelector(".dbp-lp-bar")).toBeNull();
     expect(names()).toEqual(["걷기", "러닝", "근력 운동", "스트레칭"]);
+  });
+});
+
+describe("근력 부위와 대표 종목", () => {
+  const lifted = () => day().find((e) => e.n === "근력 운동");
+  const chip = (n) => [...dialog().querySelectorAll("button[aria-pressed]")].find((b) => b.textContent.startsWith(n));
+  const value = (label) => document.querySelector(`[aria-label="${label}"]`).value;
+  const past = (ds, kg) => h.stored.set("day:" + ds, { mode: "cut", meals: [], exercises: [{ ...lift, ts: 1, importKey: ds, parts: ["가슴"], lifts: [{ n: "벤치프레스", kg, reps: 8, sets: 4 }] }] });
+  const reopen = async () => { await act(async () => { root.unmount(); }); div.remove(); await openExerciseTab(); };
+
+  it("부위만: 카드 → 부위 → 저장, 세 번이면 끝난다", async () => {
+    await click(card("근력 운동")); await click(chip("가슴")); await click(btn("저장"));
+    expect(lifted()).toEqual({ ...lift, parts: ["가슴"] });
+    expect(card("근력 운동").textContent).toBe("근력 운동저녁 19시 · 280kcal45분가슴가슴 위주");
+  });
+
+  it("손 입력·복사본도 부위만 적으면 소모 kcal 이 그대로다(감사 #139 F1)", async () => {
+    const { source, importKey, hr, ...copy } = lift;
+    h.stored.set("day:" + T, { mode: "cut", meals: [], exercises: [{ ...copy, kcal: 312 }] });
+    await reopen();
+    await click(card("근력 운동")); await click(chip("가슴"));
+    await click(btn("시간과 메모 고치기"));
+    expect(dialog().textContent).toContain("예상 소모 312kcal");
+    await click(btn("저장"));
+    expect(lifted()).toEqual({ ...copy, kcal: 312, parts: ["가슴"] });
+  });
+
+  it("종목을 고르면 지난번 값이 채워지고, 모두 풀면 칸이 없어진다", async () => {
+    past("2026-12-10", 50); past("2026-12-23", 57.5); past("2026-12-25", 90);
+    await reopen();
+    await click(card("근력 운동"));
+    expect(chip("가슴").textContent).toBe("가슴어제");
+    expect(chip("등").textContent).toBe("등기록 없음");
+    await click(chip("팔")); await click(chip("가슴")); await click(chip("벤치프레스"));
+    expect([value("무게"), value("횟수"), value("세트")]).toEqual(["57.5", "8", "4"]);
+    expect(dialog().textContent).toContain("지난번 12월 23일에는 57.5kg × 8회 × 4세트");
+    await click(btn("무게 늘리기")); await click(btn("횟수 늘리기")); await click(btn("세트 줄이기"));
+    await click(btn("저장"));
+    expect(lifted()).toEqual({ ...lift, parts: ["가슴", "팔"], lifts: [{ n: "벤치프레스", kg: 60, reps: 9, sets: 3 }] });
+    expect(card("근력 운동").textContent).toContain("가슴팔벤치프레스 60kg × 9회 × 3세트");
+    expect(div.textContent).toContain("86분 · 소모 622 kcal");
+    // 부위를 먼저 풀어도 고른 종목은 보여서 풀 수 있다
+    await click(card("근력 운동"));
+    await click(chip("가슴")); await click(chip("팔")); await click(chip("벤치프레스")); await click(btn("저장"));
+    expect(lifted()).toEqual(lift);
+    expect(card("근력 운동").textContent).toContain("부위 적기");
+  });
+
+  it("직접 적기: 이름이 없으면 종목은 빼고, 있으면 저장. 무게를 비우면 맨몸", async () => {
+    await click(card("근력 운동")); await click(chip("하체")); await click(chip("직접 적기"));
+    expect([value("무게"), value("횟수"), value("세트")]).toEqual(["", "10", "3"]);
+    expect(dialog().textContent).toContain("종목 이름을 적어야 함께 저장돼요");
+    await click(btn("저장"));
+    expect(lifted()).toEqual({ ...lift, parts: ["하체"] });
+    await click(card("근력 운동")); await click(chip("직접 적기"));
+    await fill("종목 이름", "레그 프레스"); await fill("횟수", "15");
+    await click(btn("저장"));
+    expect(lifted().lifts).toEqual([{ n: "레그 프레스", reps: 15, sets: 3 }]);
+    // 다시 열면 적은 이름이 칩으로 골라져 있다
+    await click(card("근력 운동"));
+    expect(chip("레그 프레스").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("무게는 0 아래로 내려가지 않고 0이면 빈칸(맨몸)이 된다", async () => {
+    await click(card("근력 운동")); await click(chip("가슴")); await click(chip("벤치프레스"));
+    await click(btn("무게 늘리기")); expect(value("무게")).toBe("2.5");
+    await click(btn("무게 줄이기")); await click(btn("무게 줄이기")); expect(value("무게")).toBe("");
+    await click(btn("저장"));
+    expect(lifted().lifts).toEqual([{ n: "벤치프레스", reps: 10, sets: 3 }]);
+  });
+
+  it("창을 연 채 더 이른 워치 운동이 들어와도 부위는 처음 고른 운동에 저장된다", async () => {
+    await click(card("근력 운동")); await click(chip("등"));
+    await watchArrives();
+    expect(chip("등").getAttribute("aria-pressed")).toBe("true");
+    await click(btn("저장"));
+    expect(names()).toEqual(["걷기", "러닝", "근력 운동", "스트레칭"]);
+    expect(day().map((e) => e.parts)).toEqual([undefined, undefined, ["등"], undefined]);
+  });
+
+  it("홈: 부위 적기를 누르면 같은 창이 열리고, 저장한 뒤 홈에 남는다", async () => {
+    await click([...document.querySelectorAll("button, [role=button], [role=tab]")].find((b) => b.textContent.trim() === "홈"));
+    expect([...div.querySelectorAll("button")].filter((b) => b.textContent === "부위 적기")).toHaveLength(1);
+    await click(btn("부위 적기"));
+    expect(dialog().getAttribute("aria-label")).toBe("근력 운동");
+    await click(chip("가슴")); await click(chip("팔")); await click(btn("저장"));
+    expect(dialog()).toBeNull();
+    expect(div.textContent).toContain("근력 운동· 45분 · 가슴, 팔");
+    expect(div.textContent).toContain("오늘의 기록");
+    expect(btn("부위 적기")).toBeUndefined();
+    expect(div.querySelector(".bp-exlist")).toBeNull();
   });
 });
 

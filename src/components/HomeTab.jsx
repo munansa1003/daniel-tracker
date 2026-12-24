@@ -11,7 +11,9 @@ import { Tile, IconBadge } from "./ui/Tile.jsx";
 import { Chip, PillButton } from "./ui/Pill.jsx";
 import { IconButton } from "./ui/Field.jsx";
 import { exerciseBandTitle } from "../dayCard.js";
-import { kmText } from "../exerciseDetail.js";
+import { kmText, partsText, asksPart } from "../exerciseDetail.js";
+import { itemId } from "../recordSafety.js";
+import { AskPart } from "./ExerciseList.jsx";
 import { SectionHeader } from "./ui/SectionHeader.jsx";
 import { Stat } from "./ui/Stat.jsx";
 import { Ring } from "./ui/Ring.jsx";
@@ -120,7 +122,7 @@ export function buildTimeline(meals, exercises) {
   });
 }
 
-function Timeline({ meals, exercises }) {
+function Timeline({ meals, exercises, onOpenExercise }) {
   const groups = buildTimeline(meals, exercises);
   const rowBase = { display: "flex", alignItems: "center", minHeight: UI.hit, gap: 8 };
   let lastHour = null;
@@ -149,7 +151,12 @@ function Timeline({ meals, exercises }) {
                   {it.n}
                   {!ex && it.serving !== 1 && <span style={{ color: UI.muted, ...NUM }}>×{it.serving}</span>}
                   {ex && it.source === "watch" && <span title="워치 자동 기록" aria-label="워치 자동 기록" style={{ color: UI.muted, display: "inline-flex" }}><Icon name="watch" size={14} /></span>}
-                  {ex && <span style={{ color: UI.muted, ...NUM }}>· {[kmText(it), `${it.duration}분`].filter(Boolean).join(" · ")}</span>}
+                  {ex && <span style={{ color: UI.muted, ...NUM }}>· {[kmText(it), `${it.duration}분`, partsText(it)].filter(Boolean).join(" · ")}</span>}
+                  {/* 누르는 칸은 44px, 보이는 알약은 30px */}
+                  {ex && onOpenExercise && asksPart(it) && (
+                    <button type="button" onClick={() => onOpenExercise(itemId(exercises, ev.order - 1000))}
+                      style={{ minHeight: UI.hit, padding: "0 6px", border: "none", background: "transparent", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }}><AskPart /></button>
+                  )}
                 </span>
                 <span style={{ fontSize: UI.fs.md, color: ex ? UI.gold : UI.sub, flexShrink: 0, textAlign: "right", ...NUM }}>
                   {ex ? `−${fmt(it.kcal || 0)}` : fmt(it.k * it.serving)}
@@ -172,7 +179,7 @@ export function HomeTab(props) {
     restStamped, restReverted, onToggleRest, activeHealth, onOpenHealth,
     pendingRmd, onGoTab, justBacked, showBackupBanner, lastBackup, backupDaysAgo, onBackup,
     totals, exTotal, effectiveTargetK, homeMode, homeTargets, adjustedC, carbBonus,
-    meals, exercises, shareBandClosed, onShareBand, onCloseShareBand,
+    meals, exercises, shareBandClosed, onShareBand, onCloseShareBand, onOpenExercise,
   } = props;
 
   const nc = netCalStatus({ intake: totals.k, exercise: exTotal, targetK: effectiveTargetK, mode: homeMode });
@@ -274,7 +281,7 @@ export function HomeTab(props) {
   const records = (
     <div className="bp-rise" style={{ marginTop: twoCol ? 0 : 32, ...rise(4) }}>
       <SectionHeader right={`식사 ${meals.length}건 · 운동 ${exercises.length}건`}>{isToday ? "오늘의 기록" : "이날의 기록"}</SectionHeader>
-      <Timeline meals={meals} exercises={exercises} />
+      <Timeline meals={meals} exercises={exercises} onOpenExercise={onOpenExercise} />
     </div>
   );
 

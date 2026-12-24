@@ -11,7 +11,7 @@ import { sampleTimeLabel, isEveningSample, earliestRuleApplies, EARLIEST_RULE_FR
 import { fatMassOf } from "./bodyMetrics.js";
 import { bodySummary, pickMorningDaily, fmtSigned, countNote } from "./bodySummary.js";
 import { rollingAverage } from "./bodyTrend.js";
-import { paceParts, hrText, kmText, kmShort } from "./exerciseDetail.js";
+import { paceParts, hrText, kmText, kmShort, PARTS, readParts, readLifts, partsText, liftText } from "./exerciseDetail.js";
 
 /* 유입 출처 표기 (2026-08 감사 R-04).
    체성분 레코드는 실제로 출처를 들고 있는데(auto·sampleTs·source) 이 문서에는 하나도
@@ -107,9 +107,9 @@ export function exCategory(name) {
 // 근력 계열인지 — 부위가 적힌 이름(상체·하체·코어)도 근력이다
 export const isStrength = (name) => ["근력", "상체", "하체", "코어"].includes(exCategory(name));
 
-// 워치가 잰 값 — 있을 때만 " (5.12km, 6:05/km, 심박 148)". 하나도 없으면 빈 글자라 옛 기록의 줄은 그대로다.
-const measuredNote = (e) => {
-  const bits = [kmText(e) && `${Math.round(e.km * 100) / 100}km`, paceParts(e)?.short, hrText(e) && `심박 ${hrText(e)}`].filter(Boolean);
+// 워치가 잰 값과 적은 부위·종목 — 있을 때만 " (5.12km, 6:05/km, 심박 148)", " (가슴·팔, 벤치프레스 60kg 10회 3세트, 심박 118)". 하나도 없으면 빈 글자라 옛 기록의 줄은 그대로다.
+const detailNote = (e) => {
+  const bits = [kmText(e) && `${Math.round(e.km * 100) / 100}km`, paceParts(e)?.short, partsText(e, "·"), ...readLifts(e).map((l) => liftText(l, " ")), hrText(e) && `심박 ${hrText(e)}`].filter(Boolean);
   return bits.length ? ` (${bits.join(", ")})` : "";
 };
 
@@ -319,7 +319,7 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
             // ⌚ = 워치 자동 수신분. 손입력과 구분되지 않으면 "이 사람이 직접 적은 운동"과
             // "기계가 넣어준 운동"을 분석자가 같은 무게로 읽는다(감사 R-04).
             const exs = [...(day.exercises || [])].sort((x, y) => (x.hour || 0) - (y.hour || 0));
-            if (exs.length) L.push(`      운동: ${exs.map((e) => `${String(e.hour || 0).padStart(2, "0")}시 ${e.source === "watch" ? "⌚" : ""}${e.n} ${e.duration || 0}분 ${Math.round(e.kcal || 0)}${measuredNote(e)}`).join(" · ")}`);
+            if (exs.length) L.push(`      운동: ${exs.map((e) => `${String(e.hour || 0).padStart(2, "0")}시 ${e.source === "watch" ? "⌚" : ""}${e.n} ${e.duration || 0}분 ${Math.round(e.kcal || 0)}${detailNote(e)}`).join(" · ")}`);
           }
         } catch (e) {
           if (ds >= recentStart) L.push(`${ds.slice(5)}  [생성 실패: 이 날짜 데이터 — ${errMsg(e)}]`);
@@ -475,24 +475,34 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       }
       L.push("## 운동 구성 (주간)");
       L.push("주(월요일)   유산소  근력  상체  하체  코어  기타(%) | 주간 총kcal | 운동일·휴식일");
-      let strengthTotal = 0;
+      let strengthTotal = 0, anyParts = false;
       for (const [wk, dates] of [...weeks.entries()].sort()) {
         const cats = { 유산소: 0, 근력: 0, 상체: 0, 하체: 0, 코어: 0, 기타: 0 };
+        const partN = {};   // 부위마다 그 주에 적은 횟수(운동 한 건에 한 번)
         let exDays = 0;
         for (const ds of dates) {
           const exs = allDays[ds]?.exercises || [];
           if (exs.length) exDays++;
-          for (const e of exs) cats[exCategory(e.n)] += e.kcal || 0;
+          for (const e of exs) {
+            cats[exCategory(e.n)] += e.kcal || 0;
+            for (const p of readParts(e)) partN[p] = (partN[p] || 0) + 1;
+          }
         }
         strengthTotal += cats.근력;
+        const partLine = PARTS.filter((p) => partN[p]).map((p) => p + partN[p]).join("·");
+        if (partLine) anyParts = true;
         const total = Object.values(cats).reduce((s, v) => s + v, 0);
         const pct = (v) => String(total > 0 ? Math.round((v / total) * 100) : 0).padStart(4);
         // 총kcal 병기 — "하체 21%가 몇 kcal 규모인지" 볼륨 감각까지 (분석 클로드 제안)
-        L.push(`${wk.slice(5).replace("-", "/")}주    ${pct(cats.유산소)}  ${pct(cats.근력)}  ${pct(cats.상체)}  ${pct(cats.하체)}  ${pct(cats.코어)}  ${pct(cats.기타)}   | 총 ${String(Math.round(total).toLocaleString()).padStart(6)}kcal | 운동 ${exDays}일 · 휴식 ${dates.length - exDays}일`);
+        L.push(`${wk.slice(5).replace("-", "/")}주    ${pct(cats.유산소)}  ${pct(cats.근력)}  ${pct(cats.상체)}  ${pct(cats.하체)}  ${pct(cats.코어)}  ${pct(cats.기타)}   | 총 ${String(Math.round(total).toLocaleString()).padStart(6)}kcal | 운동 ${exDays}일 · 휴식 ${dates.length - exDays}일${partLine ? ` | 부위 ${partLine}` : ""}`);
       }
       // 근력이 실제로 잡힌 기간에만 한계를 밝힌다 — 이 각주가 없으면 상체/하체/코어 0%를
       // "그 부위를 안 했다"로 읽는다. 수동 기록만 있던 과거 기간의 출력은 그대로 유지된다.
-      if (strengthTotal > 0) {
+      // 부위를 적은 기간에는 "부위 정보가 없다"는 말이 틀리므로 바꿔 적는다.
+      if (anyParts) {
+        L.push("(근력 = 워치 자동 수신 세션 한 덩어리 — 비중(%)은 상체/하체/코어로 나누지 않고, 부위는 적은 기록만 줄 끝에 횟수로 센다(운동 한 건에 한 번).");
+        L.push(" 상체·하체·코어 비중은 운동 이름에 부위가 드러난 기록만 반영되므로, 근력 비중이 크면 부위 구성비는 참고용이다)");
+      } else if (strengthTotal > 0) {
         L.push("(근력 = 워치 자동 수신 세션 한 덩어리 — 부위 정보가 없어 상체/하체/코어로 나뉘지 않는다.");
         L.push(" 상체·하체·코어 비중은 부위명이 적힌 기록만 반영되므로, 근력 비중이 크면 부위 구성비는 참고용이다)");
       }

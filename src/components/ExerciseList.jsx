@@ -10,10 +10,17 @@ import { useLongPress } from "../hooks/useLongPress.js";
 import { groupExercisesByTime, periodOf } from "../utils.js";
 import { copyKey, itemId } from "../recordSafety.js";
 import { exCategory, isStrength } from "../analysisExport.js";
-import { kmText, paceText, hrText } from "../exerciseDetail.js";
+import { kmText, paceText, hrText, partNames, readLifts, liftNums, asksPart } from "../exerciseDetail.js";
 
 const fmt = (v) => Math.round(Number.isFinite(v) ? v : 0).toLocaleString("ko-KR");
 const nowrap = { whiteSpace: "nowrap" };   // 숫자와 단위는 줄 가운데서 끊기지 않게 한 덩어리로
+
+// 아직 안 적은 근력 — 카드(홈에서는 바깥 버튼)가 눌리므로 모양만 낸다
+export const AskPart = () => (
+  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, height: 30, padding: "0 12px 0 10px", borderRadius: 15, background: UI.goldSoft, color: UI.gold, fontSize: UI.fs.sm, fontWeight: 600, ...nowrap }}><Icon name="plus" size={14} sw={2} />부위 적기</span>
+);
+// 종목 이름은 길면 줄을 바꾸고, 숫자는 한 덩어리로 둔다
+const Lift = ({ l }) => <><span style={{ wordBreak: "keep-all", overflowWrap: "anywhere" }}>{l.n}</span> <span style={{ display: "inline-block" }}>{liftNums(l)}</span></>;
 
 function Card({ e, lp, onOpen, onDelete }) {
   const km = kmText(e), min = `${fmt(e.duration)}분`;
@@ -21,8 +28,9 @@ function Card({ e, lp, onOpen, onDelete }) {
   const big = km || min, unit = /[^\d]*$/.exec(big)[0], num = big.slice(0, big.length - unit.length);
   // 분이 크게 나가면 작은 글자에서는 뺀다
   const small = [`${periodOf(e.hour).name} ${e.hour || 0}시`, km && min, `${fmt(e.kcal)}kcal`].filter(Boolean);
-  // 근력의 평균 심박은 창에서만 보인다
-  const chips = isStrength(e.n) ? [] : [paceText(e), hrText(e) && `평균 심박 ${hrText(e)}`].filter(Boolean);
+  // 근력은 부위와 대표 종목. 평균 심박은 창에서만 보인다
+  const strength = isStrength(e.n);
+  const chips = strength ? [...partNames(e), ...readLifts(e).slice(0, 1).map((l) => <Lift l={l} />)] : [paceText(e), hrText(e) && `평균 심박 ${hrText(e)}`].filter(Boolean);
   const picked = lp.selectedIdx === e.id;
   return (
     <Tile padding={0} style={{ marginBottom: 8 }}>
@@ -43,9 +51,10 @@ function Card({ e, lp, onOpen, onDelete }) {
             <span style={{ fontSize: 28, fontWeight: 600, letterSpacing: "-0.03em" }}>{num}</span><span style={{ fontSize: UI.fs.md, marginLeft: 2 }}>{unit}</span>
           </span>
         </div>
+        {asksPart(e) && <div style={{ marginTop: 14 }}><AskPart /></div>}
         {chips.length > 0 && (
           <div style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {chips.map((t) => <span key={t} style={{ background: UI.chip, borderRadius: 16, padding: "7px 12px", fontSize: UI.fs.md, color: UI.text, lineHeight: 1.4, ...nowrap, ...NUM }}>{t}</span>)}
+            {chips.map((t, i) => <span key={i} style={{ minWidth: 0, background: UI.chip, borderRadius: 16, padding: "7px 12px", fontSize: UI.fs.md, color: UI.text, lineHeight: 1.4, ...(typeof t === "string" ? nowrap : null), ...NUM }}>{t}</span>)}
           </div>
         )}
         {e.memo && <div style={{ marginTop: 10, fontSize: UI.fs.md, color: UI.sub, lineHeight: 1.5, wordBreak: "keep-all", overflowWrap: "anywhere" }}>{e.memo}</div>}
