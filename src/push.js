@@ -5,6 +5,7 @@
 import { getCurrentUserId } from "./store.js";
 import { getIdToken } from "./auth.js";
 import { swReady } from "./pushStatus.js";
+import { handoffDone } from "./pushHandoff.js";
 
 const VAPID_PUBLIC = import.meta.env.VITE_VAPID_PUBLIC_KEY;
 
@@ -40,6 +41,7 @@ export async function enablePush({ state, reminders }) {
   if (!pushConfigured()) return false;
   const uid = getCurrentUserId();
   if (!uid) return false;
+  await handoffDone(); // 앞 계정 알림을 끊는 중이면 끝난 뒤에
   const reg = await swReady(10000);
   if (!reg) return false; // 서비스워커가 준비되지 않음 — 끝없이 기다리지 않고 실패로 알린다(#23)
   let sub = await reg.pushManager.getSubscription();
@@ -68,6 +70,7 @@ export async function syncPushState({ state, reminders }) {
   const uid = getCurrentUserId();
   if (!uid) return;
   try {
+    await handoffDone(); // 앞 계정 알림을 끊는 중이면 끝난 뒤에
     const reg = await swReady(4000);
     if (!reg) return;
     const sub = await reg.pushManager.getSubscription();

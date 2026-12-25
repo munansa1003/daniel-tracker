@@ -17,6 +17,7 @@ import { pendingReminders } from "./reminders.js";
 import { pushConfigured, enablePush, disablePush, syncPushState } from "./push.js";
 import { createPushSyncGate } from "./pushSyncGate.js";
 import { hasPushSubscription, showTestNotification } from "./pushStatus.js";
+import { dropPreviousPush } from "./pushHandoff.js";
 import { isExcludedDate, activeEvents, eventsForDate, typeMeta } from "./healthEvents.js";
 import { buildBackup, validateBackup, summarizeBackup } from "./backup.js";
 import { restoreSend } from "./restoreSend.js";
@@ -33,6 +34,7 @@ import { SectionHeader } from "./components/ui/SectionHeader.jsx";
 import { Ring } from "./components/ui/Ring.jsx";
 import { Sheet } from "./components/ui/Sheet.jsx";
 import { FIELD, NUM_FIELD, IconButton, FieldLabel } from "./components/ui/Field.jsx";
+import { ErrorBoundary } from "./components/ErrorBoundary.jsx";
 import { ShareSheet } from "./components/ShareSheet.jsx";
 import { readNudges } from "./dayCard.js";
 import { netCalStatus } from "./netCal.js";
@@ -88,7 +90,7 @@ const fmtLogAt = (iso) => {
 // 로그인(Google) → 멤버십(초대 코드, 규칙이 검증) → 프로필(온보딩) → MainApp 순으로 진행.
 // 오프라인 재시작: Auth 세션은 indexedDB, 멤버십은 dt_{uid}_member, 프로필은 store.get의
 // localStorage 폴백으로 각각 복원돼 네트워크 없이도 ready까지 도달한다.
-export default function App() {
+function AppRoot() {
   const [phase, setPhase] = useState("checking"); // checking | signedout | invite | onboarding | ready
   const [account, setAccount] = useState(null);   // Firebase user (uid·email·displayName)
   const [profile, setProfile] = useState(null);   // users/{uid}/data/profile
@@ -97,6 +99,8 @@ export default function App() {
   // (느린 네트워크에서 A→B 연속 로그인 시 늦게 끝난 A의 판정이 B의 화면을 덮는 레이스 차단)
   const authGen = useRef(0);
   const shownUid = useRef(null); // 지금 화면의 계정 — 로그아웃을 거치지 않고 바뀌는 경우를 알아본다
+  const lastUser = useRef(null);  // 마지막으로 로그인했던 계정 — 로그인이 저절로 풀려도 기억한다(앞 계정 알림 끊기)
+  const entered = useRef(false);  // 앱을 켠 뒤 한 번이라도 들어온 적이 있는가
 
   // 멤버 확정 후 공통 진입: 프로필 있으면 ready, 없으면 온보딩
   const enterApp = async (gen) => {
@@ -104,6 +108,9 @@ export default function App() {
     if (gen !== authGen.current) return;
     // 다른 계정으로 바뀌었으면 앞사람 기록을 이 기기에서 정리한다 — 못 올린 기록이 있으면 남기고 알린다
     const moved = rootStore.enterAccount?.();
+    // 앱을 껐다 켠 사이에 계정이 바뀌었다 — 앞 계정의 로그인이 없어 서버에서 지울 수 없으니 알림 주소를 없앤다
+    if (moved?.switched && !entered.current) dropPreviousPush(null);
+    entered.current = true;
     if (moved?.switched && moved.kept > 0) { try { window.alert(`이 기기에 앞서 쓰던 계정의 못 올린 기록이 ${moved.kept}건 있어요.\n지우지 않고 그대로 두었어요. 그 계정으로 다시 로그인하면 이어서 올라가요.`); } catch { /* 알림 창 없음 */ } }
     if (prof && prof.name) { setProfile(prof); setPhase("ready"); }
     else setPhase("onboarding");
@@ -116,6 +123,10 @@ export default function App() {
       shownUid.current = u ? u.uid : null;
       if (!u) { logout(); setAccount(null); setProfile(null); setPhase("signedout"); return; }
       setUserId(u.uid);
+      const prev = lastUser.current;
+      lastUser.current = u;
+      // 로그아웃 버튼은 알림을 스스로 끊지만(handleLogout), 다른 탭에서 바꿔 로그인하거나 로그인이 풀린 경우는 여기서 끊는다
+      if (prev && prev.uid !== u.uid) dropPreviousPush(prev, () => getCurrentUserId() === prev.uid);
       setAccount(u);
       // 로그아웃 화면을 거치지 않고 다른 계정이 됐다(다른 탭에서 바꿔 로그인 등) — 앞사람 화면을 바로 내린다.
       // 예전에는 화면이 그대로 남아, 앞사람 기록이 보이고 저장하면 새 계정에 들어갔다.
@@ -212,6 +223,11 @@ export default function App() {
   // profile은 저장된 원본(name·height·age·targetFat) — user와 달리 uid·email이 섞이지 않는다.
   // 백업 파일은 클라우드·메일로 옮겨지므로 계정 식별자가 실리면 안 된다(감사 R-07·R-43).
   return <><GlobalStyles /><MainApp key={account?.uid} user={user} profile={profile} onProfileRestore={setProfile} onLogout={handleLogout} />{logoutCover}</>;
+}
+
+// 맨 바깥 안전망 — 탭 줄이나 계산까지 고장 나 앱이 통째로 못 뜰 때도 흰 화면 대신 안내를 보인다
+export default function App() {
+  return <ErrorBoundary name="앱" whole render={() => <AppRoot />} />;
 }
 
 // 메인 앱
@@ -1499,17 +1515,19 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       </AppHeader>
 
       {/* 월간 달력 — 적정=채운 원, 초과=빨간 테, 탄·단·지=점 3개. 판정은 예전 링 달력과 같은 calDay(그 날의 모드 → 목표 → isCalOk) */}
+      <ErrorBoundary name="달력" open={showCalendar} onClose={closeCalendar} render={() => (
       <CalendarSheet open={showCalendar} onClose={closeCalendar} calMonth={calMonth} setCalMonth={setCalMonth}
         date={date} todayStr={today()} maintain={mode === "maintain"}
         getDay={(ds) => calDay({ ds, dd: allDays[ds], todayStr: today(), targetsByMode, dayTargetK, dayTargets, healthEvents })}
         onPick={(ds) => { setDate(ds); setShowCalendar(false); }}
         onToday={() => { setDate(today()); setShowCalendar(false); }} />
+      )} />
 
       {/* 하단 여백: 세로=떠 있는 탭 메뉴(아래 16 + 높이 54 + 여유) / 가로=레일이라 불필요(40) */}
       <div style={{ padding: landscape ? "14px 24px 40px" : "16px 20px 112px" }}>
         {/* HOME — "H 둥근 링"(R1). 모양은 HomeTab, 상태·동작은 여기서 props로 넘긴다.
             가로모드: 배너(전폭) 아래 [요약 | 시간순 기록] 2컬럼 */}
-        {tab === "home" && (
+        {tab === "home" && <ErrorBoundary key="home" name="홈" resetKey={date} render={() => (
           <HomeTab
             landscape={landscape} date={date} todayStr={today()} mode={mode} targetFat={user.targetFat || 15} allDays={allDays}
             restStamped={restStamped} restReverted={restReverted} onToggleRest={() => setDayType(date, restStamped ? null : "rest")}
@@ -1521,12 +1539,12 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
             shareBandClosed={shareBandDay === today()} onShareBand={() => openShare(true)} onCloseShareBand={closeShareBand}
             onOpenExercise={(id) => setEditEx({ date, id })}
           />
-        )}
+        )} />}
 
         {/* DIET — "4 끼니 칸"(R2). 시간대 5칸(빈 새벽·야간은 접힘), 칸마다 비중 링·합계·+ 버튼.
             입력(시간·검색·사진·AI·직접 입력·이전 기록 가져오기)은 아래에서 올라오는 시트로. 핸들러·저장은 그대로.
             가로: [요약·끼니 칸 | 살펴보기] 2컬럼 */}
-        {tab === "diet" && (() => {
+        {tab === "diet" && <ErrorBoundary key="diet" name="식단" resetKey={date} render={() => {
           const dn = netCalStatus({ intake: totals.k, exercise: exTotal, targetK: effectiveTargetK, mode: homeMode });
           const intakeK = Math.round(totals.k);
           const slots = TIME_PERIODS.map((p) => ({ ...p, items: meals.map((m, idx) => ({ ...m, _idx: idx })).filter((m) => periodOf(m.hour).key === p.key) }));
@@ -1535,6 +1553,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           const slotHour = (g) => ({ dawn: 5, morning: 8, lunch: 12, dinner: 19, night: 21 }[g.key] ?? nowHour());
           // 끼니 칸 + 는 그 칸 대표 시각, 맨 위 검색 알약은 "지금" 시각으로 연다(감사 #114 F1: 칸 시각이 남아 다음 입력이 엉뚱한 칸에 저장되던 문제).
           const openFood = (hour) => { setMealHour(hour); setFoodSheet(true); };
+          const closeFoodSheet = () => { setFoodSheet(false); setPhotoMode(false); setPhotoResults(null); setPhotoPreview(null); setPhotoError(""); };
           const sumOf = (ms, k) => Math.round(ms.reduce((s, m) => s + m[k] * m.serving, 0));
           const dbRow = (f, key, onAdd, tone = "solid", badge = null) => (
             <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 4px", minHeight: 56 }}>
@@ -1642,7 +1661,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               </div>
 
               {/* 음식 넣기 시트 — 옛 입력 영역 전체(동작 동일) */}
-              <Sheet open={foodSheet} onClose={() => { setFoodSheet(false); setPhotoMode(false); setPhotoResults(null); setPhotoPreview(null); setPhotoError(""); }} title={photoMode ? "사진으로 넣기" : "음식 넣기"}>
+              <ErrorBoundary name="음식 넣기" open={foodSheet} onClose={closeFoodSheet} render={() => (
+              <Sheet open={foodSheet} onClose={closeFoodSheet} title={photoMode ? "사진으로 넣기" : "음식 넣기"}>
                 <div style={{ fontSize: 12, color: UI.muted, margin: "-8px 4px 12px", ...NUM }}>오늘 {meals.length}건 · {intakeK.toLocaleString()} kcal</div>
                 {/* 시간 선택 (먼저) */}
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1791,14 +1811,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                   )}
                 </div>}
               </Sheet>
+              )} />
             </div>
           );
-        })()}
+        }} />}
 
         {/* EXERCISE — "3 일주일 링"(R3). 주인공은 최근 7일 링과 연속 일수(WorkoutStamp).
             입력(시간·검색·AI 강도·직접 입력·어제/날짜 가져오기)은 아래 시트로, 핸들러·저장 그대로.
             가로: [링·오늘 운동 | 살펴보기] 2컬럼 */}
-        {tab === "exercise" && (() => {
+        {tab === "exercise" && <ErrorBoundary key="exercise" name="운동" resetKey={date} render={() => {
           const exMinTotal = exercises.reduce((s, e) => s + (e.duration || 0), 0);
           const exRow = (e, key, onAdd, tone = "solid", badge = null, sub = null) => (
             <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 4px", minHeight: 56 }}>
@@ -1840,6 +1861,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               </div>
 
               {/* 운동 넣기 시트 — 옛 입력 영역 전체(동작 동일) */}
+              <ErrorBoundary name="운동 넣기" open={exSheet} onClose={() => setExSheet(false)} render={() => (
               <Sheet open={exSheet} onClose={() => setExSheet(false)} title="운동 넣기">
                 <div style={{ fontSize: 12, color: UI.muted, margin: "-8px 4px 12px", ...NUM }}>오늘 {exercises.length}건 · {exMinTotal}분 · 소모 {exTotal.toLocaleString()} kcal</div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1903,13 +1925,14 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                   </div>
                 )}
               </Sheet>
+              )} />
             </div>
           );
-        })()}
+        }} />}
 
         {/* 가로모드 폭 캡(홈과 동일 960) — 초광폭 창에서 히어로 차트·2컬럼 카드 무제한 확장 방지 */}
-        {tab === "body" && <div style={landscape ? { maxWidth: 960, margin: "0 auto" } : undefined}><BodyTab bodyLog={bodyLog} addBody={addBody} date={date} onEditBody={editBody} onDeleteBody={deleteBody} user={user} goals={goals} onSaveGoals={saveGoals} allDays={allDays} bodyDrafts={bodyDrafts} onConfirmDraft={confirmBodyDraft} onDiscardDraft={discardBodyDraft} /></div>}
-        {tab === "stats" && <div style={landscape ? { maxWidth: 960, margin: "0 auto" } : undefined}><StatsTab bodyLog={bodyLog} allDays={allDays} goals={goals} onSaveGoals={saveGoals} user={user} appTargets={TARGETS} targetsByMode={targetsByMode} dayTargets={dayTargets} mode={mode} appAdjust={appAdjust} tdeeHistory={tdeeHistory} /></div>}
+        {tab === "body" && <ErrorBoundary key="body" name="체성분" resetKey={date} render={() => <div style={landscape ? { maxWidth: 960, margin: "0 auto" } : undefined}><BodyTab bodyLog={bodyLog} addBody={addBody} date={date} onEditBody={editBody} onDeleteBody={deleteBody} user={user} goals={goals} onSaveGoals={saveGoals} allDays={allDays} bodyDrafts={bodyDrafts} onConfirmDraft={confirmBodyDraft} onDiscardDraft={discardBodyDraft} /></div>} />}
+        {tab === "stats" && <ErrorBoundary key="stats" name="통계" resetKey={date} render={() => <div style={landscape ? { maxWidth: 960, margin: "0 auto" } : undefined}><StatsTab bodyLog={bodyLog} allDays={allDays} goals={goals} onSaveGoals={saveGoals} user={user} appTargets={TARGETS} targetsByMode={targetsByMode} dayTargets={dayTargets} mode={mode} appAdjust={appAdjust} tdeeHistory={tdeeHistory} /></div>} />}
       </div>
 
       {/* Nav — 세로: 떠 있는 알약 탭 메뉴 / 가로: 좌측 세로 레일 (같은 탭 목록, 표시만 분기) */}
@@ -1937,15 +1960,23 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         onChange={e => { if (e.target.files[0]) { analyzePhoto(e.target.files[0]); e.target.value = ""; } }} />
 
       {/* Modals */}
+      <ErrorBoundary name="새 음식 추가" open={showAddFood} onClose={() => setShowAddFood(false)} render={() => (
       <Modal open={showAddFood} onClose={() => setShowAddFood(false)} title="새 음식 추가">
         <AddFoodForm initialName={search} onSave={saveCustomFood} onCancel={() => setShowAddFood(false)} />
       </Modal>
+      )} />
+      <ErrorBoundary name="새 운동 추가" open={showAddEx} onClose={() => setShowAddEx(false)} render={() => (
       <Modal open={showAddEx} onClose={() => setShowAddEx(false)} title="새 운동 추가">
         <AddExForm initialName={exSearch} onSave={saveCustomEx} onCancel={() => setShowAddEx(false)} weight={TARGETS.weight} />
       </Modal>
+      )} />
+      <ErrorBoundary name="컨디션 기록" open={showHealth} onClose={() => setShowHealth(false)} render={() => (
       <Modal open={showHealth} onClose={() => setShowHealth(false)} title="🩹 컨디션 기록">
         <HealthEvents events={healthEvents} onChange={saveHealthEvents} todayStr={today()} />
       </Modal>
+      )} />
+      {/* 고장 안내를 닫으면 첫 메뉴로 되돌린다 — 고장 난 메뉴가 그대로면 다시 열 때마다 막혀 백업도 못 한다 */}
+      <ErrorBoundary name="설정" open={showManage} onClose={() => { setShowManage(false); setManageTab("freq"); }} render={() => (
       <Modal open={showManage} onClose={() => setShowManage(false)} title="설정 / 데이터">
         <div role="group" aria-label="설정 메뉴" style={{ display: "flex", gap: 4, marginBottom: 16, padding: 4, borderRadius: 22, background: UI.chip }}>
           <button type="button" aria-pressed={manageTab === "goal"} onClick={() => setManageTab("goal")} style={{ flex: 1, minWidth: 0, height: 36, padding: "0 4px", fontSize: UI.fs.md, fontWeight: manageTab === "goal" ? 600 : 500, fontFamily: "inherit", background: manageTab === "goal" ? UI.text : "transparent", color: manageTab === "goal" ? UI.bg : UI.sub, border: "none", borderRadius: 18, cursor: "pointer", whiteSpace: "nowrap" }}>목표</button>
@@ -2276,17 +2307,23 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           <ReminderSettings reminders={goals.reminders} onChange={saveReminders} pushReady={pushReady} onEnablePush={doEnablePush} onDisablePush={doDisablePush} checkSubscribed={hasPushSubscription} onTest={showTestNotification} />
         )}
       </Modal>
+      )} />
 
       {/* Edit Meal Modal */}
+      <ErrorBoundary name="식단 수정" open={editMealIdx !== null} onClose={() => setEditMealIdx(null)} render={() => (
       <Modal open={editMealIdx !== null} onClose={() => setEditMealIdx(null)} title="식단 수정">
         {editMealIdx !== null && meals[editMealIdx] && <EditMealForm meal={meals[editMealIdx]} onSave={(updated) => editMeal(editMealIdx, updated)} onCancel={() => setEditMealIdx(null)} onDelete={() => { removeMeal(editMealIdx); setEditMealIdx(null); }} />}
       </Modal>
+      )} />
 
       {/* 운동 보기·고치기 창 */}
+      <ErrorBoundary name="운동 보기" open={!!exercises[editExIdx]} onClose={() => setEditEx(null)} render={() => (
       <ExerciseSheet ex={exercises[editExIdx]} id={editEx?.id} allDays={allDays} date={date} weight={TARGETS.weight} onClose={() => setEditEx(null)}
         onSave={(updated) => editExercise(editExIdx, updated)} onDelete={() => { removeExercise(editExIdx); setEditEx(null); }} />
+      )} />
 
       {/* 날짜별 복사 모달 (컨셉 3 끼니 시트) */}
+      <ErrorBoundary name="날짜별 가져오기" open={dateCopyType !== null} onClose={() => setDateCopyType(null)} render={() => (
       <Modal open={dateCopyType !== null} onClose={() => setDateCopyType(null)} title={dateCopyType === "exercise" ? "날짜별 운동 가져오기" : "날짜별 식단 가져오기"}>
         {dateCopyType !== null && (
           <DateCopySheet
@@ -2301,14 +2338,18 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           />
         )}
       </Modal>
+      )} />
 
       {/* 친구에게 보내기 — 고른 날짜의 카드 글 | 재촉 문구. 보내는 일은 폰의 공유창이 한다 */}
+      <ErrorBoundary name="친구에게 보내기" open={shareTab !== null} onClose={() => setShareTab(null)} render={() => (
       <ShareSheet open={shareTab !== null} onClose={() => setShareTab(null)} tab={shareTab || "card"} setTab={setShareTab}
         date={date} todayStr={today()} meals={meals} exercises={exercises} exOnly={shareExOnly}
         mine={nudges} onSaveMine={(list) => saveGoals({ ...goals, nudges: list })}
         onCardOut={() => { if (date === today()) closeShareBand(); }} />
+      )} />
 
       {/* 레거시 데이터 가져오기 (운영자 전용) — 프로필 선택 시절 uid의 데이터를 Auth uid로 병합 복사 */}
+      <ErrorBoundary name="기존 데이터 가져오기" open={showMigrate} onClose={() => { setShowMigrate(false); setMigrateMsg(null); }} render={() => (
       <Modal open={showMigrate} onClose={() => { setShowMigrate(false); setMigrateMsg(null); }} title="기존 데이터 가져오기">
         <div style={{ fontSize: 12, color: "#857f73", lineHeight: 1.7, marginBottom: 12 }}>
           프로필 선택 방식(구버전)에서 쓰던 ID의 데이터를 현재 계정으로 가져와요.<br />
@@ -2329,6 +2370,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           {migrateBusy ? "가져오는 중... (닫지 마세요)" : "가져오기 시작"}
         </button>
       </Modal>
+      )} />
 
       {/* 되돌리기 스낵바 (컨셉 4) — 모달 위에도 보이도록 높은 z-index */}
       {copyUndo && (
