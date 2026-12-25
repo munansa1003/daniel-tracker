@@ -41,7 +41,8 @@ const SUB = { endpoint: "https://web.push.apple.com/this-phone", keys: { p256dh:
 const OTHER = { endpoint: "https://web.push.apple.com/other-phone", keys: { p256dh: "p", auth: "a" } };
 // Firebase user 는 계정이 바뀐 뒤에도 제 토큰을 낼 수 있다
 const user = (uid) => ({ uid, email: uid + "@example.com", displayName: uid, getIdToken: async () => { if (s.expired === uid) throw new Error("expired"); return "tok-" + uid; } });
-const makeSub = () => ({ toJSON: () => SUB, unsubscribe: vi.fn(async () => { s.sub = null; return true; }) });
+let phone = 0; // 시험마다 다른 알림 주소 — pushHandoff 가 앱을 켠 동안 주소를 기억한다
+const makeSub = () => { const sub = { ...SUB, endpoint: SUB.endpoint + ++phone }; return { toJSON: () => sub, unsubscribe: vi.fn(async () => { s.sub = null; return true; }) }; };
 const onServer = (uid) => s.kv.has("push:sub:" + uid) || s.uids.has(uid);
 const tick = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
 const login = async (u) => { await act(async () => { s.fire(u); }); await tick(); };
@@ -135,5 +136,33 @@ describe("로그아웃 버튼 없이 계정 가 → 나", () => {
     release(); await tick();
     expect(onServer("userA")).toBe(true);
     expect(s.sub).not.toBeNull();
+  });
+
+  // 독립 감사 F1 — 고치기 전에는 돌아온 가의 주소가 없어져, 안내 없이 가의 밤 8시 알림이 멈췄다
+  it("가 → 나 → 가로 돌아왔는데 나를 서버에서 못 지워도, 가의 알림은 그대로 온다", async () => {
+    await mount(); await login(user("userA"));
+    const old = s.sub;
+    await login(user("userB")); s.expired = "userB";
+    await login(user("userA"));
+    expect(old.unsubscribe).not.toHaveBeenCalled();
+    expect(onServer("userA")).toBe(true);
+  });
+
+  it("지우는 중에 앞 계정이 돌아오고 그 지우기가 실패해도, 주소를 없애지 않는다", async () => {
+    await mount(); await login(user("userA"));
+    const old = s.sub;
+    let fail; s.hold = new Promise((_, rej) => { fail = rej; });
+    await login(user("userB")); await login(user("userA"));
+    fail(new Error("offline")); await tick();
+    expect(old.unsubscribe).not.toHaveBeenCalled();
+    expect(onServer("userA")).toBe(true);
+  });
+
+  it("지우기를 시작하기 전에 앞 계정이 돌아왔으면, 지우기 요청을 보내지 않는다", async () => {
+    await mount(); await login(user("userA"));
+    await act(async () => { s.fire(user("userB")); s.fire(user("userA")); }); await tick();
+    const dropped = fetch.mock.calls.filter(([url]) => url === "/api/push-sync").map(([, init]) => JSON.parse(init.body)).filter((b) => b.enabled === false).map((b) => b.uid);
+    expect(dropped).not.toContain("userA");
+    expect(onServer("userA")).toBe(true);
   });
 });
