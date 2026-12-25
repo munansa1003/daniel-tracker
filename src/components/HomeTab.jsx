@@ -235,7 +235,7 @@ export function HomeTab(props) {
         <h2 style={srOnly}>{homeTitle(date)}</h2>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: UI.fs.md, color: UI.sub }}>
           {modeBadge}
-          <span style={NUM}>목표 체지방 {targetFat}%</span>
+          {targetFat ? <span style={NUM}>목표 체지방 {targetFat}%</span> : null}
           {healthBadge}
         </div>
         {/* 휴식일 평상시엔 문구 없음 — 운동 300 초과로 훈련일 공식에 복귀했을 때만 한 줄 */}
