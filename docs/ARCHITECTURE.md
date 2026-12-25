@@ -48,6 +48,7 @@ src/
 │                    fillRoutes = 늦게 온 길만 채우기(운동을 새로 만들거나 다른 칸을 바꾸지 않는다).
 │                    폰 값이 아니라 서버의 지금 기록 위에 채운다(store.changeOnServer)
 ├── routeLine.js     달린 길 글자(Encoded Polyline) 풀기·칸에 맞추기·거리 표시 자리(순수). 구간 간격 splitKmOf 는 서버와 공용
+├── kakaoMap.js      카카오맵 불러오기(VITE_KAKAO_MAP_KEY 가 있고 길이 있는 운동 창을 열 때만). 실패하면 비우고 다음에 다시
 ├── bodyDraft.js     체성분 사서함 → "완성 대기 초안" 병합·잠금·스윕(순수). bodylog를 절대 쓰지 않는다
 │                    (muscle 미입력이 통계를 0으로 오염하지 않는 불변 조건의 구현). 자동 확정도 여기
 ├── analysisExport.js 클로드 분석 패키지 생성(순수 문자열). 공유 링크 본문도 이 산출물
@@ -235,7 +236,8 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
 | components/ExerciseSheet.jsx | ExerciseSheet | 운동 보기·고치기 창(옛 EditExForm). **weight prop 필요**, 미리보기 = 저장 함수(importMerge.applyExerciseEdit) |
 | exerciseDetail.js | kmText, paceParts, paceText, hrText | 거리·페이스·평균 심박(km·pace·hr, 모두 없어도 되는 칸)을 글자로. 계산에는 안 씀. analysisExport 를 가져오지 않는다 |
 | components/RouteArt.jsx | RouteArt | 달린 길 선 그림(SVG). 북쪽이 위, 끝난 곳은 하얀 점. 바깥 연결 없음 |
-| routeLine.js | decodeLine, readSplits, kmMarks, fitLine | 운동의 `route`·`splits`(모두 없어도 되는 칸)를 그림으로. **위치라서 톡방 글·AI 공유 글·CSV·복사본에 넣지 않는다**. 계산에는 안 씀 |
+| components/RouteMap.jsx | RouteMap | 운동 창의 길 뒤에 카카오맵과 크게 보기. 지도 조각이 다 뜨기 전·안 뜰 때·외국·열쇠 없음은 RouteArt 그대로. 길은 카카오에 보내지 않는다 |
+| routeLine.js | decodeLine, readSplits, kmMarks, fitLine, pointAt, inKorea | 운동의 `route`·`splits`(모두 없어도 되는 칸)를 그림으로. **위치라서 톡방 글·AI 공유 글·CSV·복사본에 넣지 않는다**. 계산에는 안 씀 |
 | components/ProfileSetup.jsx | ProfileSetup | 온보딩(경로 B): 이름·키·나이·목표체지방 → `data/profile` 저장. 비밀번호 필드는 Auth 대체로 제거. uid 시드 결정적 색상 |
 | components/LoginScreen.jsx | LoginScreen | Google 로그인 버튼 + 오류 표시(경로 B 전면 재작성). 프로필 선택·PBKDF2·마스터키 로직 제거 — 인증은 auth.js/Firebase가 전담 |
 | components/InviteGate.jsx | InviteGate | 초대 코드 입력(비멤버 로그인 후). 코드 검증은 클라이언트가 아니라 보안 규칙(invites/{code}.active) |
