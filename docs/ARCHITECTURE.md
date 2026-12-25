@@ -218,6 +218,8 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
 | hooks/useLongPress.js | useLongPress | BodyTab·MainApp 사용 |
 | components/LongPressActionBar.jsx | LongPressActionBar | |
 | components/Modal.jsx | Modal | 14곳 사용 |
+| components/ErrorBoundary.jsx | ErrorBoundary | 화면 고장 받기: 탭·창마다 하나, 맨 바깥에 하나. **App 안에 바로 적은 화면은 `render` 함수로 넘겨야** 고장을 받는다. 새 탭·창을 더하면 같이 감싼다 |
+| pushHandoff.js | dropPreviousPush, handoffDone | 로그아웃 없이 계정이 바뀌면 앞 계정의 알림 끊기. push.js 는 이것이 끝난 뒤에 주소를 올린다 |
 | components/ProgressBar.jsx | ProgressBar | |
 | components/MiniDonut.jsx | MiniDonut | recharts PieChart/Pie/Cell/ResponsiveContainer 사용 |
 | components/NetCalCard.jsx | NetCalCard | 보정섭취+막대+신호등 (PR #8). mode prop으로 되먹기 계수 일치. netcalcard.test.jsx가 경계값 보호 |
