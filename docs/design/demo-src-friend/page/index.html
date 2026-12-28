@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#161513" />
+<title>Body Plan 친구 가입 시연</title>
+<meta name="claude:search" content="Body Plan 친구 가입 화면 시연. 이름·성별·키·나이·체중을 적으면 하루 목표가 미리 보이고, 가입한 친구의 앱과 기존 프로필의 앱을 단추로 오가며 견준다. 어두운 배경의 휴대폰 앱 화면이고 모든 기록은 지어낸 샘플이다." />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+<style>* { box-sizing: border-box; margin: 0; padding: 0; } body { background: #161513; font-family: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+html, body { height: 100%; overflow: hidden; }
+body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+nav { display: flex; gap: 6px; padding: 6px 8px; background: #2e2b27; flex: none; }
+nav button { flex: 1; min-height: 44px; border: 0; border-radius: 22px; background: transparent; color: #b0a99b; font: inherit; font-size: 13px; cursor: pointer; }
+nav button[aria-pressed="true"] { background: #efe9de; color: #161513; font-weight: 600; }
+nav #again { flex: none; padding: 0 12px; color: #d4af37; }
+main { flex: 1; min-height: 0; position: relative; }
+iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<nav aria-label="시연 화면 고르기">
+<button data-v="new">새 친구 가입</button><button data-v="friend">한 달 쓴 친구</button><button data-v="old">기존 프로필</button><button id="again">처음부터</button>
+</nav>
+<main></main>
+<script>
+(function () {
+  var main = document.querySelector("main"), frames = {}, now;
+  var tabs = [].slice.call(document.querySelectorAll("[data-v]"));
+  function show(v) {
+    now = v;
+    if (!frames[v]) { var f = document.createElement("iframe"); f.title = "시연 앱 화면"; f.src = v + ".html"; main.appendChild(f); frames[v] = f; }
+    Object.keys(frames).forEach(function (k) { frames[k].style.display = k === v ? "" : "none"; });
+    tabs.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.v === v)); });
+  }
+  tabs.forEach(function (b) { b.addEventListener("click", function () { show(b.dataset.v); }); });
+  document.getElementById("again").addEventListener("click", function () { frames[now].remove(); delete frames[now]; show(now); });
+  var v = new URLSearchParams(location.search).get("v");
+  show(["new", "friend", "old"].indexOf(v) >= 0 ? v : "new");
+})();
+</script>
+</body>
+</html>
