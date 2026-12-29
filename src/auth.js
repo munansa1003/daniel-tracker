@@ -9,6 +9,9 @@ import {
   signInWithRedirect,
   getRedirectResult,
   signOut,
+  deleteUser,
+  reauthenticateWithPopup,
+  reauthenticateWithRedirect,
 } from "firebase/auth";
 
 // 운영자(관리자) 이메일 — 초대 코드 없이 가입되고, 공용 DB 쓰기·레거시 마이그레이션 권한을 가진다.
@@ -48,6 +51,37 @@ export async function signInWithGoogle() {
 
 export function signOutUser() {
   return signOut(auth);
+}
+
+// 탈퇴의 마지막 — 로그인 계정 지우기. Firebase 는 로그인한 지 오래된 계정의 삭제를 거절한다(auth/requires-recent-login).
+// 반환: "deleted"(로그아웃도 함께 된다) | "login"(다시 로그인해야 함) | "failed"
+export async function deleteAccount(uid) {
+  const u = auth.currentUser;
+  if (!u || u.uid !== uid) return "failed";
+  try { await deleteUser(u); return "deleted"; }
+  catch (e) {
+    console.error("deleteAccount error:", e && e.code);
+    return e && e.code === "auth/requires-recent-login" ? "login" : "failed";
+  }
+}
+
+// 같은 계정으로 다시 로그인. 반환: "ok" | "cancelled"(창을 닫음) | "failed"
+// 팝업이 안 되는 환경은 페이지를 옮겨 로그인한다 — 돌아오면 앱이 새로 켜지고 탈퇴 화면이 이어서 열린다.
+export async function reauthWithGoogle(uid) {
+  const u = auth.currentUser;
+  if (!u || u.uid !== uid) return "failed";
+  const provider = new GoogleAuthProvider();
+  if (u.email) provider.setCustomParameters({ login_hint: u.email });
+  try { await reauthenticateWithPopup(u, provider); return "ok"; }
+  catch (e) {
+    const code = e && e.code;
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request" || code === "auth/user-cancelled") return "cancelled";
+    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+      try { await reauthenticateWithRedirect(u, provider); return "ok"; } catch (e2) { console.error("reauth redirect error:", e2 && e2.code); return "failed"; }
+    }
+    console.error("reauth error:", code);
+    return "failed";
+  }
 }
 
 // 서버(푸시 등)에 보낼 ID 토큰. 미로그인/오프라인 갱신 실패면 null (호출측은 조용히 스킵).

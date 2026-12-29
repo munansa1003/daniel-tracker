@@ -57,7 +57,7 @@ beforeEach(async () => {
   _resetStoreMemoryForTests(); logout();
   for (const u of ["userA", "userB"]) {
     s.docs.set("members/" + u, JSON.stringify({ ok: 1 }));
-    put(u, "profile", { name: u === "userA" ? "에이" : "비이", height: 178, age: 42, targetFat: 15 });
+    put(u, "profile", { name: u === "userA" ? "에이" : "비이", height: 178, age: 42, targetFat: 15, consent: { v: 1, at: "2026-12-01T00:00:00.000Z" } });
   }
   put("userA", "bodylog", [{ date: "2026-12-01", weight: 77.7, muscle: 39, fatPct: 19.8 }]);
   put("userA", "day:" + T, { meals: [{ n: "에이의밥", u: "1공기", p: 5, c: 60, f: 1, k: 311, serving: 1, ts: 1, hour: 8 }], exercises: [] });

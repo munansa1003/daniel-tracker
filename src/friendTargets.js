@@ -86,6 +86,12 @@ export function readSetup({ name, sex, height, age, startWeight }) {
 /* 백업의 프로필을 되돌릴 때 — 친구의 계산 표시가 없거나 깨진 백업이면 지금 값을 지킨다.
    그대로 넣으면 운영자용 숫자로 조용히 바뀐다. 운영자와 옛 프로필은 백업 그대로(예전과 같음). */
 export function restoreProfile(current, restored, isOwner = false) {
+  const next = pickRestored(current, restored, isOwner);
+  // 동의 기록은 백업이 아니라 지금 계정의 것이다 — 옛 백업을 넣었다고 다시 묻거나, 남의 동의가 들어오지 않게(4걸음 d)
+  if (isOwner || !current?.consent || next === current) return next;
+  return { ...next, consent: current.consent };
+}
+function pickRestored(current, restored, isOwner) {
   const now = planState(current, isOwner), next = planState(restored, isOwner);
   if (next === "broken" && now !== "std") return current;
   if (now !== "std" || next === "std") return restored;

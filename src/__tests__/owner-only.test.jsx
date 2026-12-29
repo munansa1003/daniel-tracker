@@ -31,8 +31,8 @@ import { shiftDays } from "../adaptiveTDEE.js";
 import { buildAnalysisPackage } from "../analysisExport.js";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const FRIEND = { name: "예시", plan: "std", sex: "f", startWeight: 55, height: 160, age: 30, color: "#4a8fc9" };
-const LEGACY = { name: "옛사람", height: 178, age: 42, targetFat: 15 };
+const FRIEND = { name: "예시", plan: "std", sex: "f", startWeight: 55, height: 160, age: 30, color: "#4a8fc9", consent: { v: 1, at: "2026-12-01T00:00:00.000Z" } };
+const LEGACY = { name: "옛사람", height: 178, age: 42, targetFat: 15, consent: { v: 1, at: "2026-12-01T00:00:00.000Z" } };
 const NOT_OWNER = [["가입한 친구", FRIEND], ["표시 없는 옛 계정", LEGACY]];
 
 let root, urls;

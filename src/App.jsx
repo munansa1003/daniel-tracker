@@ -58,6 +58,10 @@ import { ExerciseSheet } from "./components/ExerciseSheet.jsx";
 import { LoginScreen } from "./components/LoginScreen.jsx";
 import { InviteGate } from "./components/InviteGate.jsx";
 import { ProfileSetup, FriendSetup } from "./components/ProfileSetup.jsx";
+import { ConsentScreen, PrivacyText } from "./components/ConsentScreen.jsx";
+import { WithdrawSheet, WithdrawScreen } from "./components/WithdrawScreen.jsx";
+import { needsConsent, makeConsent } from "./consentText.js";
+import { readWithdraw } from "./withdraw.js";
 import { WelcomeNote, askWelcome, welcomePending, doneWelcome } from "./components/WelcomeNote.jsx";
 import { BodyTab } from "./components/BodyTab.jsx";
 import { StatsTab } from "./components/StatsTab.jsx";
@@ -89,11 +93,11 @@ const fmtLogAt = (iso) => {
 /*                    MAIN APP                     */
 /* ═══════════════════════════════════════════════ */
 // 앱 래퍼 (로그인 관리) — 경로 B: Firebase Auth 상태 기계.
-// 로그인(Google) → 멤버십(초대 코드, 규칙이 검증) → 프로필(온보딩) → MainApp 순으로 진행.
+// 로그인(Google) → 멤버십(초대 코드, 규칙이 검증) → 동의(친구만) → 프로필(온보딩) → MainApp 순으로 진행.
 // 오프라인 재시작: Auth 세션은 indexedDB, 멤버십은 dt_{uid}_member, 프로필은 store.get의
 // localStorage 폴백으로 각각 복원돼 네트워크 없이도 ready까지 도달한다.
 function AppRoot() {
-  const [phase, setPhase] = useState("checking"); // checking | signedout | invite | onboarding | ready
+  const [phase, setPhase] = useState("checking"); // checking | signedout | invite | consent | onboarding | ready | withdraw
   const [account, setAccount] = useState(null);   // Firebase user (uid·email·displayName)
   const [profile, setProfile] = useState(null);   // users/{uid}/data/profile
   const [loginError, setLoginError] = useState(""); // 리다이렉트 폴백 복귀 실패 표면화
@@ -104,7 +108,11 @@ function AppRoot() {
   const lastUser = useRef(null);  // 마지막으로 로그인했던 계정 — 로그인이 저절로 풀려도 기억한다(앞 계정 알림 끊기)
   const entered = useRef(false);  // 앱을 켠 뒤 한 번이라도 들어온 적이 있는가
 
-  // 멤버 확정 후 공통 진입: 프로필 있으면 ready, 없으면 온보딩
+  const agreed = useRef(null);    // 방금 동의한 기록 { uid, consent } — 새 가입자는 프로필이 아직 없어 저장할 때 함께 넣는다
+  const leaving = useRef(null);   // 탈퇴하는 중인 계정 — 로그인이 풀려도 탈퇴 화면을 그대로 둔다
+  const [withdraw, setWithdraw] = useState(null); // { uid, resume }
+
+  // 멤버 확정 후 공통 진입: 프로필 있으면 ready, 없으면 온보딩. 친구는 그 앞에 동의를 한 번 받는다
   const enterApp = async (gen) => {
     const prof = await rootStore.get("profile");
     if (gen !== authGen.current) return;
@@ -114,18 +122,43 @@ function AppRoot() {
     if (moved?.switched && !entered.current) dropPreviousPush(null);
     entered.current = true;
     if (moved?.switched && moved.kept > 0) { try { window.alert(`이 기기에 앞서 쓰던 계정의 못 올린 기록이 ${moved.kept}건 있어요.\n지우지 않고 그대로 두었어요. 그 계정으로 다시 로그인하면 이어서 올라가요.`); } catch { /* 알림 창 없음 */ } }
+    if (needsConsent(prof, isOwnerEmail(lastUser.current?.email)) && agreed.current?.uid !== lastUser.current?.uid) { setProfile(prof); setPhase("consent"); return; }
+    openWith(prof);
+  };
+  const openWith = (prof) => {
     // 친구 표시(성별·시작 체중)가 깨진 프로필은 엉뚱한 목표를 내지 않고 가입 화면에서 다시 묻는다(friendTargets.js)
     const broken = planState(prof, isOwnerEmail(lastUser.current?.email)) === "broken";
     if (prof && prof.name && !broken) { setProfile(prof); setPhase("ready"); }
     else { setProfile(broken ? prof : null); setPhase("onboarding"); }
   };
 
+  // 동의 — 이미 가입한 사람은 바로 저장하고, 새 가입자는 가입 화면이 저장할 때 함께 넣는다(handleProfileSave)
+  const handleConsent = () => {
+    const consent = makeConsent();
+    agreed.current = { uid: account?.uid, consent };
+    const known = profile && typeof profile === "object" ? { ...profile, consent } : null;
+    if (known) rootStore.set("profile", known); // 오프라인이면 끝나지 않으므로 기다리지 않는다(아래 handleProfileSave 와 같음)
+    openWith(known);
+  };
+
+  // 탈퇴 — 앱 화면을 먼저 내려 새 저장이 생기지 않게 한 뒤 지운다(withdraw.js)
+  const openWithdraw = (uid, resume) => { leaving.current = uid; setWithdraw({ uid, resume }); setPhase("withdraw"); };
+  const backFromWithdraw = () => { leaving.current = null; setPhase("ready"); }; // 아무것도 지우지 않았을 때만
+  // stay: 로그아웃하되 끝 안내는 남긴다
+  const leaveWithdraw = async ({ stay } = {}) => {
+    if (!stay) leaving.current = null;
+    try { await signOutUser(); } catch (e) { console.error("signOut error:", e); }
+    if (!stay) setPhase("signedout");
+  };
+
   useEffect(() => {
     return watchAuth(async (u) => {
+      if (u && u.uid === leaving.current) return; // 탈퇴하는 중 — 같은 계정의 신호로 앱에 다시 들어가지 않는다
       const gen = ++authGen.current;
       const before = shownUid.current;
       shownUid.current = u ? u.uid : null;
-      if (!u) { logout(); setAccount(null); setProfile(null); setPhase("signedout"); return; }
+      if (!u) { logout(); setAccount(null); setProfile(null); if (!leaving.current) setPhase("signedout"); return; }
+      leaving.current = null;
       setUserId(u.uid);
       const prev = lastUser.current;
       lastUser.current = u;
@@ -135,6 +168,8 @@ function AppRoot() {
       // 로그아웃 화면을 거치지 않고 다른 계정이 됐다(다른 탭에서 바꿔 로그인 등) — 앞사람 화면을 바로 내린다.
       // 예전에는 화면이 그대로 남아, 앞사람 기록이 보이고 저장하면 새 계정에 들어갔다.
       if (before && before !== u.uid) { setProfile(null); setPhase("checking"); }
+      // 하다 만 탈퇴가 있으면 기록을 읽기 전에 그 화면으로 — 읽으면 폰에 남은 사본이 서버로 다시 올라간다(store.get)
+      if (!isOwnerEmail(u.email) && readWithdraw(u.uid)) { openWithdraw(u.uid, true); return; }
       let member = await getMembership();
       if (gen !== authGen.current) return;
       if (!member && isOwnerEmail(u.email)) {
@@ -158,7 +193,8 @@ function AppRoot() {
 
   // ⚠️ store.set을 await하지 않는다 — 오프라인에서 setDoc은 무한 대기라 화면 전이가
   // 영원히 막힌다. 로컬 기록+큐 선등록은 store.set 내부에서 동기적으로 끝나므로 안전.
-  const handleProfileSave = (p) => {
+  const handleProfileSave = (saved) => {
+    const p = agreed.current && agreed.current.uid === account?.uid ? { ...saved, consent: agreed.current.consent } : saved;
     rootStore.set("profile", p);
     if (p.plan && !profile) askWelcome(account?.uid); // 처음 가입한 친구에게만 — 다시 물은 때는 안내를 또 띄우지 않는다
     setProfile(p);
@@ -214,6 +250,8 @@ function AppRoot() {
   if (phase === "checking") return <><GlobalStyles /><div style={{ background: THEME.bg, color: THEME.sub, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>로딩 중...</div></>;
   if (phase === "signedout") return <><GlobalStyles /><LoginScreen onGoogle={signInWithGoogle} externalError={loginError} /></>;
   if (phase === "invite") return <><GlobalStyles /><InviteGate key={account?.uid} email={account?.email} onSubmit={handleInvite} onSignOut={handleLogout} />{logoutCover}</>;
+  if (phase === "consent") return <><GlobalStyles /><ConsentScreen key={account?.uid} onAgree={handleConsent} onSignOut={handleLogout} />{logoutCover}</>;
+  if (phase === "withdraw") return <><GlobalStyles /><WithdrawScreen key={withdraw.uid} uid={withdraw.uid} resume={withdraw.resume} onBack={backFromWithdraw} onLeave={leaveWithdraw} /></>;
   if (phase === "onboarding") return <><GlobalStyles />
     <div style={{ background: THEME.bg, minHeight: "100vh", maxWidth: 480, margin: "0 auto", padding: "26px 24px 60px" }}>
       {/* 로그인·초대 화면과 공통 모티프 (G+C 확정안) — 좌상단 브랜드 도트 */}
@@ -229,7 +267,7 @@ function AppRoot() {
   const user = { ...profile, uid: account?.uid, email: account?.email, isOwner: isOwnerEmail(account?.email) };
   // profile은 저장된 원본(name·height·age·targetFat) — user와 달리 uid·email이 섞이지 않는다.
   // 백업 파일은 클라우드·메일로 옮겨지므로 계정 식별자가 실리면 안 된다(감사 R-07·R-43).
-  return <><GlobalStyles /><MainApp key={account?.uid} user={user} profile={profile} onProfileRestore={setProfile} onLogout={handleLogout} />{logoutCover}</>;
+  return <><GlobalStyles /><MainApp key={account?.uid} user={user} profile={profile} onProfileRestore={setProfile} onLogout={handleLogout} onWithdraw={() => openWithdraw(account?.uid, false)} />{logoutCover}</>;
 }
 
 // 맨 바깥 안전망 — 탭 줄이나 계산까지 고장 나 앱이 통째로 못 뜰 때도 흰 화면 대신 안내를 보인다
@@ -238,7 +276,7 @@ export default function App() {
 }
 
 // 메인 앱
-function MainApp({ user, profile, onProfileRestore, onLogout }) {
+function MainApp({ user, profile, onProfileRestore, onLogout, onWithdraw }) {
   // 이 화면의 주인 — 화면이 뜬 때의 계정에 묶는다. 계정이 바뀌면 App 이 이 화면을 새로 만든다(key).
   const [myUid] = useState(() => getCurrentUserId());
   const store = useMemo(() => (rootStore.forUser ? rootStore.forUser(myUid) : rootStore), [myUid]);
@@ -284,6 +322,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [justBacked, setJustBacked] = useState(false);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const [showHealth, setShowHealth] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);   // 친구: 개인정보 안내 다시 보기
+  const [showWithdraw, setShowWithdraw] = useState(false); // 친구: 탈퇴 안내 창
   const [welcome, setWelcome] = useState(() => welcomePending(myUid)); // 친구 가입 직후 안내 한 번
   const [shareTab, setShareTab] = useState(null);         // 친구에게 보내기 창: null | "card" | "nudge"
   const [shareExOnly, setShareExOnly] = useState(false);  // 알림 띠로 열면 운동만 고른 채 시작
@@ -2326,8 +2366,31 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         {manageTab === "reminders" && (
           <ReminderSettings reminders={goals.reminders} onChange={saveReminders} pushReady={pushReady} onEnablePush={doEnablePush} onDisablePush={doDisablePush} checkSubscribed={hasPushSubscription} onTest={showTestNotification} />
         )}
+
+        {/* 어느 메뉴에서나 맨 아래 — 운영자에게는 없다(동의를 묻지 않고, 탈퇴하면 앱을 돌볼 계정이 사라진다) */}
+        {!user.isOwner && (
+          <div role="group" aria-label="내 계정" style={{ borderTop: `1px solid ${UI.line}`, marginTop: 20, paddingTop: 8 }}>
+            {[
+              { label: "개인정보 안내 다시 보기", on: () => setShowPrivacy(true), color: UI.text },
+              { label: "탈퇴하기", on: () => setShowWithdraw(true), color: UI.warn },
+            ].map((it) => (
+              <button key={it.label} type="button" onClick={it.on}
+                style={{ width: "100%", minHeight: UI.hit, padding: "0 4px", display: "flex", alignItems: "center", justifyContent: "space-between", background: "transparent", border: "none", color: it.color, fontSize: UI.fs.base, fontFamily: "inherit", cursor: "pointer", textAlign: "left" }}>
+                {it.label}<Icon name="right" size={16} style={{ color: UI.muted }} />
+              </button>
+            ))}
+          </div>
+        )}
       </Modal>
       )} />
+      {!user.isOwner && (<>
+        <ErrorBoundary name="개인정보 안내" open={showPrivacy} onClose={() => setShowPrivacy(false)} render={() => (
+        <Sheet open={showPrivacy} onClose={() => setShowPrivacy(false)} title="개인정보 안내"><PrivacyText /></Sheet>
+        )} />
+        <ErrorBoundary name="탈퇴하기" open={showWithdraw} onClose={() => setShowWithdraw(false)} render={() => (
+        <WithdrawSheet open={showWithdraw} onClose={() => setShowWithdraw(false)} onDownload={exportJson} onStart={onWithdraw} />
+        )} />
+      </>)}
 
       {/* Edit Meal Modal */}
       <ErrorBoundary name="식단 수정" open={editMealIdx !== null} onClose={() => setEditMealIdx(null)} render={() => (

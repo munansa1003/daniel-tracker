@@ -421,12 +421,15 @@ export function isDurable(key, uid = getCurrentUserId()) {
   return !(isLocalStale(key, uid) && getPending(uid).includes(key));
 }
 // 시험 전용 — 메모리 덧씌움·순번 비우기
-export function _resetStoreMemoryForTests() { _restoreThisSession.clear(); _memEdits.clear(); _screenVal.clear(); _memOverlay.clear(); _writeSeq.clear(); _clearedUids.clear(); _syncedUids.clear(); _freshUids.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _resetPendingMemoryForTests(); }
+export function _resetStoreMemoryForTests() { _restoreThisSession.clear(); _memEdits.clear(); _screenVal.clear(); _memOverlay.clear(); _writeSeq.clear(); _clearedUids.clear(); _syncedUids.clear(); _freshUids.clear(); _memRebase.clear(); _rebaseSent.clear(); _serverKeysSeen.clear(); _erasing.clear(); _resetPendingMemoryForTests(); }
 // 폰 값(JSON 문자열) 대신 쓸 덧씌움 값 — 없으면 undefined
 function overlayOf(uid, key) {
   const k = seqKey(uid, key);
   return _memOverlay.has(k) ? _memOverlay.get(k) : undefined;
 }
+
+// 탈퇴로 서버 기록을 지우는 계정(4걸음 d) — 늦게 끝난 화면의 저장·재전송이 지운 기록을 서버에 되살리지 않게 막는다
+const _erasing = new Set();
 
 let _userId = null;
 
@@ -543,7 +546,7 @@ export function enterAccount() {
 export function clearLocalUserData(uid) {
   if (!uid) return 0;
   if (uid === getCurrentUserId() || !getCurrentUserId()) _loginGen++;
-  const exact = new Set(["dt_restoreLeft_" + uid, "dt_restoreEdits_" + uid, "dt_restoreIncomplete_" + uid, "dt_needsHydrate_" + uid, "dt_pendingSync_" + uid, "dt_tombstones_" + uid, "dt_migrated_" + uid, "dt_tdeeSnooze_" + uid, "dt_shareBand_" + uid, "dt_welcome_" + uid, "dt_stale_" + uid, "dt_replace_" + uid, "dt_replaceKnown_" + uid, "dt_rebase_" + uid]);
+  const exact = new Set(["dt_restoreLeft_" + uid, "dt_restoreEdits_" + uid, "dt_restoreIncomplete_" + uid, "dt_needsHydrate_" + uid, "dt_pendingSync_" + uid, "dt_tombstones_" + uid, "dt_migrated_" + uid, "dt_tdeeSnooze_" + uid, "dt_shareBand_" + uid, "dt_welcome_" + uid, "dt_withdraw_" + uid, "dt_stale_" + uid, "dt_replace_" + uid, "dt_replaceKnown_" + uid, "dt_rebase_" + uid]);
   _clearedUids.set(uid, "logout");
   if (readAccounts().includes(uid)) writeAccounts(readAccounts().filter((u) => u !== uid));
   const prefix = "dt_" + uid + "_";
@@ -706,7 +709,7 @@ export async function listProgressPhotos() {
 
 export async function saveProgressPhoto(photo) {
   const uid = getCurrentUserId();
-  if (!uid) return null;
+  if (!uid || _erasing.has(uid)) return null;
   const id = `${photo.date}_${photo.ts}`;
   await setDoc(doc(db, "users", uid, "data", "photos", "items", id), photo);
   return id;
@@ -717,6 +720,42 @@ export async function deleteProgressPhoto(id) {
   if (!uid) return false;
   await deleteDoc(doc(db, "users", uid, "data", "photos", "items", id));
   return true;
+}
+
+/* ── 탈퇴 (4걸음 d) ── 지우는 차례와 화면은 withdraw.js. 여기는 Firestore 만 다룬다.
+   오프라인의 deleteDoc·getDocs 는 끝나지 않거나 기기 캐시로 답한다 — 시간 제한을 두고, 캐시의 답은 실패로 본다. */
+async function readServerDocs(uid, ms, ...path) {
+  const snap = await withTimeout(getDocs(collection(db, "users", uid, "data", ...path)), ms);
+  if (fromCache(snap)) throw new Error("서버가 아닌 기기 캐시의 답");
+  const out = [];
+  snap.forEach((d) => out.push({ path: [...path, d.id], data: d.data() }));
+  return out;
+}
+// 살아 있을 수 있는 공유 링크 — 서버와 폰의 목표 기록에서 찾는다. 서버를 못 읽으면 throw(= 탈퇴를 시작하지 않는다)
+export async function readShareLinks(uid) {
+  const goals = (await readServerDocs(uid, 20000)).find((r) => r.path[0] === "goals")?.data.value;
+  const links = [goals?.shareLink, readLocalAll(uid).goals?.shareLink].filter((l) => l && l.token);
+  return links.filter((l, i) => links.findIndex((x) => x.token === l.token) === i);
+}
+// users/{uid}/data 아래(사진 포함)를 모두 지운다. 다시 읽어 빈 것을 본 뒤에만 true
+export async function eraseServerRecords(uid) {
+  if (!uid) return false;
+  _erasing.add(uid);
+  try {
+    for (let round = 0; round < 3; round++) {
+      // 사진은 한 장이 최대 900KB 라 읽는 데 오래 걸릴 수 있다
+      const left = [...await readServerDocs(uid, 60000, "photos", "items"), ...await readServerDocs(uid, 20000)];
+      if (!left.length) return true;
+      for (let i = 0; i < left.length; i += 20) {
+        await Promise.all(left.slice(i, i + 20).map((r) => withTimeout(deleteDoc(doc(db, "users", uid, "data", ...r.path)), 20000)));
+      }
+    }
+  } catch (e) { console.error("eraseServerRecords error:", e); }
+  return false;
+}
+// 회원 표시(가입 메일·초대 코드). 지금 규칙은 삭제를 막으므로 보통 false
+export async function eraseMembership(uid) {
+  try { await withTimeout(deleteDoc(doc(db, "members", uid)), 10000); return true; } catch { return false; }
 }
 
 // 마이그레이션 병합 — 새 계정에 이미 생긴 값(current)과 레거시 값(legacy)을 키 성격별로 합친다.
@@ -906,6 +945,7 @@ const store = {
       const local = isStaleOnDisk(uid, key) ? null : localStorage.getItem("dt_" + uid + "_" + key);
       if (local) {
         const parsed = JSON.parse(local);
+        if (_erasing.has(uid)) return parsed;
         await setDoc(docRef, { value: parsed, updatedAt: new Date().toISOString() });
         return parsed;
       }
@@ -922,7 +962,7 @@ const store = {
 
   async set(key, value) {
     const uid = getCurrentUserId();
-    if (!uid) return false;
+    if (!uid || _erasing.has(uid)) return false;
     // 로컬 먼저 + 큐 선등록 (순서 중요): Firestore SDK는 순수 오프라인에서 setDoc을
     // reject가 아니라 '무한 대기'시킨다. await 뒤에 두면 오프라인 중 앱 종료 시
     // 로컬 기록·큐 등록이 모두 증발해 그 항목이 유실된다. 성공하면 바로 아래서
@@ -962,7 +1002,7 @@ const store = {
   async changeOnServer(key, change) {
     const uid = getCurrentUserId();
     if (!uid) return null;
-    const busy = () => getPending(uid).includes(key) || isRebase(uid, key) || isReplace(uid, key) || !!editsOf(uid, key) || readRestoreLeft(uid).includes(key);
+    const busy = () => _erasing.has(uid) || getPending(uid).includes(key) || isRebase(uid, key) || isReplace(uid, key) || !!editsOf(uid, key) || readRestoreLeft(uid).includes(key);
     if (busy()) return null;
     const seq = currentWriteSeq(uid, key);
     try {
@@ -1020,6 +1060,7 @@ const store = {
     let synced = 0;
     try {
       for (const key of getPending(uid)) {
+        if (_erasing.has(uid)) break;
         if (dropLeftoverRestore(uid, key)) continue; // 앞 세션의 끝나지 않은 복원은 자동으로 보내지 않는다(#132 Codex 최종 1·2)
         const edits = activeEdits(uid, key); // 끊긴 복원 위에 새로 적은 키 — 손댄 항목만 합쳐 보낸다
         const ov = overlayOf(uid, key); // 폰에 못 적은 최신 값이 있으면 그것이 진실(#4)
