@@ -15,7 +15,7 @@
 | 프론트 | React 18 + Vite 5, recharts, 인라인 스타일 (CSS 파일 없음) |
 | PWA | vite-plugin-pwa (Workbox). 수동 sw.js/manifest 없음 — 빌드 시 자동 생성. vite.config의 `manualChunks`로 firebase·recharts·vendor 청크 분리(앱 코드만 바뀌면 큰 라이브러리는 SW 캐시 유지 → 업데이트 재다운 최소) |
 | 데이터 | Firebase Firestore(주 저장소) + localStorage(캐시/오프라인 폴백). `src/store.js`가 추상화 |
-| 인증 | **Firebase Auth Google 로그인 + 초대 코드**(경로 B, 2026-07). 흐름: 로그인 → `members/{uid}`(규칙이 `invites/{code}` 검증) → 온보딩(`data/profile`) → MainApp. `src/auth.js`가 seam. 규칙·배포 순서는 `docs/DEPLOY-PATH-B.md` |
+| 인증 | **Firebase Auth Google 로그인 + 초대 코드**(경로 B, 2026-07). 흐름: 로그인 → `members/{uid}`(규칙이 `invites/{code}` 검증) → 동의(운영자 아닌 계정만 한 번, `profile.consent`) → 온보딩(`data/profile`) → MainApp. `src/auth.js`가 seam. 규칙·배포 순서는 `docs/DEPLOY-PATH-B.md` |
 | 백엔드 | Vercel 서버리스 `api/*` — Claude API로 음식/운동/체성분 AI 분석 |
 | 배포 | main에 머지 → Vercel 자동 배포 (https://daniel-tracker.vercel.app) |
 | 사용자 프로필 | 175cm · 1984년생(42세) · ~77kg · 목표: 근육 유지하며 완만~표준 감량. 멀티유저 전환 후에도 Daniel 계정의 캘리브레이션 값은 §3 그대로 |
@@ -244,6 +244,10 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
 | components/ProfileSetup.jsx | ProfileSetup | 온보딩(경로 B): 이름·키·나이·목표체지방 → `data/profile` 저장. 비밀번호 필드는 Auth 대체로 제거. uid 시드 결정적 색상 |
 | components/ProfileSetup.jsx | FriendSetup | 친구 가입: 이름·성별·키·나이·지금 체중 + 하루 목표 미리 보기. 표시가 깨진 프로필을 다시 물을 때도 쓴다 |
 | components/WelcomeNote.jsx | WelcomeNote, askWelcome, welcomePending, doneWelcome | 친구 가입 직후 안내 한 번(기기에만 적음) |
+| consentText.js | CONSENT_VERSION, CONSENT_BRIEF, CONSENT_CHECKS, PRIVACY_NOTICE, needsConsent, makeConsent | 동의·안내 글과 동의 판정. 서버 위치 문장은 `PLACE` 한 곳. **안내의 뜻이 바뀌면 번호를 1 올린다**(모두에게 다시 묻는다). 저장하는 것이 늘면 이 글부터 고친다 |
+| components/ConsentScreen.jsx | ConsentScreen, PrivacyText | 친구의 동의 화면 · 안내 전체 글(설정에서도 씀) |
+| withdraw.js | runWithdraw, readWithdraw | 탈퇴 차례: 알림 주소 → 공유 링크 → 서버 기록(실패하면 멈춤) → 회원 표시 → 기기 사본 → (서버 기록 한 번 더 확인) → 로그인 계정. 도중 표시 `dt_withdraw_<uid>`. **사람별로 저장하는 곳을 `users/{uid}/data` 밖에 더하면 여기에도 지우는 단계를 더한다** |
+| components/WithdrawScreen.jsx | WithdrawSheet, WithdrawScreen | 탈퇴 안내 창과 지우는 화면(운영자에게는 없다) |
 | components/LoginScreen.jsx | LoginScreen | Google 로그인 버튼 + 오류 표시(경로 B 전면 재작성). 프로필 선택·PBKDF2·마스터키 로직 제거 — 인증은 auth.js/Firebase가 전담 |
 | components/InviteGate.jsx | InviteGate | 초대 코드 입력(비멤버 로그인 후). 코드 검증은 클라이언트가 아니라 보안 규칙(invites/{code}.active) |
 

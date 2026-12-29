@@ -195,5 +195,12 @@ describe("백업 복원의 프로필 (restoreProfile)", () => {
     }
   });
   it("친구: 온전한 백업은 백업 값으로", () => { expect(restoreProfile(F55, M80)).toBe(M80); });
+  it("동의 기록은 백업이 아니라 지금 계정의 것을 지킨다. 운영자는 백업 그대로", () => {
+    const consent = { v: 1, at: "2026-12-29T00:00:00.000Z" }, other = { v: 9, at: "x" };
+    expect(restoreProfile({ ...F55, consent }, M80)).toEqual({ ...M80, consent });
+    expect(restoreProfile({ ...legacy, consent }, { ...legacy, consent: other })).toEqual({ ...legacy, consent });
+    expect(restoreProfile({ ...F55, consent }, legacy).consent).toEqual(consent);
+    expect(restoreProfile({ ...legacy, consent }, M80, true)).toBe(M80);
+  });
   it("옛 프로필에 깨진 표시가 든 백업은 넣지 않는다", () => { expect(restoreProfile(legacy, { ...M80, sex: "?" })).toBe(legacy); });
 });

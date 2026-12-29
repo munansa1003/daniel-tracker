@@ -136,10 +136,13 @@ describe("인증 상태 기계 (경로 B)", () => {
     await act(async () => { root.unmount(); });
   });
 
-  it("멤버 + 프로필 없음 → 온보딩 (키·나이 입력)", async () => {
+  it("멤버 + 프로필 없음 → 동의 → 온보딩 (키·나이 입력)", async () => {
     holder.user = { uid: "u-friend", email: "friend@example.com", displayName: "친구" };
     holder.membership = { joinedAt: "2026-07-01" };
     const { div, root } = await render();
+    expect(div.textContent).not.toContain("프로필 설정");
+    for (const c of div.querySelectorAll("input[type=checkbox]")) await act(async () => { c.click(); });
+    await act(async () => { [...div.querySelectorAll("button")].find(b => b.textContent === "동의하고 시작").click(); });
     expect(div.textContent).toContain("프로필 설정");
     expect(div.textContent).toContain("키 (cm)");
     await act(async () => { root.unmount(); });
@@ -148,7 +151,7 @@ describe("인증 상태 기계 (경로 B)", () => {
   it("멤버 + 프로필 있음 → MainApp 진입", async () => {
     holder.user = { uid: "u-friend", email: "friend@example.com", displayName: "친구" };
     holder.membership = { joinedAt: "2026-07-01" };
-    holder.profile = { name: "친구", height: 170, age: 30, targetFat: 18, color: "#4a8fc9" };
+    holder.profile = { name: "친구", height: 170, age: 30, targetFat: 18, color: "#4a8fc9", consent: { v: 1, at: "2026-12-01T00:00:00.000Z" } };
     const { div, root } = await render();
     expect(div.textContent).toContain("보정 섭취"); // 홈 보정 섭취 다이얼 = MainApp 홈
     expect(div.textContent).toContain("친구");      // 헤더 사용자명

@@ -56,7 +56,7 @@ beforeEach(() => {
   _resetStoreMemoryForTests(); logout();
   for (const u of ["userA", "userB"]) {
     s.docs.set("members/" + u, JSON.stringify({ ok: 1 }));
-    s.docs.set(`users/${u}/data/profile`, JSON.stringify({ value: { name: u, height: 170, age: 40, targetFat: 15 } }));
+    s.docs.set(`users/${u}/data/profile`, JSON.stringify({ value: { name: u, height: 170, age: 40, targetFat: 15, consent: { v: 1, at: "2026-12-01T00:00:00.000Z" } } }));
   }
   s.sub = makeSub();
   const reg = { pushManager: { getSubscription: async () => s.sub } };

@@ -47,6 +47,13 @@ const mount = async () => {
 };
 const btn = (el, t) => [...el.querySelectorAll("button")].find((b) => b.textContent === t || b.getAttribute("aria-label") === t);
 const press = async (el, t) => { const b = btn(el, t); expect(b, `버튼 "${t}"`).toBeTruthy(); await act(async () => { b.click(); }); };
+// 가입 화면 앞의 동의 화면(4걸음 d, consent-withdraw.test.jsx)을 지나온다
+const mountSignup = async () => {
+  const m = await mount();
+  for (const c of m.div.querySelectorAll("input[type=checkbox]")) await act(async () => { c.click(); });
+  await press(m.div, "동의하고 시작");
+  return m;
+};
 const type = (el, id, v) => act(async () => {
   const i = el.querySelector("#setup-" + id);
   Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(i, v);
@@ -54,8 +61,8 @@ const type = (el, id, v) => act(async () => {
 });
 const leave = (el, id) => act(async () => { el.querySelector("#setup-" + id).dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
 
-const FRIEND = { name: "예시", plan: "std", sex: "f", startWeight: 55, height: 160, age: 30, color: "#4a8fc9", createdAt: "2026-12-01T00:00:00.000Z" };
-const LEGACY = { name: "옛사람", height: 178, age: 42, targetFat: 15 };
+const FRIEND = { name: "예시", plan: "std", sex: "f", startWeight: 55, height: 160, age: 30, color: "#4a8fc9", createdAt: "2026-12-01T00:00:00.000Z", consent: { v: 1, at: "2026-12-01T00:00:00.000Z" } };
+const LEGACY = { name: "옛사람", height: 178, age: 42, targetFat: 15, consent: { v: 1, at: "2026-12-01T00:00:00.000Z" } };
 const eat = (k, over) => ({ mode: "cut", meals: [{ n: "밥", k, p: 80, c: 150, f: 40, serving: 1, hour: 12 }], exercises: [], ...over });
 
 beforeEach(() => { h.owner = false; h.stored.clear(); h.stats = null; h.exportState = null; localStorage.clear();
@@ -65,7 +72,7 @@ afterEach(() => { vi.useRealTimers(); });
 
 describe("가입 화면", () => {
   it("칸을 채우는 대로 목표가 보이고, 시작하면 표시와 함께 저장된다", async () => {
-    const { div, close } = await mount();
+    const { div, close } = await mountSignup();
     expect(div.textContent).toContain("성별 · 키 · 나이 · 지금 체중 칸을 채우면 여기에 보여요");
     expect(div.textContent).toContain("건강 문제가 있으면 목표를 정하기 전에 전문가와 상의하세요");
     expect(div.textContent).not.toContain("목표 체지방");
@@ -90,7 +97,7 @@ describe("가입 화면", () => {
   });
 
   it("범위 밖 값은 시작을 막고 까닭을 한 줄로 알린다. 빨간 테는 칸을 떠난 뒤에만", async () => {
-    const { div, close } = await mount();
+    const { div, close } = await mountSignup();
     await type(div, "name", "예시"); await press(div, "남성");
     await type(div, "height", "178"); await type(div, "age", "17"); await type(div, "startWeight", "80");
     expect(btn(div, "시작하기").disabled).toBe(true);
@@ -109,7 +116,7 @@ describe("가입 화면", () => {
   });
 
   it("안전선에 걸린 사람에게는 300을 뺐다고 말하지 않는다", async () => {
-    const { div, close } = await mount();
+    const { div, close } = await mountSignup();
     await press(div, "여성");
     await type(div, "height", "130"); await type(div, "age", "80"); await type(div, "startWeight", "35");
     expect(div.textContent).toContain("602 kcal");
@@ -128,7 +135,7 @@ describe("가입 화면", () => {
   });
 
   it("가입 직후 안내는 한 번 — 닫으면 다시 켜도 안 뜬다", async () => {
-    let m = await mount();
+    let m = await mountSignup();
     await type(m.div, "name", "예시"); await press(m.div, "여성");
     await type(m.div, "height", "160"); await type(m.div, "age", "30"); await type(m.div, "startWeight", "55");
     await press(m.div, "시작하기"); await tick();
