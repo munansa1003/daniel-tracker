@@ -44,7 +44,7 @@ vi.mock("firebase/firestore", () => ({
 }));
 vi.mock("../auth.js", () => ({
   watchAuth: (cb) => { cb({ uid: "u1", email: "tester@example.com", displayName: "Tester" }); return () => {}; },
-  signInWithGoogle: async () => {}, signOutUser: async () => {}, isOwnerEmail: () => false, getIdToken: async () => "tok",
+  signInWithGoogle: async () => {}, signOutUser: async () => {}, isOwnerEmail: () => true, getIdToken: async () => "tok",
 }));
 vi.mock("../push.js", () => ({ pushConfigured: () => false, enablePush: async () => {}, disablePush: async () => {}, syncPushState: async () => {} }));
 

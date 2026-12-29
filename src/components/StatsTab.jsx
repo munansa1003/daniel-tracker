@@ -62,7 +62,10 @@ function Stamp({ letter, size = 72, dim }) {
 
 export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTargets, targetsByMode, dayTargets: dayTargetsProp, mode = "cut", appAdjust = 0, tdeeHistory = [] }) {
   const landscape = useOrientation(); // 가로모드 여부 — 표시 재배치 전용, 계산과 무관
-  const [statsTab, setStatsTab] = useState("report");
+  const [pickedTab, setStatsTab] = useState("report");
+  // 커뮤니티는 지어낸 순위와 남성 기준표라 운영자가 아닌 계정에는 없다. 골라 둔 값이 커뮤니티면 성적표로
+  const noCommunity = user?.isOwner === false;
+  const statsTab = noCommunity && pickedTab === "community" ? "report" : pickedTab;
   const [summaryPeriod, setSummaryPeriod] = useState("1m");
   const totalDays = Object.keys(allDays).length;
   // 폴백 목표(appTargets prop이 없을 때만). 옛 폴백은 **목표 체중(goals.weight)을 현재 체중
@@ -1097,7 +1100,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
   const subTabsSection = (
     <>
       <div style={{ marginBottom: 20 }}>
-        <Seg label="통계 보기" value={statsTab} onPick={setStatsTab} items={[["report", "주간 성적표"], ["insight", "나의 인사이트"], ["community", "커뮤니티"]]} />
+        <Seg label="통계 보기" value={statsTab} onPick={setStatsTab} items={[["report", "주간 성적표"], ["insight", "나의 인사이트"], ...(noCommunity ? [] : [["community", "커뮤니티"]])]} />
       </div>
       {statsTab === "report" && reportSection}
       {statsTab === "insight" && insightSection()}

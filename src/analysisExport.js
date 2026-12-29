@@ -245,7 +245,7 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       L.push(`- 키 ${user.height || "?"}cm · 나이 ${user.age || "?"}${friend ? ` · ${user.sex === "f" ? "여성" : "남성"}` : ""}${lastW ? ` · 현재 ${lastW}kg` : ""}${deltaW !== null ? ` (기간 ${deltaW > 0 ? "+" : ""}${deltaW}kg)` : ""}${friend && !lastW ? ` · 가입 때 적은 체중 ${user.startWeight}kg` : ""}`);
       L.push(`- 모드: ${mode === "maintain" ? "유지(maintain)" : "감량(cut)"} · 목표 ${targets.k?.toLocaleString() || "?"}kcal · P${targets.p || "?"} C${targets.c || "?"} F${targets.f || "?"}`);
       L.push(`- 적응형 보정: ${appAdjust !== 0 ? `${appAdjust > 0 ? "+" : ""}${appAdjust}kcal 적용 중 (실측 TDEE 역산 기반)` : "없음(공식 그대로)"}`);
-      L.push(`- 규칙: 운동 소모의 ${mode === "maintain" ? "100%" : "50%"}를 잔여칼로리에 반영 · 운동일 탄수 보너스`);
+      L.push(`- 규칙: 운동 소모의 ${mode === "maintain" ? "100%" : "50%"}를 잔여칼로리에 반영 · ${user.isOwner === false ? "그만큼 그날 탄수화물 목표가 늘어남" : "운동일 탄수 보너스"}`);
       // 휴식일 규칙 줄은 기간 내 휴식일이 실제로 있을 때만 — 도장 없는 과거 데이터의
       // 내보내기 결과가 기능 도입 전과 바이트 단위로 동일하게 유지된다(R4 회귀 보장).
       if (recorded.some((d) => isRestStamp(allDays[d]))) {
