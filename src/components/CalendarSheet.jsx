@@ -167,7 +167,7 @@ export function AppHeader({ appName, mode, targetFat, userName, date, todayStr, 
   const tiny = useMediaQuery(HEADER_TINY_QUERY) && !landscape;
   const status = (
     <div style={{ fontSize: UI.fs.sm, color: UI.sub, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-      {appName} · <span style={{ color: UI.gold }}>{mode === "maintain" ? "유지 모드" : "감량 모드"}</span> · 체지방 {targetFat}% · {userName}
+      {appName} · <span style={{ color: UI.gold }}>{mode === "maintain" ? "유지 모드" : "감량 모드"}</span>{targetFat ? <> · 체지방 {targetFat}%</> : null} · {userName}
     </div>
   );
   const title = (

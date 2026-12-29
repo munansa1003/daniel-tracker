@@ -26,8 +26,9 @@ function linRegSlope(pts) {
 }
 
 // bmr: 현재 체중 기준 BMR(공식 비운동 유지 = bmr×1.05). windowDays 기본 28.
+// activity: 공식 비운동 유지 = bmr×activity. 기본 1.05(운영자 실측), 친구는 1.4(friendTargets.js).
 // isExcluded(ds): 그 날을 계산에서 제외할지(부상·질병 등 예외 기간). 기본은 미제외 → 기존 동작 불변.
-export function estimateTDEE(bodyLog, allDays, todayStr, bmr, windowDays = 28, isExcluded = () => false) {
+export function estimateTDEE(bodyLog, allDays, todayStr, bmr, windowDays = 28, isExcluded = () => false, activity = 1.05) {
   const start = shiftDays(todayStr, -windowDays);
   let sumK = 0, sumEx = 0, loggedDays = 0;
   for (const ds in (allDays || {})) {
@@ -51,7 +52,7 @@ export function estimateTDEE(bodyLog, allDays, todayStr, bmr, windowDays = 28, i
   const deltaWeight = slope * windowDays;     // 기간 총 변화(kg)
   const measuredTDEE = avgIntake - (deltaWeight * KCAL_PER_KG / windowDays); // 총 일일 소모
   const measuredMaint = measuredTDEE - avgExercise;                          // 비운동 유지
-  const formulaMaint = bmr * 1.05;
+  const formulaMaint = bmr * activity;
   let delta = Math.round(measuredMaint - formulaMaint);
   delta = Math.max(-CLAMP, Math.min(CLAMP, delta));
   const confident = loggedDays >= Math.ceil(windowDays * 0.75) && weighs.length >= 8;

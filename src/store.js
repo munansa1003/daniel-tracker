@@ -543,7 +543,7 @@ export function enterAccount() {
 export function clearLocalUserData(uid) {
   if (!uid) return 0;
   if (uid === getCurrentUserId() || !getCurrentUserId()) _loginGen++;
-  const exact = new Set(["dt_restoreLeft_" + uid, "dt_restoreEdits_" + uid, "dt_restoreIncomplete_" + uid, "dt_needsHydrate_" + uid, "dt_pendingSync_" + uid, "dt_tombstones_" + uid, "dt_migrated_" + uid, "dt_tdeeSnooze_" + uid, "dt_shareBand_" + uid, "dt_stale_" + uid, "dt_replace_" + uid, "dt_replaceKnown_" + uid, "dt_rebase_" + uid]);
+  const exact = new Set(["dt_restoreLeft_" + uid, "dt_restoreEdits_" + uid, "dt_restoreIncomplete_" + uid, "dt_needsHydrate_" + uid, "dt_pendingSync_" + uid, "dt_tombstones_" + uid, "dt_migrated_" + uid, "dt_tdeeSnooze_" + uid, "dt_shareBand_" + uid, "dt_welcome_" + uid, "dt_stale_" + uid, "dt_replace_" + uid, "dt_replaceKnown_" + uid, "dt_rebase_" + uid]);
   _clearedUids.set(uid, "logout");
   if (readAccounts().includes(uid)) writeAccounts(readAccounts().filter((u) => u !== uid));
   const prefix = "dt_" + uid + "_";

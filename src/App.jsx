@@ -11,7 +11,8 @@ import { planAutoDelete } from "./bulkDelete.js";
 import { shiftDays } from "./analysisExport.js";   // 순수 날짜 유틸 — ClaudeExport가 이미 쓰는 모듈
 import { APP_NAME, DEFAULT_FOODS, DEFAULT_EX, TARGETS as DEFAULT_TARGETS } from "./data.js";
 import { THEME, UI, NUM, rise, GlobalStyles } from "./theme.jsx";
-import { today, nowHour, isCompletedDay, calcTargets, sortByHour, periodOf, TIME_PERIODS, groupMealsByTime, aggregateDay, exFeedback, isCalOk, adjustForDate, effectiveTdeeHistory, REST_K, restTargets, effectiveDayMode, isRestStamp, makeDayTargets } from "./utils.js";
+import { today, nowHour, isCompletedDay, calcTargets, sortByHour, periodOf, TIME_PERIODS, groupMealsByTime, aggregateDay, exFeedback, isCalOk, adjustForDate, effectiveTdeeHistory, REST_K, restTargets, effectiveDayMode, isRestStamp, makeDayTargets, monthAvgWeights, weightForMonth } from "./utils.js";
+import { planState, friendCalc, friendBmr, restoreProfile, FRIEND_ACTIVITY, FRIEND_DEFICIT, FRIEND_PROTEIN, FRIEND_FAT } from "./friendTargets.js";
 import { estimateTDEE } from "./adaptiveTDEE.js";
 import { pendingReminders } from "./reminders.js";
 import { pushConfigured, enablePush, disablePush, syncPushState } from "./push.js";
@@ -56,7 +57,8 @@ import { ExerciseList } from "./components/ExerciseList.jsx";
 import { ExerciseSheet } from "./components/ExerciseSheet.jsx";
 import { LoginScreen } from "./components/LoginScreen.jsx";
 import { InviteGate } from "./components/InviteGate.jsx";
-import { ProfileSetup } from "./components/ProfileSetup.jsx";
+import { ProfileSetup, FriendSetup } from "./components/ProfileSetup.jsx";
+import { WelcomeNote, askWelcome, welcomePending, doneWelcome } from "./components/WelcomeNote.jsx";
 import { BodyTab } from "./components/BodyTab.jsx";
 import { StatsTab } from "./components/StatsTab.jsx";
 import { ClaudeExport } from "./components/ClaudeExport.jsx";
@@ -112,8 +114,10 @@ function AppRoot() {
     if (moved?.switched && !entered.current) dropPreviousPush(null);
     entered.current = true;
     if (moved?.switched && moved.kept > 0) { try { window.alert(`이 기기에 앞서 쓰던 계정의 못 올린 기록이 ${moved.kept}건 있어요.\n지우지 않고 그대로 두었어요. 그 계정으로 다시 로그인하면 이어서 올라가요.`); } catch { /* 알림 창 없음 */ } }
-    if (prof && prof.name) { setProfile(prof); setPhase("ready"); }
-    else setPhase("onboarding");
+    // 친구 표시(성별·시작 체중)가 깨진 프로필은 엉뚱한 목표를 내지 않고 가입 화면에서 다시 묻는다(friendTargets.js)
+    const broken = planState(prof, isOwnerEmail(lastUser.current?.email)) === "broken";
+    if (prof && prof.name && !broken) { setProfile(prof); setPhase("ready"); }
+    else { setProfile(broken ? prof : null); setPhase("onboarding"); }
   };
 
   useEffect(() => {
@@ -156,6 +160,7 @@ function AppRoot() {
   // 영원히 막힌다. 로컬 기록+큐 선등록은 store.set 내부에서 동기적으로 끝나므로 안전.
   const handleProfileSave = (p) => {
     rootStore.set("profile", p);
+    if (p.plan && !profile) askWelcome(account?.uid); // 처음 가입한 친구에게만 — 다시 물은 때는 안내를 또 띄우지 않는다
     setProfile(p);
     setPhase("ready");
   };
@@ -216,7 +221,9 @@ function AppRoot() {
         <span style={{ width: 5, height: 5, borderRadius: "50%", background: THEME.gold }} />
         <span style={{ color: THEME.text, fontSize: 14, fontWeight: 500, letterSpacing: "-0.5px" }}>{APP_NAME}</span>
       </div>
-      <ProfileSetup key={account?.uid} defaultName={account?.displayName || ""} colorSeed={account?.uid || ""} onSave={handleProfileSave} />
+      {isOwnerEmail(account?.email)
+        ? <ProfileSetup key={account?.uid} defaultName={account?.displayName || ""} colorSeed={account?.uid || ""} onSave={handleProfileSave} />
+        : <FriendSetup key={account?.uid} defaultName={account?.displayName || ""} colorSeed={account?.uid || ""} initial={profile} onSave={handleProfileSave} />}
     </div></>;
 
   const user = { ...profile, uid: account?.uid, email: account?.email, isOwner: isOwnerEmail(account?.email) };
@@ -277,6 +284,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [justBacked, setJustBacked] = useState(false);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const [showHealth, setShowHealth] = useState(false);
+  const [welcome, setWelcome] = useState(() => welcomePending(myUid)); // 친구 가입 직후 안내 한 번
   const [shareTab, setShareTab] = useState(null);         // 친구에게 보내기 창: null | "card" | "nudge"
   const [shareExOnly, setShareExOnly] = useState(false);  // 알림 띠로 열면 운동만 고른 채 시작
   const [showCalendar, setShowCalendar] = useState(false);
@@ -795,6 +803,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     // 하나씩 차례로 보내다 앱이 닫히면 앞쪽만 바뀐 채 남았다. 이제는
     //  ① 바꿀 값을 모두 폰에 먼저 적고 재전송 목록에 올린다(닫혀도 다음 시작에 마저 보냄)
     //  ② 서버로 보내며 실패·시간 초과(20초)를 센다  ③ 결과를 있는 그대로 알린다.
+    const newProfile = d.profile && typeof d.profile === "object" ? restoreProfile(profile, d.profile, user.isOwner) : null;
     const writes = [
       ...Object.entries(newDays).map(([k, rec]) => [`day:${k}`, rec]),
       ["bodylog", sortedLog],
@@ -802,9 +811,9 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       ["goals", restoredGoals],
       ["custom-foods", d.customFoods || []],
       ["custom-exercises", d.customExercises || []],
-      ...(d.profile && typeof d.profile === "object" ? [["profile", d.profile]] : []),
+      ...(newProfile ? [["profile", newProfile]] : []),
     ];
-    if (d.profile && typeof d.profile === "object") onProfileRestore(d.profile);
+    if (newProfile) onProfileRestore(newProfile);
     let localFail = 0;
     // 체성분·초안은 "통째 교체"로 표시한다 — 중간에 끊겨 재전송될 때 서버 값과 합치면 백업에 없어 지워야 할
     // 기록이 되살아났다(#132 검수 2)
@@ -954,17 +963,21 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   // 그러면 달력을 지난달로 넘기는 것만으로 저장되는 운동 kcal(addExercise)과 적응형 역산의
   // bmr까지 바뀌었다. 즉 UI 상태가 저장값에 샜다(2026-08 감사 R-10).
   // 과거 날짜의 "판정"은 아래 dayTargets가 그 날짜의 달로 따로 계산한다.
+  // 친구(friendCalc 가 있는 사람)는 날짜별 목표와 같은 규칙으로 고르고, 체성분 기록이 없으면 가입 때 적은 체중을 쓴다.
+  const friend = useMemo(() => friendCalc(user), [profile, user.isOwner]);
   const monthWeight = useMemo(() => {
     const currentMonth = today().slice(0, 7);
+    if (friend) return weightForMonth(monthAvgWeights(bodyLog), currentMonth, user.startWeight);
     const monthEntries = bodyLog.filter(b => b.date.startsWith(currentMonth));
     if (monthEntries.length > 0) return monthEntries.reduce((s, b) => s + b.weight, 0) / monthEntries.length;
     if (bodyLog.length > 0) return bodyLog[bodyLog.length - 1].weight;
     return DEFAULT_TARGETS.weight;
-  }, [bodyLog]);
-  const bmr = 10 * monthWeight + 6.25 * (user.height || 175) - 5 * (user.age || 35) + 5;
+  }, [bodyLog, friend]);
+  const bmr = friend ? friendBmr(monthWeight, user) : 10 * monthWeight + 6.25 * (user.height || 175) - 5 * (user.age || 35) + 5;
 
   // 같은 체중으로 두 모드 목표를 모두 산출(홈은 현재 모드, 달력/통계는 그 날의 모드). 보정치 반영.
   const targetsByMode = useMemo(() => {
+    if (friend) return Object.fromEntries(["cut", "maintain", "rest"].map((m) => [m, friend(monthWeight, m, appAdjust)]));
     const h = user.height || 175, a = user.age || 35;
     return {
       cut: calcTargets(monthWeight, h, a, "cut", appAdjust),
@@ -975,7 +988,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const TARGETS = targetsByMode[mode];
 
   // 실측 유지칼로리 역산(최근 4주) — 설정 목표 탭 카드/제안에 사용
-  const tdeeEstimate = useMemo(() => estimateTDEE(bodyLog, allDays, today(), bmr, 28, isExcludedCalc), [bodyLog, allDays, bmr, today(), isExcludedCalc]);
+  const tdeeEstimate = useMemo(() => estimateTDEE(bodyLog, allDays, today(), bmr, 28, isExcludedCalc, friend ? FRIEND_ACTIVITY : undefined), [bodyLog, allDays, bmr, today(), isExcludedCalc, friend]);
 
   // 그 날짜 기준 목표 세트 — 체중은 "그 날짜가 속한 달"의 평균, 보정은 그 날 유효 보정치.
   // 단일 출처(utils.makeDayTargets)라 App·StatsTab·내보내기가 같은 값을 본다(감사 R-10·R-34).
@@ -983,8 +996,9 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     bodyLog,
     height: user.height || 175,
     age: user.age || 35,
-    fallbackWeight: DEFAULT_TARGETS.weight,
+    fallbackWeight: friend ? user.startWeight : DEFAULT_TARGETS.weight,
     tdeeHistory,
+    calc: friend,
   }), [bodyLog, user, tdeeHistory]);
   const dayTargetK = (m, ds) => dayTargets(m, ds).k;
 
@@ -1015,7 +1029,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
     if (tdeeSnooze && today() < tdeeSnooze.until && isSimilarDelta(tdeeSnooze.delta, tdeeEstimate.delta)) return null;
     if (Math.abs(tdeeEstimate.delta - appAdjust) < 40) return null;
     const h = user.height || 175, a = user.age || 35;
-    return { delta: tdeeEstimate.delta, current: targetsByMode[mode], proposed: calcTargets(monthWeight, h, a, mode, tdeeEstimate.delta) };
+    return { delta: tdeeEstimate.delta, current: targetsByMode[mode], proposed: friend ? friend(monthWeight, mode, tdeeEstimate.delta) : calcTargets(monthWeight, h, a, mode, tdeeEstimate.delta) };
   }, [adaptiveOn, tdeeEstimate, appAdjust, targetsByMode, mode, monthWeight, user, tdeeSnooze]);
 
   // 백그라운드 푸시(매일 밤 8시 크론)용 상태 — 크론이 KV에서 읽어 조건 판단.
@@ -1486,7 +1500,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       )}
       {/* 머리줄 — "C 채운 원"(2026-12): 상태 줄 + 큰 날짜 제목. 제목을 누르면 아래에서 달력 창이 올라온다.
           가로모드에선 한 줄로 줄여 세로 공간 절약 */}
-      <AppHeader appName={APP_NAME} mode={mode} targetFat={user.targetFat || 15} userName={user.name} date={date} todayStr={today()}
+      <AppHeader appName={APP_NAME} mode={mode} targetFat={user.targetFat || (friend ? null : 15)} userName={user.name} date={date} todayStr={today()}
         calOpen={showCalendar} landscape={landscape}
         onToggleCal={() => { setShowCalendar(v => { if (!v) setCalMonth(date.slice(0, 7)); return !v; }); }}>
           <div style={{ position: "relative", display: "flex", flexShrink: 0 }}>
@@ -1527,9 +1541,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
       <div style={{ padding: landscape ? "14px 24px 40px" : "16px 20px 112px" }}>
         {/* HOME — "H 둥근 링"(R1). 모양은 HomeTab, 상태·동작은 여기서 props로 넘긴다.
             가로모드: 배너(전폭) 아래 [요약 | 시간순 기록] 2컬럼 */}
+        {tab === "home" && welcome && <WelcomeNote onClose={() => { doneWelcome(myUid); setWelcome(false); }} />}
         {tab === "home" && <ErrorBoundary key="home" name="홈" resetKey={date} render={() => (
           <HomeTab
-            landscape={landscape} date={date} todayStr={today()} mode={mode} targetFat={user.targetFat || 15} allDays={allDays}
+            landscape={landscape} date={date} todayStr={today()} mode={mode} targetFat={user.targetFat || (friend ? null : 15)} allDays={allDays}
             restStamped={restStamped} restReverted={restReverted} onToggleRest={() => setDayType(date, restStamped ? null : "rest")}
             activeHealth={activeHealth} onOpenHealth={() => setShowHealth(true)}
             pendingRmd={pendingRmd} onGoTab={setTab}
@@ -2009,20 +2024,20 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           );
           return (<>
             <div style={{ fontSize: 11, color: "#857f73", marginBottom: 10 }}>목표 모드 — 칼로리·매크로 계산 방식</div>
-            {opt("cut", mode === "cut", "감량 모드", TC, "기초적자 −175 · 운동 50% 반영", "평균 적자 ~400/일 · 주 약 0.37kg 감량")}
+            {opt("cut", mode === "cut", "감량 모드", TC, friend ? `하루 소모보다 ${FRIEND_DEFICIT}kcal 적게 · 운동 50% 반영` : "기초적자 −175 · 운동 50% 반영", friend ? "기초대사량 아래로는 내려가지 않아요" : "평균 적자 ~400/일 · 주 약 0.37kg 감량")}
             {opt("maintain", mode === "maintain", "유지 모드", TM, "적자 0 · 운동 100% 반영", "에너지 균형 · 체중·근육 유지 (체지방 목표 도달 후)")}
             <div style={{ background: "#2e2b27", borderRadius: 10, padding: 12, marginTop: 4 }}>
               <div style={{ fontSize: 11, color: "#b0a99b", lineHeight: 1.6 }}>
                 <b style={{ color: "#efe9de" }}>차이는 딱 두 가지</b><br/>
-                ① 휴식일 적자 <span style={{ fontVariantNumeric: "tabular-nums", color: "#e5484d" }}>−175</span> → <span style={{ fontVariantNumeric: "tabular-nums", color: "#d4af37" }}>0</span><br/>
+                ① 휴식일 적자 <span style={{ fontVariantNumeric: "tabular-nums", color: "#e5484d" }}>−{friend ? FRIEND_DEFICIT : 175}</span> → <span style={{ fontVariantNumeric: "tabular-nums", color: "#d4af37" }}>0</span><br/>
                 ② 운동 반영 <span style={{ fontVariantNumeric: "tabular-nums", color: "#e5484d" }}>×0.5</span> → <span style={{ fontVariantNumeric: "tabular-nums", color: "#d4af37" }}>×1.0</span><br/>
-                단백질 2.2g/kg · 지방 0.6g/kg는 동일. 탄수가 자동으로 늘어납니다(+{TM.c - TC.c}g).
+                단백질 {friend ? FRIEND_PROTEIN : 2.2}g/kg · 지방 {friend ? FRIEND_FAT : 0.6}g/kg는 동일. 탄수가 자동으로 늘어납니다(+{TM.c - TC.c}g).
               </div>
               <div style={{ fontSize: 10, color: "#857f73", marginTop: 8, lineHeight: 1.5 }}>전환은 오늘부터 적용됩니다. 과거 기록은 그 날의 모드 그대로 판정돼요.</div>
               <div style={{ fontSize: 10, color: "#857f73", marginTop: 4, lineHeight: 1.5 }}>휴식일 도장은 감량 모드 전용 — 유지 모드에선 적용되지 않아요(유지 목표가 이미 더 여유). 도장은 보존되고, 감량 모드로 돌아오면 다시 적용됩니다.</div>
             </div>
             <div style={{ fontSize: 11, color: "#857f73", margin: "16px 0 10px" }}>실측 자동 보정</div>
-            <AdaptiveTdeeCard estimate={tdeeEstimate} adaptiveOn={adaptiveOn} currentAdjust={appAdjust} proposal={adaptiveProposal} onToggle={setAdaptiveOn} onApply={applyAdaptive} onRevert={revertAdaptive} onSnooze={snoozeTdee} />
+            <AdaptiveTdeeCard estimate={tdeeEstimate} adaptiveOn={adaptiveOn} currentAdjust={appAdjust} proposal={adaptiveProposal} onToggle={setAdaptiveOn} onApply={applyAdaptive} onRevert={revertAdaptive} onSnooze={snoozeTdee} activity={friend ? FRIEND_ACTIVITY : undefined} />
           </>);
         })()}
 

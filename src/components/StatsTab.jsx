@@ -6,7 +6,8 @@ import { SectionHeader } from "./ui/SectionHeader.jsx";
 import { IconButton } from "./ui/Field.jsx";
 import { Icon } from "./ui/Icon.jsx";
 import { Ring } from "./ui/Ring.jsx";
-import { today, isCompletedDay, calcTargets, aggregateDay, isCalOk, adjustForDate, effectiveDayMode, REST_K } from "../utils.js";
+import { today, isCompletedDay, calcTargets, aggregateDay, isCalOk, adjustForDate, effectiveDayMode, makeDayTargets, REST_K } from "../utils.js";
+import { friendCalc } from "../friendTargets.js";
 import { useOrientation } from "../hooks/useOrientation.js";
 
 /* 주간 등급 — 단백질 40 · 칼로리 30 · 운동 30(주 4회 만점).
@@ -67,17 +68,20 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
   // 폴백 목표(appTargets prop이 없을 때만). 옛 폴백은 **목표 체중(goals.weight)을 현재 체중
   // 자리에 넣고** 키·나이까지 175/35로 박아 둬, prop이 빠지는 순간 조용히 다른 목표로
   // 판정했다(감사 R-50). 현재 체중은 마지막 실측을, 키·나이는 프로필을 쓴다 — 둘 다 이미 있다.
+  // 친구 프로필이면 같은 계산을 친구용으로 바꿔 끼운다(friendTargets.js). 아니면 null 이라 예전 그대로다.
+  const friend = useMemo(() => friendCalc(user), [user]);
+  const friendDay = useMemo(() => friend && makeDayTargets({ bodyLog, fallbackWeight: user.startWeight, tdeeHistory, calc: friend }), [friend, bodyLog, user, tdeeHistory]);
   const curWeight = bodyLog.length ? bodyLog[bodyLog.length - 1].weight : (goals.weight || 75);
-  const targets = appTargets || calcTargets(curWeight, user?.height || 175, user?.age || 35, mode);
+  const targets = appTargets || (friendDay ? friendDay(mode, today()) : null) || calcTargets(curWeight, user?.height || 175, user?.age || 35, mode);
   // 그 날짜 기준 목표 세트 — App이 만든 단일 출처(utils.makeDayTargets)를 그대로 쓴다.
   // 체중 기준은 "그 날짜가 속한 달"의 평균이라, 보는 시점이나 선택 날짜에 따라 같은 날의
   // 판정이 달라지지 않는다(2026-08 감사 R-10). prop이 없는 옛 호출부는 기존 동작으로 폴백.
-  const dayTargets = dayTargetsProp
+  const dayTargets = dayTargetsProp || friendDay
     || ((m, ds) => {
       const base = targetsByMode ? (targetsByMode[m] || targetsByMode.cut) : targets;
       return m === "rest" ? base : { ...base, k: base.k - appAdjust + adjustForDate(tdeeHistory, ds) };
     });
-  const dayTargetK = (m, ds) => (m === "rest" ? REST_K : dayTargets(m, ds).k);
+  const dayTargetK = (m, ds) => (m === "rest" && !friend ? REST_K : dayTargets(m, ds).k);
   const [weekOffset, setWeekOffset] = useState(0); // 0=이번주, -1=지난주, -2=2주전...
   const latest = bodyLog[bodyLog.length - 1];
   const first = bodyLog[0];
@@ -749,7 +753,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
       <div style={{ display: "flex", paddingLeft: 52, paddingTop: 12 }}>{["월", "화", "수", "목", "금", "토", "일"].map(l => <span key={l} style={{ flex: 1, textAlign: "center", fontSize: UI.fs.xs, color: UI.muted }}>{l}</span>)}</div>
       <MatrixRow label="단백질 목표 (그날 기준)" field="pHit" thisDays={weeklyReport.tw.pDays} lastDays={weeklyReport.lw.pDays} thisN={weeklyReport.tw.nMeal} lastN={weeklyReport.lw.nMeal} />
       <div style={{ height: 1, background: UI.line }} />
-      <MatrixRow label={mode === "maintain" ? `섭취 목표 달성 (${targets.k}kcal + 운동100%)` : `섭취 목표 달성 (그날 기준 · 휴식일 ${REST_K.toLocaleString()})`} field="dHit" thisDays={weeklyReport.tw.dDays} lastDays={weeklyReport.lw.dDays} thisN={weeklyReport.tw.nMeal} lastN={weeklyReport.lw.nMeal} />
+      <MatrixRow label={mode === "maintain" ? `섭취 목표 달성 (${targets.k}kcal + 운동100%)` : `섭취 목표 달성 (그날 기준${friend ? "" : ` · 휴식일 ${REST_K.toLocaleString()}`})`} field="dHit" thisDays={weeklyReport.tw.dDays} lastDays={weeklyReport.lw.dDays} thisN={weeklyReport.tw.nMeal} lastN={weeklyReport.lw.nMeal} />
       <div style={{ height: 1, background: UI.line }} />
       <MatrixRow label="운동 실행 (주 4회+ 목표)" field="eHit" thisDays={weeklyReport.tw.eDays} lastDays={weeklyReport.lw.eDays} thisN={weeklyReport.tw.n} lastN={weeklyReport.lw.n} />
       <div style={{ fontSize: UI.fs.xs, color: UI.muted, marginTop: 4 }}>금색 = 달성 · 빈 원 = 미달 · 점선 = 기록 없음·진행 중</div>
@@ -985,7 +989,7 @@ export function StatsTab({ bodyLog, allDays, goals, onSaveGoals, user, appTarget
     // 나의 위치 (벤치마크) — 참고 데이터·구간 규칙 그대로
     let bench = null;
     if (latest) {
-      const wt = latest.weight || 75;
+      const wt = latest.weight || (friend ? user.startWeight : 75);
       const refData = wt < 70 ? { label: "남성 60~70kg", avgFat: 21.5, avgMuscle: 30.2, avgP: 110, topExercises: ["런닝", "벤치프레스", "스쿼트", "풀업", "사이클"] }
         : wt < 80 ? { label: "남성 70~80kg", avgFat: 23.4, avgMuscle: 33.5, avgP: 128, topExercises: ["벤치프레스", "스쿼트", "데드리프트", "런닝", "랫풀다운"] }
         : { label: "남성 80~90kg", avgFat: 25.1, avgMuscle: 35.8, avgP: 142, topExercises: ["스쿼트", "벤치프레스", "데드리프트", "레그프레스", "런닝"] };

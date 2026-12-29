@@ -148,8 +148,9 @@ export function weightForMonth(monthAvg, ym, fallback) {
 /* 날짜별 목표 세트를 돌려주는 함수를 만든다 — App·StatsTab·analysisExport 공용 단일 출처.
    (이전에는 `targetsByMode[m].k - appAdjust + adjustForDate(...)` 산식이 세 파일에 복붙돼
     있었다. 정수 보정치에서 두 식은 수학적으로 동일하다: round(x+a)-a+b = round(x)+b.)
-   반환 함수: (mode, "YYYY-MM-DD") → { p, c, f, k, weight } */
-export function makeDayTargets({ bodyLog, height = 175, age = 35, fallbackWeight = 75, tdeeHistory = [] }) {
+   반환 함수: (mode, "YYYY-MM-DD") → { p, c, f, k, weight }
+   calc(weight, mode, adjust): 친구용 계산(friendTargets.js)을 끼우는 자리. 없으면 아래 기본 계산 그대로. */
+export function makeDayTargets({ bodyLog, height = 175, age = 35, fallbackWeight = 75, tdeeHistory = [], calc = null }) {
   const monthAvg = monthAvgWeights(bodyLog);
   const cache = new Map();
   return (mode, ds) => {
@@ -159,7 +160,7 @@ export function makeDayTargets({ bodyLog, height = 175, age = 35, fallbackWeight
     if (!cache.has(ck)) {
       const w = weightForMonth(monthAvg, ym, fallbackWeight);
       // 휴식일은 고정 프리셋(K=1,675) — 적응형 보정과 무관하다는 규칙 그대로
-      cache.set(ck, mode === "rest" ? restTargets(w) : calcTargets(w, height, age, mode, adjust));
+      cache.set(ck, calc ? calc(w, mode, adjust) : mode === "rest" ? restTargets(w) : calcTargets(w, height, age, mode, adjust));
     }
     return cache.get(ck);
   };

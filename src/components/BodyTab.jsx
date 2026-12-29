@@ -3,6 +3,7 @@ import store, { getCurrentUserId } from "../store.js";
 import { postAI } from "../aiApi.js";
 import { isCompletedDay, today } from "../utils.js";
 import { bodyMetrics } from "../bodyMetrics.js";
+import { isFriendPlan, friendBmr } from "../friendTargets.js";
 import { checkSmmLbm, sampleTimeLabel, isEveningSample } from "../bodyDraft.js";
 import { useLongPress } from "../hooks/useLongPress.js";
 import { useOrientation } from "../hooks/useOrientation.js";
@@ -106,8 +107,10 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
   const age = user?.age || 35;
 
   // 체성분 파생 지표 — 순수 함수로 추출됨(bodyMetrics.js), 골든셋이 값을 고정
-  const { bmi, bmr, fatMass, leanMass, weightAdj, stdWeight, stdMuscle, stdFatPct, dW, dM, dF, dS } =
+  const { bmi, bmr: maleBmr, fatMass, leanMass, weightAdj, stdWeight, stdMuscle, stdFatPct, dW, dM, dF, dS } =
     bodyMetrics(latest, prev, { height: ht, age });
+  // bodyMetrics 의 기초대사는 남성용 식이다 — 친구는 목표 계산과 같은(성별을 넣은) 값을 보여 준다
+  const bmr = latest && isFriendPlan(user) ? Math.round(friendBmr(latest.weight, user)) : maleBmr;
 
   // 차트 데이터 — 기간(일) 기준 필터 + 날짜 비례 X축(ts: epoch ms)
   const chartData = useMemo(() => {

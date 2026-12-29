@@ -6,6 +6,7 @@
 // 섹션별로 격리하고 "[생성 실패: 섹션명 — 원인]" 마커를 남긴다(일별 요약은 날짜 단위 격리).
 // 실사용에서 "특정 날짜 이후 포함 시 빈 결과" 신고가 있었음 — 침묵 실패 금지 원칙.
 import { aggregateDay, isCalOk, adjustForDate, exFeedback, effectiveDayMode, isRestStamp, REST_K } from "./utils.js";
+import { isFriendPlan } from "./friendTargets.js";
 import { dateInEvent, typeMeta } from "./healthEvents.js";
 import { sampleTimeLabel, isEveningSample, earliestRuleApplies, EARLIEST_RULE_FROM } from "./bodyDraft.js";
 import { fatMassOf } from "./bodyMetrics.js";
@@ -129,7 +130,9 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
     // 그 날짜 기준 목표 K. 앱이 만든 단일 출처(utils.makeDayTargets)를 받으면 그것을 쓰고,
     // 없으면 기존 산식으로 폴백한다(공유 뷰 샘플 등 옛 호출부 호환 — 감사 R-10).
     // 휴식일(rest)은 고정 프리셋 — 적응형 보정 무관하게 항상 1,675.
-    const dayTargetK = (m, ds) => m === "rest" ? REST_K
+    // 친구 계산은 휴식일도 고정값이 아니라 평소 감량 목표라, 아래 줄에서 함께 구한다.
+    const friend = isFriendPlan(user);
+    const dayTargetK = (m, ds) => m === "rest" && !friend ? REST_K
       : dayTargets ? dayTargets(m, ds).k
       : ((targetsByMode[m] || targetsByMode.cut || targets).k || 0) - appAdjust + adjustForDate(tdeeHistory, ds);
 
@@ -239,14 +242,14 @@ export function buildAnalysisPackage(state, { start, end }, todayStr, opts = {})
       L.push("## 내 프로필·규칙 (앱 자동 첨부)");
       const lastW = weighs.length ? weighs[weighs.length - 1].weight : (bodyLog.length ? bodyLog[bodyLog.length - 1]?.weight : null);
       const deltaW = weighs.length >= 2 ? Math.round((weighs[weighs.length - 1].weight - weighs[0].weight) * 10) / 10 : null;
-      L.push(`- 키 ${user.height || "?"}cm · 나이 ${user.age || "?"}${lastW ? ` · 현재 ${lastW}kg` : ""}${deltaW !== null ? ` (기간 ${deltaW > 0 ? "+" : ""}${deltaW}kg)` : ""}`);
+      L.push(`- 키 ${user.height || "?"}cm · 나이 ${user.age || "?"}${friend ? ` · ${user.sex === "f" ? "여성" : "남성"}` : ""}${lastW ? ` · 현재 ${lastW}kg` : ""}${deltaW !== null ? ` (기간 ${deltaW > 0 ? "+" : ""}${deltaW}kg)` : ""}${friend && !lastW ? ` · 가입 때 적은 체중 ${user.startWeight}kg` : ""}`);
       L.push(`- 모드: ${mode === "maintain" ? "유지(maintain)" : "감량(cut)"} · 목표 ${targets.k?.toLocaleString() || "?"}kcal · P${targets.p || "?"} C${targets.c || "?"} F${targets.f || "?"}`);
       L.push(`- 적응형 보정: ${appAdjust !== 0 ? `${appAdjust > 0 ? "+" : ""}${appAdjust}kcal 적용 중 (실측 TDEE 역산 기반)` : "없음(공식 그대로)"}`);
       L.push(`- 규칙: 운동 소모의 ${mode === "maintain" ? "100%" : "50%"}를 잔여칼로리에 반영 · 운동일 탄수 보너스`);
       // 휴식일 규칙 줄은 기간 내 휴식일이 실제로 있을 때만 — 도장 없는 과거 데이터의
       // 내보내기 결과가 기능 도입 전과 바이트 단위로 동일하게 유지된다(R4 회귀 보장).
       if (recorded.some((d) => isRestStamp(allDays[d]))) {
-        L.push("- 휴식일(😴 표시): 목표 1,675kcal 고정 · 운동 반영 없음 (운동 300kcal 초과 기록 시 훈련일 기준으로 자동 복귀)");
+        L.push(`- 휴식일(😴 표시): ${friend ? "평소 감량 목표 그대로" : "목표 1,675kcal 고정"} · 운동 반영 없음 (운동 300kcal 초과 기록 시 훈련일 기준으로 자동 복귀)`);
       }
       // 측정 규칙 — 시즌 1(아침 공복 1회 고정)과 시즌 2(하루 종일 최신 채택)는 다른 규칙이다.
       // 이 줄이 없으면 두 시즌의 체중 추세를 같은 기준으로 읽어 분석이 조용히 틀린다(감사 R-04·F③).

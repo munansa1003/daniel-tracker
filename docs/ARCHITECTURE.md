@@ -219,6 +219,7 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
 | components/LongPressActionBar.jsx | LongPressActionBar | |
 | components/Modal.jsx | Modal | 14곳 사용 |
 | components/ErrorBoundary.jsx | ErrorBoundary | 화면 고장 받기: 탭·창마다 하나, 맨 바깥에 하나. **App 안에 바로 적은 화면은 `render` 함수로 넘겨야** 고장을 받는다. 새 탭·창을 더하면 같이 감싼다 |
+| friendTargets.js | planState, isFriendPlan, friendTargets, friendBmr, friendCalc, readSetup, restoreProfile | 새로 가입한 친구의 목표 계산(성별 넣은 기초대사량 × 1.4). 프로필에 `plan: "std"`·`sex`·`startWeight` 가 있고 운영자가 아닐 때만. **목표를 새로 계산하는 곳을 더하면 `friendCalc(user)` 를 먼저 볼 것** — `calcTargets`·`restTargets`·`REST_K` 는 운영자용이다 |
 | pushHandoff.js | dropPreviousPush, handoffDone | 로그아웃 없이 계정이 바뀌면 앞 계정의 알림 끊기. push.js 는 이것이 끝난 뒤에 주소를 올린다 |
 | components/ProgressBar.jsx | ProgressBar | |
 | components/MiniDonut.jsx | MiniDonut | recharts PieChart/Pie/Cell/ResponsiveContainer 사용 |
@@ -241,6 +242,8 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
 | components/RouteMap.jsx | RouteMap | 운동 창의 길 뒤에 카카오맵과 크게 보기. 지도 조각이 다 뜨기 전·안 뜰 때·외국·열쇠 없음은 RouteArt 그대로. 길은 카카오에 보내지 않는다 |
 | routeLine.js | decodeLine, readSplits, kmMarks, fitLine, pointAt, inKorea | 운동의 `route`·`splits`(모두 없어도 되는 칸)를 그림으로. **위치라서 톡방 글·AI 공유 글·CSV·복사본에 넣지 않는다**. 계산에는 안 씀 |
 | components/ProfileSetup.jsx | ProfileSetup | 온보딩(경로 B): 이름·키·나이·목표체지방 → `data/profile` 저장. 비밀번호 필드는 Auth 대체로 제거. uid 시드 결정적 색상 |
+| components/ProfileSetup.jsx | FriendSetup | 친구 가입: 이름·성별·키·나이·지금 체중 + 하루 목표 미리 보기. 표시가 깨진 프로필을 다시 물을 때도 쓴다 |
+| components/WelcomeNote.jsx | WelcomeNote, askWelcome, welcomePending, doneWelcome | 친구 가입 직후 안내 한 번(기기에만 적음) |
 | components/LoginScreen.jsx | LoginScreen | Google 로그인 버튼 + 오류 표시(경로 B 전면 재작성). 프로필 선택·PBKDF2·마스터키 로직 제거 — 인증은 auth.js/Firebase가 전담 |
 | components/InviteGate.jsx | InviteGate | 초대 코드 입력(비멤버 로그인 후). 코드 검증은 클라이언트가 아니라 보안 규칙(invites/{code}.active) |
 

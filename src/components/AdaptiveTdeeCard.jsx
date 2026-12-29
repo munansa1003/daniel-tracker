@@ -15,7 +15,7 @@ export function isSimilarDelta(a, b) {
 
 // onSnooze(delta): "나중에" — 이 제안을 한동안 숨긴다(코드 검수 #15: 예전 "나중에"는 onToggle(true)라
 // 이미 켜진 상태에서 아무 일도 안 일어났다). 없으면 이 화면에서만 숨긴다.
-export function AdaptiveTdeeCard({ estimate, adaptiveOn, currentAdjust, proposal: proposalProp, onToggle, onApply, onRevert, onSnooze }) {
+export function AdaptiveTdeeCard({ estimate, adaptiveOn, currentAdjust, proposal: proposalProp, onToggle, onApply, onRevert, onSnooze, activity = 1.05 }) {
   const [hiddenDelta, setHiddenDelta] = useState(null);
   const proposal = proposalProp && hiddenDelta !== null && isSimilarDelta(proposalProp.delta, hiddenDelta) ? null : proposalProp;
   const card = { background: "#211f1c", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 16, padding: 16, marginBottom: 12, boxShadow: "0 4px 24px rgba(0,0,0,0.4), 0 1px 6px rgba(0,0,0,0.2)" };
@@ -38,7 +38,7 @@ export function AdaptiveTdeeCard({ estimate, adaptiveOn, currentAdjust, proposal
     return (
       <div style={card}>
         {head}
-        <div style={{ fontSize: 10, color: "#857f73", marginTop: 10, lineHeight: 1.6 }}>꺼짐 — 목표는 공식(BMR×1.05) 기준. 켜면 섭취·체중 추세로 유지칼로리를 측정해 <b style={{ color: "#b0a99b" }}>제안형</b>으로 미세보정합니다.</div>
+        <div style={{ fontSize: 10, color: "#857f73", marginTop: 10, lineHeight: 1.6 }}>꺼짐 — 목표는 공식(BMR×{activity}) 기준. 켜면 섭취·체중 추세로 유지칼로리를 측정해 <b style={{ color: "#b0a99b" }}>제안형</b>으로 미세보정합니다.</div>
       </div>
     );
   }
@@ -56,7 +56,7 @@ export function AdaptiveTdeeCard({ estimate, adaptiveOn, currentAdjust, proposal
 
       {!enough ? (
         <div style={{ fontSize: 11.5, color: "#b0a99b", lineHeight: 1.6 }}>
-          데이터가 더 쌓이면 켜집니다 — 기록 <b className="mono" style={{ color: "#efe9de" }}>{estimate?.loggedDays ?? 0}/{estimate?.windowDays ?? 28}일</b> · 체중 <b style={{ color: "#efe9de" }}>{estimate?.weighIns ?? 0}회</b>. 그때까진 공식(BMR×1.05)을 씁니다.
+          데이터가 더 쌓이면 켜집니다 — 기록 <b className="mono" style={{ color: "#efe9de" }}>{estimate?.loggedDays ?? 0}/{estimate?.windowDays ?? 28}일</b> · 체중 <b style={{ color: "#efe9de" }}>{estimate?.weighIns ?? 0}회</b>. 그때까진 공식(BMR×{activity})을 씁니다.
         </div>
       ) : (
         <>
