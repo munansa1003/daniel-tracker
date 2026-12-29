@@ -342,6 +342,54 @@ describe("탈퇴", () => {
   });
 });
 
+// 다른 기기가 앱을 열면 그 기기의 사본이 서버로 다시 올라온다(감사 #146 F1) — 회원 표시가 남아 규칙이 받아 준다
+describe("다른 기기가 되살린 기록", () => {
+  const revive = () => { put("friend", "profile", PROFILE); put("friend", "bodylog", [{ date: today(), weight: 55 }]); s.docs.set("users/friend/data/photos/items/p9", "{}"); };
+
+  it("다른 기기는 앱을 열기만 해도 기록을 다시 올린다(이 문제가 생기는 길)", async () => {
+    fill(); await open(user("friend")); await close();
+    for (const k of records("friend")) s.docs.delete(k);
+    await open(user("friend"));
+    expect(records("friend")).toContain("users/friend/data/profile");
+  });
+
+  it("계정만 남긴 뒤 되살아난 기록은 '계정 지우기' 때 다시 지우고 나서 계정을 지운다", async () => {
+    fill(); await open(user("friend")); s.needLogin = 9; await startWithdraw(); await press("그냥 로그아웃");
+    revive(); s.needLogin = 0; s.log.length = 0;
+    await press("처음 화면으로"); await login(user("friend")); await press("계정 지우기");
+    expect(text()).toContain("탈퇴가 끝났어요"); expect(records("friend")).toEqual([]);
+    expect(s.log.filter((l) => l.startsWith("del users/friend"))).toHaveLength(3);
+    expect(s.log.at(-1)).toBe("deleteUser friend");
+    untouched();
+  });
+
+  it("다시 로그인하는 사이 되살아나도 지운다", async () => {
+    fill(); await open(user("friend")); s.needLogin = 1; await startWithdraw();
+    revive(); await press("다시 로그인하고 계정 지우기");
+    expect(text()).toContain("탈퇴가 끝났어요"); expect(records("friend")).toEqual([]);
+  });
+
+  it("되살아난 기록을 못 지우면 계정을 지우지 않는다. 다시 시도하면 끝난다", async () => {
+    fill(); await open(user("friend")); s.needLogin = 1; await startWithdraw();
+    revive(); s.failDelete = (p) => p.endsWith("bodylog"); await press("다시 로그인하고 계정 지우기");
+    expect(text()).toContain("다 지우지 못했어요"); expect(s.log.some((l) => l.startsWith("deleteUser"))).toBe(false);
+    s.failDelete = null; await press("다시 시도");
+    expect(text()).toContain("탈퇴가 끝났어요"); expect(records("friend")).toEqual([]);
+  });
+
+  it("회원 표시도 지울 수 있는 규칙에서는, 이어서 할 때 표시보다 되살아난 기록을 먼저 지운다", async () => {
+    fill(); s.memberDelete = true; localStorage.setItem("dt_withdraw_friend", '{"left":[],"records":true}');
+    await open(user("friend")); await press("이어서 지우기");
+    expect(text()).toContain("탈퇴가 끝났어요"); expect(records("friend")).toEqual([]); expect(s.docs.has("members/friend")).toBe(false);
+  });
+
+  it("회원 표시를 지운 뒤 닫혔어도(기록을 읽을 수 없다) 막히지 않고 끝난다", async () => {
+    s.docs.delete("members/friend"); localStorage.setItem("dt_withdraw_friend", '{"left":[],"records":true}');
+    await open(user("friend")); await press("이어서 지우기");
+    expect(text()).toContain("탈퇴가 끝났어요"); expect(s.log.at(-1)).toBe("deleteUser friend");
+  });
+});
+
 describe("로그인 계정 지우기", () => {
   it("로그인한 지 오래됐으면 다시 로그인한 뒤 지운다. 창을 닫으면 그대로 기다린다", async () => {
     fill(); await open(user("friend")); s.needLogin = 1; await startWithdraw();

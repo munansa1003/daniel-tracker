@@ -41,6 +41,7 @@ export function WithdrawSheet({ open, onClose, onDownload, onStart }) {
         <ul style={list}>
           <li>회원 표시(가입한 메일 주소와 초대 코드)는 운영자가 지웁니다</li>
           <li>알림을 켠 적이 있으면 마지막 기록 날짜와 지난주 요약이 알림 서버에 남아요</li>
+          <li>다른 기기에도 로그인해 두었다면 거기서 먼저 로그아웃해 주세요. 그 기기에서 앱을 열면 지운 기록이 다시 올라갈 수 있어요</li>
           <li>다른 기기에 남은 사본과 내려받은 파일, 이미 보낸 글은 직접 지워 주세요</li>
         </ul>
 
@@ -106,7 +107,7 @@ export function WithdrawScreen({ uid, resume, onBack, onLeave }) {
         <div role="status">
           {at === "running" && <p style={para}>{STEP_TEXT[view.step]}.<br />끝날 때까지 앱을 닫지 말아 주세요.</p>}
           {at === "unreachable" && <p style={para}>서버에 연결하지 못했어요. 아직 지운 것은 없어요.</p>}
-          {at === "records" && <p style={para}>서버에 남은 기록이 있어요. 인터넷 연결을 확인하고 다시 시도해 주세요. 로그인 계정은 아직 그대로예요.</p>}
+          {at === "records" && <p style={para}>서버에 기록이 남아 있을 수 있어요. 인터넷 연결을 확인하고 다시 시도해 주세요. 로그인 계정은 아직 그대로예요.</p>}
           {at === "resume" && <p style={para}>지난번에 지우다가 멈췄어요. 남은 기록을 이어서 지울 수 있어요.</p>}
           {at === "last" && <p style={para}>지난번에 기록은 모두 지웠어요. 로그인 계정만 지우면 탈퇴가 끝나요.</p>}
           {at === "account" && <p style={para}>기록은 모두 지웠어요. 계정을 지우려면 같은 구글 계정으로 한 번 더 로그인해야 해요.</p>}

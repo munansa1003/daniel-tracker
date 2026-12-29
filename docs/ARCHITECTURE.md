@@ -246,7 +246,7 @@ BMR = Mifflin-St Jeor (10W + 6.25H − 5A + 5)
 | components/WelcomeNote.jsx | WelcomeNote, askWelcome, welcomePending, doneWelcome | 친구 가입 직후 안내 한 번(기기에만 적음) |
 | consentText.js | CONSENT_VERSION, CONSENT_BRIEF, CONSENT_CHECKS, PRIVACY_NOTICE, needsConsent, makeConsent | 동의·안내 글과 동의 판정. 서버 위치 문장은 `PLACE` 한 곳. **안내의 뜻이 바뀌면 번호를 1 올린다**(모두에게 다시 묻는다). 저장하는 것이 늘면 이 글부터 고친다 |
 | components/ConsentScreen.jsx | ConsentScreen, PrivacyText | 친구의 동의 화면 · 안내 전체 글(설정에서도 씀) |
-| withdraw.js | runWithdraw, readWithdraw | 탈퇴 차례: 알림 주소 → 공유 링크 → 서버 기록(실패하면 멈춤) → 회원 표시 → 기기 사본 → 로그인 계정. 도중 표시 `dt_withdraw_<uid>`. **사람별로 저장하는 곳을 `users/{uid}/data` 밖에 더하면 여기에도 지우는 단계를 더한다** |
+| withdraw.js | runWithdraw, readWithdraw | 탈퇴 차례: 알림 주소 → 공유 링크 → 서버 기록(실패하면 멈춤) → 회원 표시 → 기기 사본 → (서버 기록 한 번 더 확인) → 로그인 계정. 도중 표시 `dt_withdraw_<uid>`. **사람별로 저장하는 곳을 `users/{uid}/data` 밖에 더하면 여기에도 지우는 단계를 더한다** |
 | components/WithdrawScreen.jsx | WithdrawSheet, WithdrawScreen | 탈퇴 안내 창과 지우는 화면(운영자에게는 없다) |
 | components/LoginScreen.jsx | LoginScreen | Google 로그인 버튼 + 오류 표시(경로 B 전면 재작성). 프로필 선택·PBKDF2·마스터키 로직 제거 — 인증은 auth.js/Firebase가 전담 |
 | components/InviteGate.jsx | InviteGate | 초대 코드 입력(비멤버 로그인 후). 코드 검증은 클라이언트가 아니라 보안 규칙(invites/{code}.active) |

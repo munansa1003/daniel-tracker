@@ -3,9 +3,10 @@
 //   ① 알림 주소 → ② 공유 링크 → ③ 서버 기록 → ④ 회원 표시 → ⑤ 이 기기의 사본 → ⑥ 로그인 계정
 //
 // ③이 끝나기 전에는 ⑤·⑥을 하지 않는다 — 기록이 서버에 남은 채 계정만 사라지면 본인도 지울 수 없다.
+// ⑥ 직전에 서버 기록을 한 번 더 비운다 — 그 사이 다른 기기가 앱을 열어 제 사본을 다시 올렸을 수 있다.
 // ①·②·④는 못 해도 계속 가고, 못 한 것을 left 에 모아 끝 화면에서 알린다.
 // 도중에 앱을 닫아도 이어 가도록 어디까지 했는지를 이 기기에 적는다(dt_withdraw_<uid>).
-import { getCurrentUserId, clearLocalUserData, readShareLinks, eraseServerRecords, eraseMembership } from "./store.js";
+import { getCurrentUserId, clearLocalUserData, readShareLinks, eraseServerRecords, eraseRevivedRecords, eraseMembership } from "./store.js";
 import { deleteAccount } from "./auth.js";
 import { disablePush } from "./push.js";
 import { revokeShareLink, isExpired } from "./shareLink.js";
@@ -36,7 +37,8 @@ export async function runWithdraw(uid, onStep = () => {}) {
   let mark = readWithdraw(uid);
   if (!uid || !mine()) return { status: mark ? "records" : "unreachable", left: [] };
 
-  if (!mark?.records) {
+  const resumed = !!mark?.records;
+  if (!resumed) {
     onStep("server");
     let links;
     try { links = await readShareLinks(uid); }
@@ -56,6 +58,8 @@ export async function runWithdraw(uid, onStep = () => {}) {
 
   if (!mark.local) {
     onStep("rest");
+    // 이어서 하는 때 — ④가 회원 표시를 지우면 규칙이 막아 되살아난 기록을 더는 지울 수 없으므로 먼저 본다
+    if (resumed && !(await eraseRevivedRecords(uid))) return { status: "records", left: mark.left };
     if (!(await eraseMembership(uid)) && !mark.left.includes("member")) mark.left.push("member");
     clearLocalUserData(uid);
     mark = { ...mark, local: true };
@@ -63,6 +67,7 @@ export async function runWithdraw(uid, onStep = () => {}) {
   }
 
   onStep("account");
+  if (!(await eraseRevivedRecords(uid))) return { status: "records", left: mark.left };
   const r = await deleteAccount(uid);
   if (r !== "deleted") return { status: "account", reason: r, left: mark.left };
   clearWithdraw(uid);

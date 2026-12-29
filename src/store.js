@@ -753,6 +753,15 @@ export async function eraseServerRecords(uid) {
   } catch (e) { console.error("eraseServerRecords error:", e); }
   return false;
 }
+// 지운 뒤 다른 기기가 앱을 열면 그 기기의 사본이 서버로 다시 올라온다(store.get·재전송). 계정을 지우기 직전에 한 번 더 비운다.
+// 회원 표시가 이미 없으면 규칙이 그 기기의 쓰기도 이 기기의 읽기도 막으므로 볼 것이 없다.
+export async function eraseRevivedRecords(uid) {
+  try {
+    const snap = await withTimeout(getDoc(doc(db, "members", uid)), 10000);
+    if (!snap.exists() && !fromCache(snap)) return true;
+  } catch { /* 못 읽었으면 아래에서 기록을 직접 본다 */ }
+  return eraseServerRecords(uid);
+}
 // 회원 표시(가입 메일·초대 코드). 지금 규칙은 삭제를 막으므로 보통 false
 export async function eraseMembership(uid) {
   try { await withTimeout(deleteDoc(doc(db, "members", uid)), 10000); return true; } catch { return false; }
