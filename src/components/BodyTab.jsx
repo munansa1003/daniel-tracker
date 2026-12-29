@@ -233,7 +233,10 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
 
 
   const chgSign = (v) => v > 0 ? "+" + v : String(v);
-  const adjustGoal = (key, delta) => { if (onSaveGoals && goals) { const v = Math.round(((goals[key] || 0) + delta) * 10) / 10; if (v > 0) onSaveGoals({ ...goals, [key]: v }); } };
+  // 운영자가 아닌 계정은 목표를 스스로 정할 때까지 비워 둔다. 처음 누르면 지금 잰 값에서 한 칸 움직인다
+  const isGuest = user?.isOwner === false;
+  const goalUnset = (key) => isGuest && !(goals?.[key] > 0);
+  const adjustGoal = (key, delta, start = 0) => { if (onSaveGoals && goals) { const v = Math.round(((goals[key] || start) + delta) * 10) / 10; if (v > 0) onSaveGoals({ ...goals, [key]: v }); } };
 
   const displayHistory = showAllHistory ? bodyLog.slice(-histLimit).reverse() : bodyLog.slice(-3).reverse();
   const moreHistory = showAllHistory ? Math.max(0, bodyLog.length - histLimit) : 0;
@@ -357,7 +360,7 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
         <div style={{ fontSize: UI.fs.md, color: UI.gold, fontWeight: 600 }}>유의미한 변화 감지!</div>
         <div style={{ fontSize: UI.fs.sm, color: UI.sub, marginTop: 4, ...NUM }}>{toastChanges.map(c => `${c.label} ${c.val > 0 ? "+" : ""}${c.val}${c.unit}`).join(", ")} (7일 기준)</div>
       </div>
-      <PillButton tone="gold" size="sm" onClick={() => { if (latest) { fetchCoaching(latest, prev); setShowCoachToast(false); } }}>코칭 받기</PillButton>
+      {!isGuest && <PillButton tone="gold" size="sm" onClick={() => { if (latest) { fetchCoaching(latest, prev); setShowCoachToast(false); } }}>코칭 받기</PillButton>}
       <PillButton tone="ghost" size="sm" onClick={() => setShowCoachToast(false)}>닫기</PillButton>
     </Tile>
   );
@@ -456,6 +459,8 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
         ].map((g, gi) => {
           const cur = latest[g.key] || 0;
           const tgt = goals[g.key] || 0;
+          const unset = goalUnset(g.key);
+          const start = unset ? cur || g.min : 0;
           const pctPos = (v) => Math.min(Math.max(((v - g.min) / (g.max - g.min)) * 100, 2), 98);
           const gap = g.dir === "down" ? Math.round((cur - tgt) * 10) / 10 : Math.round((tgt - cur) * 10) / 10;
           const reached = gap <= 0;
@@ -471,22 +476,22 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
                   <span style={{ fontSize: UI.fs.sm, color: UI.muted }}>{g.unit}</span>
                 </span>
                 <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: UI.fs.sm, color: UI.sub }}>
-                  <IconButton icon="minus" label={`${g.label} 목표 낮추기`} size={36} onClick={() => adjustGoal(g.key, -g.step)} />
-                  <span style={{ textAlign: "center", minWidth: 52, ...NUM }}>목표 <b style={{ color: UI.text, fontWeight: 600 }}>{tgt}</b></span>
-                  <IconButton icon="plus" label={`${g.label} 목표 높이기`} size={36} onClick={() => adjustGoal(g.key, g.step)} />
+                  <IconButton icon="minus" label={`${g.label} 목표 낮추기`} size={36} onClick={() => adjustGoal(g.key, -g.step, start)} />
+                  <span style={{ textAlign: "center", minWidth: 52, ...NUM }}>목표 <b style={{ color: UI.text, fontWeight: 600 }}>{unset ? "—" : tgt}</b></span>
+                  <IconButton icon="plus" label={`${g.label} 목표 높이기`} size={36} onClick={() => adjustGoal(g.key, g.step, start)} />
                 </span>
               </div>
               <div style={{ position: "relative", height: 16, marginTop: 12 }}>
                 <div style={{ display: "flex", gap: 3, height: 16 }}>
                   {g.zones.map((z, zi) => { const wd = z.to - from; from = z.to; return <span key={zi} style={{ flex: wd, borderRadius: 8, background: shades[zi] }} />; })}
                 </div>
-                <span style={{ position: "absolute", top: -4, left: `${pctPos(tgt)}%`, width: 3, height: 24, marginLeft: -1.5, borderRadius: 2, background: UI.text }} />
+                {!unset && <span style={{ position: "absolute", top: -4, left: `${pctPos(tgt)}%`, width: 3, height: 24, marginLeft: -1.5, borderRadius: 2, background: UI.text }} />}
                 <span style={{ position: "absolute", top: -2, left: `${pctPos(cur)}%`, width: 20, height: 20, marginLeft: -10, borderRadius: 10, background: UI.gold, border: `3px solid ${UI.tile}`, boxSizing: "border-box" }} />
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: UI.fs.xs, color: UI.muted, marginTop: 8 }}>
                 <span>{g.zones.map(z => z.label).join(" · ")}</span>
-                <span style={{ color: reached ? UI.gold : UI.sub, fontWeight: 500, ...NUM }}>
-                  {reached ? "✓ 달성!" : `${g.dir === "down" ? "-" : "+"}${gap}${g.unit} 남음`}
+                <span style={{ color: reached && !unset ? UI.gold : UI.sub, fontWeight: 500, ...NUM }}>
+                  {unset ? "목표를 정해 주세요" : reached ? "✓ 달성!" : `${g.dir === "down" ? "-" : "+"}${gap}${g.unit} 남음`}
                 </span>
               </div>
             </div>
@@ -496,8 +501,8 @@ export function BodyTab({ bodyLog, addBody, date, onEditBody, onDeleteBody, user
     </div>
   );
 
-  // AI 코칭
-  const coachCard = latest && (
+  // AI 코칭 — 운영자에게만(요금이 운영자에게 나간다)
+  const coachCard = latest && !isGuest && (
     <div style={{ marginBottom: 24 }}>
       <SectionHeader right={coachDate ? `${coachDate} 기준` : null}>AI 코칭</SectionHeader>
       <Tile padding={20}>

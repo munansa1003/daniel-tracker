@@ -13,7 +13,7 @@ vi.mock("../firebase.js", () => ({ db: {}, auth: {} }));
 vi.mock("../auth.js", () => ({
   watchAuth: (cb) => { cb({ uid: "uid-1", email: "tester@example.com", displayName: "Tester" }); return () => {}; },
   signInWithGoogle: async () => {}, signOutUser: (...a) => { h.calls.push("signOut"); return h.signOut(...a); },
-  isOwnerEmail: () => false, getIdToken: async () => "tok",
+  isOwnerEmail: () => true, getIdToken: async () => "tok",
 }));
 vi.mock("../push.js", () => ({
   pushConfigured: () => false, enablePush: async () => {}, disablePush: async () => { h.calls.push("disablePush"); if (h.onDisable) h.onDisable(); }, syncPushState: async () => {},

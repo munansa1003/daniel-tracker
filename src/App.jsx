@@ -299,7 +299,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [migrateId, setMigrateId] = useState("daniel");
   const [migrateBusy, setMigrateBusy] = useState(false);
   const [migrateMsg, setMigrateMsg] = useState(null);     // { ok, text }
-  const [goals, setGoals] = useState({ weight: 72, fatPct: 15, muscle: 36 });
+  // 72·15·36 은 운영자의 목표다. 다른 계정은 스스로 정할 때까지 비워 둔다(체성분 탭이 "목표를 정해 주세요"를 보여 준다)
+  const [goals, setGoals] = useState(() => (user.isOwner ? { weight: 72, fatPct: 15, muscle: 36 } : {}));
   const [sharedFoods, setSharedFoods] = useState([]);
   const [sharedExercises, setSharedExercises] = useState([]);
   const [aiLoading, setAiLoading] = useState(false);
@@ -1106,6 +1107,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
   const [syncingImports, setSyncingImports] = useState(false); // '지금 확인' 진행 표시(무반응 오인 방지)
   // opts.force: 설정 카드 "지금 확인" — 서버가 인바디 클라우드 스로틀(30분)을 건너뛰고 즉시 당긴다
   const syncImports = useCallback(async (opts) => {
+    if (!user.isOwner) return; // 자동 수신은 운영자 한 사람용 — 다른 계정은 요청도 보내지 않는다
     const force = !!(opts && opts.force === true);
     const uid = myUid;
     if (!uid || getCurrentUserId() !== uid) return; // 계정이 바뀐 뒤의 옛 화면은 새 계정 수신함을 건드리지 않는다
@@ -1218,7 +1220,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
         await fetch("/api/import-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uid, idToken, action: "ack", keys: [], routeKeys }) });
       } catch { /* ack 실패 → 다음 pull에서 멱등 재처리 */ }
     }
-  }, [monthWeight, mode]);
+  }, [monthWeight, mode, user.isOwner]);
   useEffect(() => { syncImportsRef.current = syncImports; }, [syncImports]);
 
   // 적응형 핸들러 (전부 비파괴적·되돌리기 가능)
@@ -1592,7 +1594,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               </div>
               <div style={{ fontSize: 12, color: UI.muted, marginTop: 8, padding: "0 4px", ...NUM }}>보정 섭취 {dn.adj.toLocaleString()} / 목표 {dn.t.toLocaleString()} · {dn.status}</div>
               <button type="button" onClick={() => openFood(nowHour())} style={{ ...FIELD, height: 52, borderRadius: 26, background: UI.tile, color: UI.sub, display: "flex", alignItems: "center", gap: 12, marginTop: 20, cursor: "pointer", textAlign: "left" }}>
-                <Icon name="search" />음식 검색 · 사진 · 직접 입력
+                <Icon name="search" />{user.isOwner ? "음식 검색 · 사진 · 직접 입력" : "음식 검색 · 직접 입력"}
               </button>
             </div>
           );
@@ -1693,9 +1695,10 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                 {/* 검색 + 카메라 */}
                 <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
                   <input type="text" placeholder="음식 검색... (예: 앤티앤스 프레즐 1개)" aria-label="음식 검색" value={search} onChange={e => { setSearch(e.target.value); setAiResult(null); setAiError(""); }} style={{ ...FIELD, flex: 1 }} />
-                  <IconButton icon="camera" label="사진으로 넣기" tone="solid" size={48} onClick={() => document.getElementById("photoInput").click()} />
+                  {/* AI 분석(글·사진)은 운영자에게만 — 요금이 운영자에게 나간다 */}
+                  {user.isOwner && <IconButton icon="camera" label="사진으로 넣기" tone="solid" size={48} onClick={() => document.getElementById("photoInput").click()} />}
                 </div>
-                {aiQueryHint(search) && <div role="status" data-ai-hint="food" style={{ fontSize: 12, color: UI.warn, marginTop: 6 }}>{aiQueryHint(search)}</div>}
+                {user.isOwner && aiQueryHint(search) && <div role="status" data-ai-hint="food" style={{ fontSize: 12, color: UI.warn, marginTop: 6 }}>{aiQueryHint(search)}</div>}
 
                 {/* 사진 분석 모드 */}
                 {photoMode && (
@@ -1783,15 +1786,15 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                   {/* 3단계: AI 분석 */}
                   {search.trim() && filteredFoods.length === 0 && filteredShared.length === 0 && !aiResult && (
                     <div style={{ textAlign: "center", padding: "16px 0 0" }}>
-                      <div style={{ fontSize: 13, color: UI.muted, marginBottom: 12 }}>DB에서 찾을 수 없습니다</div>
-                      <PillButton tone="soft" onClick={() => analyzeFood(search.trim())} disabled={aiLoading} style={{ width: "100%", color: aiLoading ? UI.muted : UI.gold, cursor: aiLoading ? "wait" : "pointer" }}>
+                      <div style={{ fontSize: 13, color: UI.muted, marginBottom: 12 }}>{user.isOwner ? "DB에서 찾을 수 없습니다" : "목록에 없으면 직접 추가해 주세요"}</div>
+                      {user.isOwner && <PillButton tone="soft" onClick={() => analyzeFood(search.trim())} disabled={aiLoading} style={{ width: "100%", color: aiLoading ? UI.muted : UI.gold, cursor: aiLoading ? "wait" : "pointer" }}>
                         {aiLoading ? "AI 분석 중..." : `"${search.trim()}" AI 분석`}
-                      </PillButton>
+                      </PillButton>}
                       {aiError && <div style={{ fontSize: 12, color: UI.warn, marginTop: 8 }}>{aiError}</div>}
                     </div>
                   )}
                   {/* 검색 결과가 있어도 원하는 게 없으면 AI 분석 */}
-                  {search.trim() && (filteredFoods.length > 0 || filteredShared.length > 0) && !aiResult && (
+                  {user.isOwner && search.trim() && (filteredFoods.length > 0 || filteredShared.length > 0) && !aiResult && (
                     <PillButton tone="soft" onClick={() => analyzeFood(search.trim())} disabled={aiLoading} style={{ width: "100%", marginTop: 12, color: UI.gold, cursor: aiLoading ? "wait" : "pointer" }}>
                       {aiLoading ? "분석 중..." : "원하는 음식이 없나요? AI 분석"}
                     </PillButton>
@@ -1889,7 +1892,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                   <PillButton tone="soft" onClick={() => setExHour(nowHour())} style={{ color: UI.sub }}>지금</PillButton>
                 </div>
                 <input type="text" placeholder="운동 검색..." aria-label="운동 검색" value={exSearch} onChange={e => setExSearch(e.target.value)} style={{ ...FIELD, marginTop: 12 }} />
-                {aiQueryHint(exSearch) && <div role="status" data-ai-hint="exercise" style={{ fontSize: 12, color: UI.warn, marginTop: 6 }}>{aiQueryHint(exSearch)}</div>}
+                {user.isOwner && aiQueryHint(exSearch) && <div role="status" data-ai-hint="exercise" style={{ fontSize: 12, color: UI.warn, marginTop: 6 }}>{aiQueryHint(exSearch)}</div>}
 
                 {filteredEx.length > 0 && (<>
                   {srcLabel("#5a9e6f", `내 DB (${filteredEx.length})`)}
@@ -1901,14 +1904,14 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
                 </>)}
                 {exSearch.trim() && filteredEx.length === 0 && filteredSharedEx.length === 0 && !aiExResults && (
                   <div style={{ textAlign: "center", padding: "16px 0 0" }}>
-                    <div style={{ fontSize: 13, color: UI.muted, marginBottom: 12 }}>DB에서 찾을 수 없습니다</div>
-                    <PillButton tone="soft" onClick={() => analyzeExercise(exSearch.trim())} disabled={aiExLoading} style={{ width: "100%", color: aiExLoading ? UI.muted : UI.gold, cursor: aiExLoading ? "wait" : "pointer" }}>
+                    <div style={{ fontSize: 13, color: UI.muted, marginBottom: 12 }}>{user.isOwner ? "DB에서 찾을 수 없습니다" : "목록에 없으면 직접 추가해 주세요"}</div>
+                    {user.isOwner && <PillButton tone="soft" onClick={() => analyzeExercise(exSearch.trim())} disabled={aiExLoading} style={{ width: "100%", color: aiExLoading ? UI.muted : UI.gold, cursor: aiExLoading ? "wait" : "pointer" }}>
                       {aiExLoading ? "AI 분석 중..." : `"${exSearch.trim()}" AI 분석`}
-                    </PillButton>
+                    </PillButton>}
                     {aiExError && <div style={{ fontSize: 12, color: UI.warn, marginTop: 8 }}>{aiExError}</div>}
                   </div>
                 )}
-                {exSearch.trim() && (filteredEx.length > 0 || filteredSharedEx.length > 0) && !aiExResults && (
+                {user.isOwner && exSearch.trim() && (filteredEx.length > 0 || filteredSharedEx.length > 0) && !aiExResults && (
                   <PillButton tone="soft" onClick={() => analyzeExercise(exSearch.trim())} disabled={aiExLoading} style={{ width: "100%", marginTop: 12, color: UI.gold, cursor: aiExLoading ? "wait" : "pointer" }}>
                     {aiExLoading ? "분석 중..." : "원하는 운동이 없나요? AI 분석"}
                   </PillButton>
@@ -1971,8 +1974,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
 
       {/* 사진 입력 — 시트가 닫혀 있어도 분석 결과를 받을 수 있게 늘 붙여 둔다 */}
       {/* capture 를 빼서 카메라·앨범 중 고를 수 있게(코드 검수 #17 — 예전에는 카메라로만 열릴 수 있었다) */}
-      <input type="file" accept="image/*" id="photoInput" style={{ display: "none" }}
-        onChange={e => { if (e.target.files[0]) { analyzePhoto(e.target.files[0]); e.target.value = ""; } }} />
+      {user.isOwner && <input type="file" accept="image/*" id="photoInput" style={{ display: "none" }}
+        onChange={e => { if (e.target.files[0]) { analyzePhoto(e.target.files[0]); e.target.value = ""; } }} />}
 
       {/* Modals */}
       <ErrorBoundary name="새 음식 추가" open={showAddFood} onClose={() => setShowAddFood(false)} render={() => (
@@ -2025,7 +2028,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
           return (<>
             <div style={{ fontSize: 11, color: "#857f73", marginBottom: 10 }}>목표 모드 — 칼로리·매크로 계산 방식</div>
             {opt("cut", mode === "cut", "감량 모드", TC, friend ? `하루 소모보다 ${FRIEND_DEFICIT}kcal 적게 · 운동 50% 반영` : "기초적자 −175 · 운동 50% 반영", friend ? "기초대사량 아래로는 내려가지 않아요" : "평균 적자 ~400/일 · 주 약 0.37kg 감량")}
-            {opt("maintain", mode === "maintain", "유지 모드", TM, "적자 0 · 운동 100% 반영", "에너지 균형 · 체중·근육 유지 (체지방 목표 도달 후)")}
+            {opt("maintain", mode === "maintain", "유지 모드", TM, "적자 0 · 운동 100% 반영", user.isOwner ? "에너지 균형 · 체중·근육 유지 (체지방 목표 도달 후)" : "에너지 균형 · 체중을 유지하고 싶을 때")}
             <div style={{ background: "#2e2b27", borderRadius: 10, padding: 12, marginTop: 4 }}>
               <div style={{ fontSize: 11, color: "#b0a99b", lineHeight: 1.6 }}>
                 <b style={{ color: "#efe9de" }}>차이는 딱 두 가지</b><br/>
@@ -2209,14 +2212,14 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               <span style={{ fontSize: 11, color: "#857f73" }}>→</span>
             </div>
             {/* 자동 유입분 기간 일괄 삭제 (감사 R-19) — 미리보기 → 안전본 → 확인 → 삭제 */}
-            <div {...pressable(() => setBulkRange(bulkRange ? null : { start: shiftDays(today(), -13), end: today() }))}
+            {user.isOwner && <div {...pressable(() => setBulkRange(bulkRange ? null : { start: shiftDays(today(), -13), end: today() }))}
               style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderTop: "0.5px solid rgba(255,255,255,0.04)", cursor: "pointer" }}>
               <div>
                 <div style={{ fontSize: 12, color: "#efe9de" }}>자동 수신분 일괄 삭제</div>
                 <div style={{ fontSize: 10, color: "#857f73", marginTop: 2 }}>기간을 골라 ⌚·인바디 자동 수신분만 제거 (손입력은 유지)</div>
               </div>
               <span style={{ fontSize: 11, color: "#857f73" }}>{bulkRange ? "▲" : "→"}</span>
-            </div>
+            </div>}
             {bulkRange && (
               <div style={{ padding: "0 12px 12px", borderTop: "0.5px solid rgba(255,255,255,0.04)" }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10 }}>
@@ -2244,7 +2247,8 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               </div>
             )}
           </div>
-          {/* 자동 가져오기(워치 → 검문소 → 사서함) 관측 카드 — 컷오버·최근 수신 5건 */}
+          {/* 자동 가져오기(워치 → 검문소 → 사서함) 관측 카드 — 컷오버·최근 수신 5건. 서버가 1인용이라 운영자에게만 */}
+          {user.isOwner && (<>
           <div style={{ fontSize: 11, color: "#857f73", margin: "14px 0 8px" }}>자동 가져오기 (애플워치)</div>
           <div style={{ background: "#2e2b27", borderRadius: 10 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderBottom: "0.5px solid rgba(255,255,255,0.04)" }}>
@@ -2315,6 +2319,7 @@ function MainApp({ user, profile, onProfileRestore, onLogout }) {
               <div style={{ padding: "8px 12px", fontSize: 10, color: "#857f73" }}>아직 수신 기록이 없어요</div>
             )}
           </div>
+          </>)}
         </>)}
 
         {/* 탭 4: 알림 */}
