@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { keepLocalWritten } from "./resyncLocal.js";
-import rootStore, { getCurrentUserId, setUserId, logout, getMembership, joinWithInvite, getMigratedMark, getSharedFoods, addSharedFood, getSharedExercises, addSharedExercise } from "./store.js";
+import rootStore, { getCurrentUserId, setUserId, logout, getMembership, joinWithInvite, getSharedFoods, addSharedFood, getSharedExercises, addSharedExercise } from "./store.js";
 import { copyKey, removeCopied, buildBodyEntry, rolloverDate, asManualCopy, indexOfItem } from "./recordSafety.js";
 import { addTombstone, getTombstoneIds } from "./syncQueue.js";
 import { watchAuth, signInWithGoogle, signOutUser, isOwnerEmail, getIdToken } from "./auth.js";
@@ -334,11 +334,6 @@ function MainApp({ user, profile, onProfileRestore, onLogout, onWithdraw }) {
   const [dateCopyType, setDateCopyType] = useState(null); // null | "diet" | "exercise"
   const [dateCopySrc, setDateCopySrc] = useState(null);   // 복사 소스 날짜
   const [copyUndo, setCopyUndo] = useState(null);         // { kind, date, keys, text } — 되돌리기 스낵바
-  // 레거시(프로필 선택 시절) 데이터 가져오기 — 운영자 전용 (경로 B 전환 후 1회성)
-  const [showMigrate, setShowMigrate] = useState(false);
-  const [migrateId, setMigrateId] = useState("daniel");
-  const [migrateBusy, setMigrateBusy] = useState(false);
-  const [migrateMsg, setMigrateMsg] = useState(null);     // { ok, text }
   // 72·15·36 은 운영자의 목표다. 다른 계정은 스스로 정할 때까지 비워 둔다(체성분 탭이 "목표를 정해 주세요"를 보여 준다)
   const [goals, setGoals] = useState(() => (user.isOwner ? { weight: 72, fatPct: 15, muscle: 36 } : {}));
   const [sharedFoods, setSharedFoods] = useState([]);
@@ -645,25 +640,6 @@ function MainApp({ user, profile, onProfileRestore, onLogout, onWithdraw }) {
   const saveGoals = async (newGoals) => {
     setGoals(newGoals);
     await store.set("goals", newGoals);
-  };
-
-  // 레거시 uid → 현재 Auth uid 데이터 복사. 완료 후 새로고침으로 전체 재동기화.
-  const runMigrate = async () => {
-    const oldUid = migrateId.trim();
-    if (!oldUid || migrateBusy) return;
-    setMigrateBusy(true); setMigrateMsg(null);
-    try {
-      const r = await store.migrateFrom(oldUid);
-      if (!r.copied && !r.photos && !r.local) {
-        setMigrateMsg({ ok: false, text: `"${oldUid}"에서 가져올 데이터가 없어요. ID를 확인해주세요.` });
-      } else {
-        setMigrateMsg({ ok: true, text: `완료 — 문서 ${r.copied}개${r.photos ? `, 사진 ${r.photos}장` : ""}${r.local ? `, 미동기화 ${r.local}건 승계` : ""}. 새로고침합니다...` });
-        setTimeout(() => window.location.reload(), 1500);
-      }
-    } catch (e) {
-      setMigrateMsg({ ok: false, text: e?.code === "permission-denied" ? "권한이 없어요 — firestore.rules의 운영자 이메일을 확인하세요." : `가져오기 실패: ${e?.message || "오류"}` });
-    }
-    setMigrateBusy(false);
   };
 
   // 어제 기록 복사 (개별) — 식단/운동만 추가, 시간은 현재 선택 시간 사용
@@ -1556,7 +1532,6 @@ function MainApp({ user, profile, onProfileRestore, onLogout, onWithdraw }) {
                   { k: "manage", icon: "gear", label: "설정 / 데이터", on: () => setShowManage(true) },
                   { k: "health", emoji: "🩹", label: "컨디션 기록", on: () => setShowHealth(true) },
                   { k: "csv", icon: "backup", label: "CSV 내보내기", on: () => doBackup() },
-                  ...(user.isOwner ? [{ k: "migrate", icon: "import", label: "기존 데이터 가져오기", on: () => setShowMigrate(true) }] : []),
                   { k: "logout", icon: "logout", label: "로그아웃", on: () => onLogout(), warn: true },
                 ].map((it) => (
                   <button key={it.k} type="button" role="menuitem" onClick={() => { it.on(); setShowHeaderMenu(false); }}
@@ -2429,30 +2404,6 @@ function MainApp({ user, profile, onProfileRestore, onLogout, onWithdraw }) {
         date={date} todayStr={today()} meals={meals} exercises={exercises} exOnly={shareExOnly}
         mine={nudges} onSaveMine={(list) => saveGoals({ ...goals, nudges: list })}
         onCardOut={() => { if (date === today()) closeShareBand(); }} />
-      )} />
-
-      {/* 레거시 데이터 가져오기 (운영자 전용) — 프로필 선택 시절 uid의 데이터를 Auth uid로 병합 복사 */}
-      <ErrorBoundary name="기존 데이터 가져오기" open={showMigrate} onClose={() => { setShowMigrate(false); setMigrateMsg(null); }} render={() => (
-      <Modal open={showMigrate} onClose={() => { setShowMigrate(false); setMigrateMsg(null); }} title="기존 데이터 가져오기">
-        <div style={{ fontSize: 12, color: "#857f73", lineHeight: 1.7, marginBottom: 12 }}>
-          프로필 선택 방식(구버전)에서 쓰던 ID의 데이터를 현재 계정으로 가져와요.<br />
-          기록(일별·체성분·DB)은 <b style={{ color: "#b0a99b" }}>합쳐지고</b>, 설정(목표·모드·알림)은 가져온 값이 우선돼요.
-        </div>
-        {getMigratedMark() && (
-          <div style={{ fontSize: 11, color: "#d4af37", lineHeight: 1.6, marginBottom: 10, background: "rgba(212,175,55,0.08)", border: "1px solid rgba(212,175,55,0.2)", borderRadius: 8, padding: "8px 10px" }}>
-            이미 {String(getMigratedMark().at || "").slice(0, 10)}에 가져왔어요. 다시 실행하면 그 후 바꾼 설정(목표·모드·알림)이 이전 값으로 돌아갈 수 있어요.
-          </div>
-        )}
-        <div style={{ fontSize: 12, color: "#857f73", marginBottom: 4 }}>이전 프로필 ID</div>
-        <input value={migrateId} onChange={e => { setMigrateId(e.target.value); setMigrateMsg(null); }}
-          placeholder="예: daniel"
-          style={{ width: "100%", padding: 12, background: "#2e2b27", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "#efe9de", fontSize: 15, boxSizing: "border-box", marginBottom: 8 }} />
-        {migrateMsg && <div style={{ fontSize: 12, color: migrateMsg.ok ? "#d4af37" : "#e5484d", marginBottom: 8, lineHeight: 1.6 }}>{migrateMsg.text}</div>}
-        <button onClick={runMigrate} disabled={migrateBusy || !migrateId.trim()}
-          style={{ width: "100%", padding: 13, background: migrateBusy ? "#2e2b27" : "#d4af37", border: "none", borderRadius: 12, color: migrateBusy ? "#857f73" : "#161513", fontSize: 14, fontWeight: 600, cursor: migrateBusy ? "wait" : "pointer" }}>
-          {migrateBusy ? "가져오는 중... (닫지 마세요)" : "가져오기 시작"}
-        </button>
-      </Modal>
       )} />
 
       {/* 되돌리기 스낵바 (컨셉 4) — 모달 위에도 보이도록 높은 z-index */}

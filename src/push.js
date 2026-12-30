@@ -85,8 +85,9 @@ export async function syncPushState({ state, reminders }) {
 // serviceWorker.ready 가 영원히 안 끝나서 로그아웃 버튼이 멈췄다. 기다림에 끝을 둔다(swReady).
 // expectedUid(로그아웃이 넘김): 기다리는 사이 다른 계정으로 바뀌었으면 그 계정의 구독을 끄지 않는다
 // (#135 재검수 3차 12 — 서비스워커를 최대 4초 기다리는 사이 계정이 바뀌면 새 계정 알림이 꺼졌다)
+// purge(탈퇴만): 알림 상태 값(마지막 기록 날짜·지난주 요약 등)도 지운다. 알림만 끈 사람의 것은 남겨 다시 켤 때 잇는다
 // 반환: 서버에서도 지웠으면 true(탈퇴가 "못 지운 것"을 알릴 때 본다)
-export async function disablePush(expectedUid) {
+export async function disablePush(expectedUid, { purge = false } = {}) {
   const uid = getCurrentUserId();
   const switched = () => expectedUid !== undefined && getCurrentUserId() !== expectedUid;
   if (switched()) return false;
@@ -97,6 +98,6 @@ export async function disablePush(expectedUid) {
     const sub = await reg.pushManager.getSubscription();
     if (sub && !switched()) await sub.unsubscribe();
   } catch { /* 무시 */ }
-  if (uid && !switched()) { try { const r = await post({ uid, enabled: false }); return !!(r && r.ok); } catch { /* 무시 */ } }
+  if (uid && !switched()) { try { const r = await post({ uid, enabled: false, ...(purge ? { purge: true } : {}) }); return !!(r && r.ok); } catch { /* 무시 */ } }
   return false;
 }

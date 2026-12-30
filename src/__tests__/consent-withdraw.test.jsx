@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // 친구의 동의·안내·탈퇴(4걸음 d). 진짜 App·store·auth·push·shareLink 와 진짜 서버 함수(push-sync·share-revoke)를 잇고,
-// Firestore·Firebase Auth·서버 저장소(KV)만 흉내 낸다. 가짜 Firestore 는 지금 규칙대로 거절한다(회원 표시 삭제 금지 등).
+// Firestore·Firebase Auth·서버 저장소(KV)만 흉내 낸다. 가짜 Firestore 는 규칙대로 거절한다 — memberDelete 가 새 규칙(4걸음 e) 게시 전/후.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -9,6 +9,8 @@ const s = vi.hoisted(() => ({
   docs: new Map(), kv: new Map(), uids: new Set(), auth: { currentUser: null }, fire: null, log: [],
   memberDelete: false,  // true = 규칙 정리(4e) 뒤
   netDown: false, failDelete: null, needLogin: 0, popup: null, kvDown: false,
+  cached: false,        // true = 읽기가 기기 캐시로만 답한다
+  stuck: false, unsent: new Set(), // stuck = 지우기 요청이 서버에 못 가고 밀린다(읽기는 된다)
 }));
 const denied = (what) => Object.assign(new Error("permission-denied " + what), { code: "permission-denied" });
 vi.mock("../firebase.js", () => ({ db: {}, auth: s.auth }));
@@ -20,17 +22,23 @@ vi.mock("firebase/firestore", () => {
     if (path.startsWith("users/_shared/")) { if (op !== "read") throw denied(path); return; }
     if (!uid || !path.startsWith(`users/${uid}/data`) || !s.docs.has("members/" + uid)) throw denied(path);
   };
+  // 진짜 SDK 처럼: 지우기가 밀려 있으면 그 문서를 뺀 채 "서버의 답, 밀린 쓰기 없음"이라고 돌려준다(에뮬레이터로 확인)
+  const has = (path) => !s.cached && s.docs.has(path) && !s.unsent.has(path);
+  const metadata = () => ({ fromCache: s.cached, hasPendingWrites: false });
+  const getDoc = async (path) => { guard(path, "read"); return { exists: () => has(path), data: () => JSON.parse(s.docs.get(path)), metadata: metadata() }; };
+  // 바로 아래 문서만 준다 — 사진(photos/items)은 따로 읽어야 나온다
+  const getDocs = async (path) => {
+    guard(path, "read"); s.log.push("read " + path);
+    const docs = [...s.docs.keys()].filter((k) => has(k) && k.startsWith(path + "/") && !k.slice(path.length + 1).includes("/")).map((k) => ({ id: k.slice(path.length + 1), data: () => JSON.parse(s.docs.get(k)) }));
+    return { docs, forEach: (fn) => docs.forEach(fn), empty: !docs.length, size: docs.length, metadata: metadata() };
+  };
+  const serverOnly = (read) => async (path) => { if (s.cached) throw new Error("unavailable"); return read(path); };
   return {
+    getDoc, getDocs, getDocFromServer: serverOnly(getDoc), getDocsFromServer: serverOnly(getDocs),
+    waitForPendingWrites: () => (s.unsent.size ? new Promise(() => {}) : Promise.resolve()),
     doc: (_db, ...p) => p.join("/"), collection: (_db, ...p) => p.join("/"),
-    getDoc: async (path) => { guard(path, "read"); return { exists: () => s.docs.has(path), data: () => JSON.parse(s.docs.get(path)) }; },
     setDoc: async (path, v) => { guard(path, "write"); s.docs.set(path, JSON.stringify(v)); s.log.push("set " + path); },
-    deleteDoc: async (path) => { guard(path, "delete"); if (s.failDelete?.(path)) throw new Error("unavailable"); s.docs.delete(path); s.log.push("del " + path); },
-    // 진짜처럼 바로 아래 문서만 준다 — 사진(photos/items)은 따로 읽어야 나온다
-    getDocs: async (path) => {
-      guard(path, "read");
-      const docs = [...s.docs.keys()].filter((k) => k.startsWith(path + "/") && !k.slice(path.length + 1).includes("/")).map((k) => ({ id: k.slice(path.length + 1), data: () => JSON.parse(s.docs.get(k)) }));
-      return { docs, forEach: (fn) => docs.forEach(fn), empty: !docs.length, size: docs.length };
-    },
+    deleteDoc: async (path) => { guard(path, "delete"); if (s.failDelete?.(path)) throw new Error("unavailable"); if (s.stuck) { s.unsent.add(path); return new Promise(() => {}); } s.docs.delete(path); s.log.push("del " + path); },
   };
 });
 vi.mock("firebase/auth", () => ({
@@ -60,7 +68,7 @@ vi.mock("../../api/_lib/kv.js", () => ({
 vi.mock("../../api/_lib/security.js", async (orig) => ({ ...(await orig()), checkOrigin: () => true, rateLimit: async () => true }));
 
 import App from "../App.jsx";
-import store, { saveProgressPhoto, logout, clearLocalUserData, eraseServerRecords, _resetStoreMemoryForTests } from "../store.js";
+import store, { saveProgressPhoto, logout, clearLocalUserData, eraseServerRecords, eraseRevivedRecords, _resetStoreMemoryForTests } from "../store.js";
 import { OWNER_EMAIL } from "../auth.js";
 import { CONSENT_CHECKS, CONSENT_BRIEF, PRIVACY_NOTICE, CONSENT_VERSION, needsConsent } from "../consentText.js";
 import { readWithdraw } from "../withdraw.js";
@@ -101,7 +109,8 @@ const open = async (u) => {
 
 beforeEach(() => {
   localStorage.clear(); s.docs.clear(); s.kv.clear(); s.uids.clear(); s.log.length = 0;
-  Object.assign(s, { memberDelete: false, netDown: false, failDelete: null, needLogin: 0, popup: null, kvDown: false });
+  Object.assign(s, { memberDelete: false, netDown: false, failDelete: null, needLogin: 0, popup: null, kvDown: false, cached: false, stuck: false });
+  s.unsent.clear();
   s.auth.currentUser = null; _resetStoreMemoryForTests(); logout();
   s.docs.set("members/friend", JSON.stringify({ code: "x", email: "friend@example.com" }));
   s.docs.set("members/other", JSON.stringify({ code: "y", email: "other@example.com" }));
@@ -217,14 +226,14 @@ const fill = () => {
   for (let i = 0; i < 45; i++) put("friend", "day:2026-10-" + String(i).padStart(2, "0"), { meals: [], exercises: [] });
   for (const id of ["p1", "p2"]) s.docs.set("users/friend/data/photos/items/" + id, JSON.stringify({ date: today(), img: "x" }));
   put("other", "profile", { ...PROFILE, name: "옆사람" }); s.docs.set("users/other/data/photos/items/q", "{}");
-  s.kv.set("push:sub:friend", "{}"); s.uids.add("friend"); s.kv.set("push:sub:other", "{}"); s.uids.add("other");
+  for (const u of ["friend", "other"]) { s.kv.set("push:sub:" + u, "{}"); s.kv.set("push:state:" + u, '{"lastRecordDate":"2026-12-01"}'); s.uids.add(u); }
   s.kv.set("share:" + TOKEN, JSON.stringify({ uid: "friend", pkg: "글" }));
 };
 const startWithdraw = async () => {
   await press("메뉴"); await press("설정 / 데이터"); await press("탈퇴하기");
   await type("#withdraw-word", " 탈퇴 "); await press("모두 지우고 탈퇴");
 };
-const untouched = () => { expect(records("other")).toHaveLength(2); expect(s.kv.has("push:sub:other")).toBe(true); expect(s.docs.has("members/other")).toBe(true); };
+const untouched = () => { expect(records("other")).toHaveLength(2); expect(s.kv.has("push:sub:other")).toBe(true); expect(s.kv.has("push:state:other")).toBe(true); expect(s.docs.has("members/other")).toBe(true); };
 
 describe("설정의 안내와 탈퇴 창", () => {
   it("안내를 다시 볼 수 있고, '탈퇴'라고 적기 전에는 지우기가 켜지지 않는다. 내려받기는 지금 백업과 같다", async () => {
@@ -247,18 +256,18 @@ describe("설정의 안내와 탈퇴 창", () => {
 });
 
 describe("탈퇴", () => {
-  it("차례대로 모두 지운다. 회원 표시는 규칙이 막아 남고, 끝 화면이 운영자가 지운다고 알린다", async () => {
+  it("새 규칙 게시 전: 차례대로 모두 지운다. 회원 표시는 규칙이 막아 남고, 끝 화면이 운영자가 지운다고 알린다", async () => {
     fill(); await open(user("friend"));
     s.log.length = 0;
     await startWithdraw();
     expect(records("friend")).toEqual([]);
-    expect(s.kv.has("push:sub:friend")).toBe(false); expect(s.uids.has("friend")).toBe(false);
+    expect(s.kv.has("push:sub:friend")).toBe(false); expect(s.kv.has("push:state:friend")).toBe(false); expect(s.uids.has("friend")).toBe(false);
     expect(JSON.parse(s.kv.get("share:" + TOKEN))).toMatchObject({ revoked: true });
     expect(phone("friend")).toEqual([]);
     expect(localStorage.getItem("dt_currentUser")).toBeNull();
     expect(text()).toContain("탈퇴가 끝났어요"); expect(text()).toContain("로그인 계정도 지웠어요");
-    expect(text()).toContain("회원 표시(가입한 메일 주소와 초대 코드)는 운영자가 지웁니다");
-    expect(text()).not.toContain("알림 주소는 못"); expect(text()).not.toContain("공유 링크는 못");
+    expect(text()).toContain("회원 표시(가입한 메일 주소와 초대 코드)는 못 지웠어요. 운영자가 지웁니다");
+    expect(text()).not.toContain("알림용 기록은 못"); expect(text()).not.toContain("공유 링크는 못");
     const at = (x) => s.log.findIndex((l) => l.startsWith(x));
     expect(at("/api/push-sync")).toBeLessThan(at("/api/share-revoke"));
     expect(at("/api/share-revoke")).toBeLessThan(at("del users/friend"));
@@ -268,16 +277,19 @@ describe("탈퇴", () => {
     expect(text()).toContain("Google로 계속하기");
   });
 
-  it("규칙 정리 뒤에는 회원 표시도 지우고, 남은 것이 없다고 끝낸다", async () => {
-    fill(); s.memberDelete = true; await open(user("friend")); await startWithdraw();
-    expect(s.docs.has("members/friend")).toBe(false);
+  it("새 규칙 게시 뒤: 기록 다음에 회원 표시도 지우고, 그 뒤로는 기록을 읽으러 가지 않고, 남은 것이 없다고 끝낸다", async () => {
+    fill(); s.memberDelete = true; await open(user("friend")); s.log.length = 0; await startWithdraw();
+    expect(s.docs.has("members/friend")).toBe(false); expect(records("friend")).toEqual([]);
+    const at = s.log.indexOf("del members/friend");
+    expect(s.log.slice(0, at).at(-1)).toMatch(/^read users\/friend/); // 빈 것을 본 바로 다음에
+    expect(s.log.slice(at + 1)).toEqual(["deleteUser friend"]);
     expect(text()).toContain("탈퇴가 끝났어요"); expect(text()).not.toContain("운영자가 지웁니다");
     untouched();
   });
 
   it("알림 주소와 공유 링크를 못 지워도 끝까지 가고 알린다", async () => {
     fill(); await open(user("friend")); s.kvDown = true; await startWithdraw();
-    expect(text()).toContain("알림 주소는 못 지웠어요"); expect(text()).toContain("AI 공유 링크는 못 지웠어요");
+    expect(text()).toContain("알림 주소와 알림용 기록은 못 지웠어요"); expect(text()).toContain("AI 공유 링크는 못 지웠어요");
     expect(records("friend")).toEqual([]);
   });
 
@@ -342,6 +354,41 @@ describe("탈퇴", () => {
   });
 });
 
+// "다 지웠다"는 서버가 직접 준 답으로만 본다(감사 #146 U1)
+describe("서버의 답만 믿는다", () => {
+  // 기다림의 끝(10초·20초·60초)을 앞당긴다
+  const hurry = () => { const real = globalThis.setTimeout; vi.spyOn(globalThis, "setTimeout").mockImplementation((f, ms, ...a) => real(f, ms >= 1000 ? 5 : ms, ...a)); };
+  const wait = async () => { for (let i = 0; i < 6; i++) { await act(async () => { await new Promise((r) => setTimeout(r, 20)); }); } };
+  const arrive = () => { s.stuck = false; for (const p of s.unsent) s.docs.delete(p); s.unsent.clear(); };
+
+  it("지우기 요청이 밀려 있으면, 다시 시도해도 끝났다고 하지 않고 계정도 지우지 않는다. 서버에 닿은 뒤에야 끝난다", async () => {
+    fill(); await open(user("friend")); hurry();
+    s.stuck = true; await startWithdraw(); await wait();
+    expect(text()).toContain("다 지우지 못했어요");
+    for (const k of records("friend")) s.unsent.add(k); // 모든 지우기가 밀려, 읽으면 빈 목록으로 보인다
+    await press("다시 시도"); await wait();
+    expect(text()).toContain("다 지우지 못했어요"); expect(records("friend").length).toBeGreaterThan(40);
+    expect(s.log.some((l) => l.startsWith("deleteUser"))).toBe(false); expect(localStorage.getItem("dt_friend_bodylog")).not.toBeNull();
+    arrive(); await press("다시 시도"); await wait();
+    expect(text()).toContain("탈퇴가 끝났어요"); expect(records("friend")).toEqual([]);
+  });
+
+  it("회원 표시 지우기가 밀려 있으면 '이미 없다'고 보지 않는다", async () => {
+    fill(); await open(user("friend")); hurry();
+    s.unsent.add("members/friend");
+    expect(await eraseRevivedRecords("friend")).toBe(false);
+    expect(records("friend").length).toBeGreaterThan(40);
+  });
+
+  it("기기 캐시의 빈 답은 '다 지움'도 '회원 표시 없음'도 아니다", async () => {
+    fill(); await open(user("friend")); s.cached = true;
+    expect(await eraseServerRecords("friend")).toBe(false);
+    expect(await eraseRevivedRecords("friend")).toBe(false);
+    await startWithdraw();
+    expect(text()).toContain("아직 지운 것은 없어요"); expect(readWithdraw("friend")).toBeNull();
+  });
+});
+
 // 다른 기기가 앱을 열면 그 기기의 사본이 서버로 다시 올라온다(감사 #146 F1) — 회원 표시가 남아 규칙이 받아 준다
 describe("다른 기기가 되살린 기록", () => {
   const revive = () => { put("friend", "profile", PROFILE); put("friend", "bodylog", [{ date: today(), weight: 55 }]); s.docs.set("users/friend/data/photos/items/p9", "{}"); };
@@ -351,6 +398,18 @@ describe("다른 기기가 되살린 기록", () => {
     for (const k of records("friend")) s.docs.delete(k);
     await open(user("friend"));
     expect(records("friend")).toContain("users/friend/data/profile");
+  });
+
+  it("새 규칙 게시 뒤: 탈퇴가 끝나면 다른 기기의 쓰기를 규칙이 거절해 아무것도 되살아나지 않는다", async () => {
+    fill(); s.memberDelete = true; await open(user("friend"));
+    const copy = Object.entries({ ...localStorage }); // 다른 기기에 남은 사본
+    await startWithdraw(); expect(text()).toContain("탈퇴가 끝났어요");
+    for (const [k, v] of copy) localStorage.setItem(k, v);
+    localStorage.setItem("dt_pendingSync_friend", '["bodylog"]');
+    await open(user("friend"));
+    expect(btn("메뉴")).toBeUndefined(); // 초대 코드 화면
+    await store.set("bodylog", [{ date: today(), weight: 55 }]); await store.flushPendingSync(); await store.get("profile");
+    expect(records("friend")).toEqual([]);
   });
 
   it("계정만 남긴 뒤 되살아난 기록은 '계정 지우기' 때 다시 지우고 나서 계정을 지운다", async () => {

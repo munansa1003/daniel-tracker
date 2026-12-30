@@ -1,8 +1,9 @@
 // 탈퇴 — 지우는 차례(4걸음 d). 화면은 components/WithdrawScreen.jsx, 운영자에게는 들어오는 길이 없다.
 //
-//   ① 알림 주소 → ② 공유 링크 → ③ 서버 기록 → ④ 회원 표시 → ⑤ 이 기기의 사본 → ⑥ 로그인 계정
+//   ① 알림 주소·상태 → ② 공유 링크 → ③ 서버 기록 → ④ 회원 표시 → ⑤ 이 기기의 사본 → ⑥ 로그인 계정
 //
 // ③이 끝나기 전에는 ⑤·⑥을 하지 않는다 — 기록이 서버에 남은 채 계정만 사라지면 본인도 지울 수 없다.
+// ④ 뒤에는 규칙이 다른 기기의 쓰기를 거절한다(회원 표시가 없으므로). 새 규칙을 게시하기 전에는 ④가 거절된다.
 // ⑥ 직전에 서버 기록을 한 번 더 비운다 — 그 사이 다른 기기가 앱을 열어 제 사본을 다시 올렸을 수 있다.
 // ①·②·④는 못 해도 계속 가고, 못 한 것을 left 에 모아 끝 화면에서 알린다.
 // 도중에 앱을 닫아도 이어 가도록 어디까지 했는지를 이 기기에 적는다(dt_withdraw_<uid>).
@@ -46,7 +47,7 @@ export async function runWithdraw(uid, onStep = () => {}) {
     if (!mine()) return { status: mark ? "records" : "unreachable", left: [] };
     const left = [];
     saveWithdraw(uid, { left });
-    if (!(await okWithin(disablePush(uid), 12000))) left.push("push");
+    if (!(await okWithin(disablePush(uid, { purge: true }), 12000))) left.push("push");
     for (const l of links) {
       if (!isExpired(l) && !(await okWithin(revokeShareLink(l.token), 10000)) && !left.includes("share")) left.push("share");
     }

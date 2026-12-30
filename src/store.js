@@ -1,6 +1,6 @@
 // Firebase Firestore 기반 저장소 (다중 사용자 지원)
 import { db } from "./firebase.js";
-import { doc, getDoc, setDoc, deleteDoc, collection, getDocs, runTransaction } from "firebase/firestore";
+import { doc, getDoc, getDocFromServer, setDoc, deleteDoc, collection, getDocs, getDocsFromServer, runTransaction, waitForPendingWrites } from "firebase/firestore";
 import { getPending, addPending, removePending, getTombstoneIds, _resetPendingMemoryForTests } from "./syncQueue.js";
 import { earliestRuleApplies, prefersMeasurement } from "./bodyDraft.js";
 import { stableJson, dayItemId, noteEdits, mergeEdits } from "./restoreEdits.js";
@@ -723,9 +723,14 @@ export async function deleteProgressPhoto(id) {
 }
 
 /* ── 탈퇴 (4걸음 d) ── 지우는 차례와 화면은 withdraw.js. 여기는 Firestore 만 다룬다.
-   오프라인의 deleteDoc·getDocs 는 끝나지 않거나 기기 캐시로 답한다 — 시간 제한을 두고, 캐시의 답은 실패로 본다. */
+   오프라인의 deleteDoc 은 끝나지 않는다 — 시간 제한을 둔다. 읽기는 서버가 직접 준 답만 쓰고, 캐시의 답은 실패로 본다.
+   서버에서 읽는 것만으로는 모자란다: 지우기 요청이 서버에 못 가고 밀려 있으면 SDK 는 그 문서를 뺀 채 "서버의 답, 밀린 쓰기
+   없음"(fromCache·hasPendingWrites 모두 false)으로 돌려준다(에뮬레이터로 확인, 감사 #146 U1). 그래서 밀린 쓰기가
+   서버에 닿기를 먼저 기다리고, 안 끝나면 실패로 본다. */
+const settleWrites = () => withTimeout(waitForPendingWrites(db), 20000);
 async function readServerDocs(uid, ms, ...path) {
-  const snap = await withTimeout(getDocs(collection(db, "users", uid, "data", ...path)), ms);
+  await settleWrites();
+  const snap = await withTimeout(getDocsFromServer(collection(db, "users", uid, "data", ...path)), ms);
   if (fromCache(snap)) throw new Error("서버가 아닌 기기 캐시의 답");
   const out = [];
   snap.forEach((d) => out.push({ path: [...path, d.id], data: d.data() }));
@@ -757,12 +762,13 @@ export async function eraseServerRecords(uid) {
 // 회원 표시가 이미 없으면 규칙이 그 기기의 쓰기도 이 기기의 읽기도 막으므로 볼 것이 없다.
 export async function eraseRevivedRecords(uid) {
   try {
-    const snap = await withTimeout(getDoc(doc(db, "members", uid)), 10000);
+    await settleWrites(); // 회원 표시 지우기가 밀려 있으면 "없음"으로 보인다
+    const snap = await withTimeout(getDocFromServer(doc(db, "members", uid)), 10000);
     if (!snap.exists() && !fromCache(snap)) return true;
   } catch { /* 못 읽었으면 아래에서 기록을 직접 본다 */ }
   return eraseServerRecords(uid);
 }
-// 회원 표시(가입 메일·초대 코드). 지금 규칙은 삭제를 막으므로 보통 false
+// 회원 표시(가입 메일·초대 코드). 새 규칙(4걸음 e)을 게시하기 전에는 서버가 거절해 false — 끝 화면이 알린다
 export async function eraseMembership(uid) {
   try { await withTimeout(deleteDoc(doc(db, "members", uid)), 10000); return true; } catch { return false; }
 }
@@ -1276,7 +1282,7 @@ const store = {
   },
 
   // 레거시(프로필 선택 시절) uid → Auth uid 데이터 마이그레이션.
-  // 규칙상 레거시 경로 읽기는 운영자 이메일만 허용(firestore.rules의 isOwner 참조).
+  // 2026-12-30: 부르는 화면("기존 데이터 가져오기")과 규칙의 운영자 전체 읽기를 없앴다 — 새 규칙에서는 권한 거절로 끝난다.
   // Firestore 실패는 throw — 호출측(설정 모달)이 권한/네트워크 오류를 구분해 안내한다.
   //
   // ⚠️ 멱등·비파괴 원칙: 새 계정에 이미 생긴 기록(전환 당일 점심 기록, 체중 입력 등)을

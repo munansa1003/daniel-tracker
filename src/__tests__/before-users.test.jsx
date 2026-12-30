@@ -166,7 +166,9 @@ describe("#23 서비스워커가 준비되지 않아도 알림 끄기(로그아�
     await p;
     expect(done).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ uid: "u1", enabled: false });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body).toMatchObject({ uid: "u1", enabled: false });
+    expect(body).not.toHaveProperty("purge"); // 상태 값까지 지우는 것은 탈퇴뿐
     delete navigator.serviceWorker;
   });
 

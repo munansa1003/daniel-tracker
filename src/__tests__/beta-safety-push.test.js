@@ -117,7 +117,23 @@ describe("push-sync — 구독 저장 전 검사", () => {
   it("알림 끄기(enabled:false) → 예전처럼 삭제", async () => {
     const res = await call({ enabled: false });
     expect(res.statusCode).toBe(200);
-    expect(kvCalls).toContainEqual(["DEL", "push:sub:uid-1"]);
+    expect(kvCalls).toEqual([["DEL", "push:sub:uid-1"], ["SREM", "push:uids", "uid-1"]]); // 상태 값은 남긴다
+    expect(res.body).toEqual({ ok: true, enabled: false });
+  });
+
+  it("탈퇴(purge) → 상태 값도 지운다. 알림을 끄는 요청이 아니거나 true 가 아니면 지우지 않는다", async () => {
+    const res = await call({ enabled: false, purge: true });
+    expect(res.statusCode).toBe(200); expect(res.body).toEqual({ ok: true, enabled: false });
+    expect(kvCalls).toEqual([["DEL", "push:sub:uid-1"], ["SREM", "push:uids", "uid-1"], ["DEL", "push:state:uid-1"]]);
+    for (const body of [{ purge: true }, { enabled: true, purge: true }, { enabled: false, purge: "true" }, { enabled: false, purge: 1 }]) {
+      kvCalls = []; await call(body);
+      expect(kvCalls.filter((c) => c[0] === "DEL" && c[1].startsWith("push:state"))).toEqual([]);
+    }
+  });
+
+  it("남의 uid 로는 아무것도 못 지운다", async () => {
+    const res = await call({ uid: "uid-2", enabled: false, purge: true }); // 토큰은 uid-1 의 것
+    expect(res.statusCode).toBe(401); expect(kvCalls).toEqual([]);
   });
 
   // 감사 #124 F9 — 경계 시험 보강

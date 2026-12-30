@@ -49,7 +49,7 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "Not configured" });
   }
 
-  const { uid, idToken, subscription, state, reminders, enabled } = req.body || {};
+  const { uid, idToken, subscription, state, reminders, enabled, purge } = req.body || {};
   if (!uid || typeof uid !== "string" || uid.length > 128) {
     return res.status(400).json({ error: "uid required" });
   }
@@ -78,6 +78,8 @@ export default async function handler(req, res) {
     if (enabled === false) {
       await kv("DEL", `push:sub:${uid}`);
       await kv("SREM", "push:uids", uid);
+      // 탈퇴 — 상태 값도 지운다. 알림만 끈 때(purge 없음)는 남겨 다시 켤 때 잇는다
+      if (purge === true) await kv("DEL", `push:state:${uid}`);
       return res.status(200).json({ ok: true, enabled: false });
     }
 
