@@ -110,13 +110,8 @@ service cloud.firestore {
 
 ## 3. 규칙 게시 + 코드 배포 (같은 타이밍에)
 
-> ⚠️ 최종 규칙(`firestore.rules`)은 모든 경로에 `request.app != null`(App Check)을 요구한다.
-> §1.5 실측처럼 App Check가 규칙에서 강제된 적이 없으므로, **게시 전에 반드시 확인**:
-> ① Vercel Production 환경변수에 `VITE_RECAPTCHA_SITE_KEY`가 있는가
-> ② reCAPTCHA v3 키의 도메인에 `daniel-tracker.vercel.app`이 있는가
-> ③ 배포된 앱 콘솔에 App Check 오류가 없는가 (Firebase 콘솔 → App Check에서 검증된 요청 수 확인)
-> 셋 중 하나라도 불확실하면 최종 규칙에서 `request.app != null` 조건을 빼고 게시(Auth+멤버만으로도
-> 경로 B의 핵심 보호는 성립), App Check는 이후 별도 단계로 조인다.
+> 2026-12-30: 최종 규칙에 있던 `request.app != null`(App Check) 조건은 뺐다 — 규칙은 App Check 를 볼 수 없어
+> 모든 요청이 거절된다. App Check 는 Firebase 콘솔의 시행 단추로 따로 켠다.
 
 6. **Firestore → 규칙**에 저장소의 `firestore.rules` 내용 붙여넣고 게시
 7. main 머지 → Vercel 자동 배포 (규칙 게시와 배포 사이엔 구버전 앱 동기화가 잠시 멈춤 —

@@ -2,9 +2,10 @@ rules_version = '2';
 
 // Body Plan (daniel-tracker) — Firestore Security Rules (경로 B: 멀티유저)
 //
-// 보호 전략 (이중):
-//   1) App Check (reCAPTCHA v3) — 공식 앱에서 온 요청만 (외부 SDK·curl·봇 차단)
-//   2) Firebase Auth — 본인(request.auth.uid == uid) + 멤버(초대 코드 통과)만 개인 데이터 접근
+// 보호 전략:
+//   1) 이 규칙 — Firebase Auth 본인(request.auth.uid == uid) + 멤버(초대 코드 통과)만 개인 데이터 접근
+//   2) App Check (reCAPTCHA v3) — 공식 앱에서 온 요청만. **규칙이 아니라 Firebase 콘솔의 App Check 시행으로 켠다.**
+//      규칙은 App Check 를 볼 수 없다: request.app 을 조건에 넣으면 모든 요청이 거절된다. 넣지 말 것.
 //
 // 초대 게이트:
 //   - invites/{code}: 운영자가 Firebase 콘솔에서 생성 ({ active: true, note: "..." }).
@@ -19,13 +20,14 @@ rules_version = '2';
 //
 // 2026-12-30 고침 (4걸음 e): ① 회원 표시(members)를 본인이 지울 수 있게 엶 — 탈퇴. 지워진 뒤에는 다른 기기가
 //   기록을 다시 올리려 해도 isMember()에서 거절된다. ② 운영자 앱 계정이 모든 사람 기록을 읽던 줄을 지움.
+//   ③ signedIn() 의 request.app 조건을 뺌 — 게시본에는 없던 조건이다. 이제 옛 게시본과 다른 것은 ①②뿐이다.
 // 게시일: (운영자가 콘솔에서 게시한 뒤 채움)
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() {
-      return request.app != null && request.auth != null;
+      return request.auth != null;
     }
     function isSelf(uid) {
       return signedIn() && request.auth.uid == uid;
