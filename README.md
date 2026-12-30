@@ -41,7 +41,7 @@ daniel-tracker/
 ├── index.html              # HTML 진입점 (PWA 메타)
 ├── package.json
 ├── vite.config.js          # Vite + vite-plugin-pwa(매니페스트/SW 자동 생성)
-├── firestore.rules         # Firestore 보안 규칙 (App Check 기반)
+├── firestore.rules         # Firestore 보안 규칙 (로그인 본인 + 멤버)
 ├── .env.example            # 환경변수 템플릿
 ├── public/
 │   ├── icon-192.png / icon-512.png / icon.svg
@@ -72,7 +72,7 @@ daniel-tracker/
 
 | 변수 | 위치 | 필수 | 용도 / 미설정 시 |
 |------|------|:---:|------|
-| `VITE_RECAPTCHA_SITE_KEY` | 프론트(빌드) | ✅ | App Check(reCAPTCHA v3). 미설정 시 App Check 비활성 → `firestore.rules` 배포 상태면 **앱이 Firestore 접근 불가** |
+| `VITE_RECAPTCHA_SITE_KEY` | 프론트(빌드) | ✅ | App Check(reCAPTCHA v3). 미설정 시 App Check 비활성 → 콘솔에서 Firestore 의 App Check 시행을 켜 두었으면 **앱이 Firestore 접근 불가** |
 | `ANTHROPIC_API_KEY` | 서버리스 | ✅ | Claude API 키. 없으면 AI 분석 전부 실패(500) |
 | `VITE_VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | 빌드+서버리스 | 선택 | 웹푸시(리마인더·주간 성적표). 미설정 시 푸시 기능 비활성 |
 | `CRON_SECRET` | 서버리스 | **✅ 필수** | 크론 엔드포인트 보호 (Vercel이 헤더 자동 첨부). **미설정 시 예약 푸시가 503으로 정지한다** — 값이 없을 때 열어두면 아무나 구독자 전원에게 푸시를 쏠 수 있어 fail-closed로 바꿨다(2026-08 감사 R-40). 생성: `openssl rand -hex 32` · 확인: `curl -i <도메인>/api/cron-reminders` → `503`이면 미설정, `401`이면 정상 |
@@ -121,13 +121,12 @@ npm run dev
 
 ## 🔒 Firestore 보안 규칙 배포
 
-`firestore.rules`는 **App Check 토큰이 있는 요청만** 허용합니다(`request.app != null`).
+`firestore.rules`는 **로그인한 본인이면서 멤버인 사람**에게만 자기 기록을 엽니다.
 
-> ⚠️ **순서 주의**: 앱에 App Check(`VITE_RECAPTCHA_SITE_KEY`)가 통합·정상 동작하는 것을 먼저 확인한 **뒤에** 이 규칙을 배포하세요.
-> 규칙을 먼저 배포하면 App Check 토큰이 없는 앱이 Firestore에 접근하지 못해 즉시 다운됩니다.
+> ⚠️ 규칙에 `request.app` 조건을 넣지 마세요. 규칙은 App Check 를 볼 수 없어 모든 요청이 거절됩니다.
+> 공식 앱만 받으려면 Firebase 콘솔의 **App Check → Cloud Firestore → 시행**을 씁니다(앱의 `VITE_RECAPTCHA_SITE_KEY` 가 정상 동작하는 것을 확인한 뒤에).
 
 Firebase 콘솔의 Firestore → 규칙 탭에 `firestore.rules` 내용을 붙여넣고 Publish 합니다.
-(향후 Firebase Auth 도입 시 `request.auth.uid == uid` 조건을 추가해 본인 데이터만 접근하도록 강화할 수 있습니다.)
 
 ---
 

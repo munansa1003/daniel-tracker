@@ -110,13 +110,8 @@ service cloud.firestore {
 
 ## 3. 규칙 게시 + 코드 배포 (같은 타이밍에)
 
-> ⚠️ 최종 규칙(`firestore.rules`)은 모든 경로에 `request.app != null`(App Check)을 요구한다.
-> §1.5 실측처럼 App Check가 규칙에서 강제된 적이 없으므로, **게시 전에 반드시 확인**:
-> ① Vercel Production 환경변수에 `VITE_RECAPTCHA_SITE_KEY`가 있는가
-> ② reCAPTCHA v3 키의 도메인에 `daniel-tracker.vercel.app`이 있는가
-> ③ 배포된 앱 콘솔에 App Check 오류가 없는가 (Firebase 콘솔 → App Check에서 검증된 요청 수 확인)
-> 셋 중 하나라도 불확실하면 최종 규칙에서 `request.app != null` 조건을 빼고 게시(Auth+멤버만으로도
-> 경로 B의 핵심 보호는 성립), App Check는 이후 별도 단계로 조인다.
+> 2026-12-30: 최종 규칙에 있던 `request.app != null`(App Check) 조건은 뺐다 — 규칙은 App Check 를 볼 수 없어
+> 모든 요청이 거절된다. App Check 는 Firebase 콘솔의 시행 단추로 따로 켠다.
 
 6. **Firestore → 규칙**에 저장소의 `firestore.rules` 내용 붙여넣고 게시
 7. main 머지 → Vercel 자동 배포 (규칙 게시와 배포 사이엔 구버전 앱 동기화가 잠시 멈춤 —
@@ -128,6 +123,7 @@ service cloud.firestore {
 9. 온보딩에서 프로필 입력 — **키 175 / 나이 42 / 목표 체지방 15** (calcTargets 입력값.
    구 구조에선 키·나이가 `_shared/profiles`에만 있어 마이그레이션이 복원 못 함 —
    여기서 잘못 넣으면 목표 K가 달라지고 반올림 경계의 과거 판정까지 흔들림)
+    > 2026-12-30: 옮기기가 끝나 아래 메뉴와 규칙의 운영자 read 라인을 없앴다(4걸음 e). 10번은 기록으로만 남긴다.
 10. 헤더 ⋮ 메뉴 → **기존 데이터 가져오기** → 이전 프로필 ID(기본 `daniel`) → 가져오기
     - Firestore 문서 + 진행 사진 + (같은 기기라면) 미동기화 로컬 값까지 **병합** 복사됨
       (새 계정에 이미 만든 기록은 지워지지 않고 합쳐짐 · 설정(goals)은 가져온 값 우선)
@@ -142,8 +138,7 @@ service cloud.firestore {
 12. 확인 후 콘솔에서 정리(선택이지만 권장):
     - `users/_shared/data/profiles` 문서 **삭제** (구 비밀번호 해시 포함 — Auth가 대체)
     - 레거시 `users/daniel` 데이터는 검증 후 삭제 가능 (백업 확인 후)
-    - `firestore.rules`의 운영자 read 라인(`allow read: if isOwner()`)은 마이그레이션용 —
-      제거해도 되고, 관리 목적으로 유지해도 됨(콘솔 접근 권한과 동일 수준)
+    - `firestore.rules`의 운영자 read 라인(`allow read: if isOwner()`)은 마이그레이션용 — 2026-12-30에 지움
 
 ## 5. Vercel 환경변수
 

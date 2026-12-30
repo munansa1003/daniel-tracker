@@ -28,6 +28,11 @@ describe("운영자 이메일 — auth.js와 firestore.rules 동기화 (R-49)", 
     expect(inCode.toLowerCase()).toBe(inRules.toLowerCase());
   });
 
+  // 규칙은 App Check 를 볼 수 없다 — 이 조건이 든 파일을 게시하면 본인 기록까지 모두 거절된다(2026-12-30)
+  it("규칙의 조건에 request.app 이 없다", () => {
+    expect(rulesSrc.replace(/\/\/.*$/gm, "")).not.toContain("request.app");
+  });
+
   it("규칙은 이메일 인증까지 요구한다 (클라이언트 판정보다 엄격한 쪽이 서버)", () => {
     expect(rulesSrc).toContain("request.auth.token.email_verified == true");
   });

@@ -3,6 +3,9 @@
 **상태: 작성만 완료. 배포하지 않았음.**
 제안본은 `firestore.rules.proposed`, 현재 운영 중인 것은 `firestore.rules`다.
 
+> ⚠️ 2026-12-30: 제안본을 **이대로 게시하지 말 것.** `signedIn()` 에 `request.app != null` 이 남아 있어 모든 요청이
+> 거절된다. 운영자 전체 읽기도 옛 판 그대로다. 게시하려면 먼저 지금의 `firestore.rules` 에 맞춰 다시 만든다.
+
 ---
 
 ## 1. 무엇이 바뀌나
@@ -69,9 +72,8 @@ match /users/{uid}/data/photos/items/{photoId} {
 | ⑤ | delete | `/users/<내uid>/data/day:2026-01-01` | 본인 uid | — | **허용** ← 거부되면 복원 시 정리가 막힘 |
 | ⑥ | get | `/users/<남의uid>/data/goals` | 본인 uid | — | **거부** |
 
-> Playground는 App Check(`request.app`)를 만족시키지 못해 전부 거부로 나올 수 있다.
-> 그 경우 `signedIn()`의 `request.app != null`을 잠시 지우고 테스트한 뒤 **반드시 되돌린다.**
-> 되돌리는 것을 잊으면 외부 SDK·curl 차단이 사라진다.
+> 전부 거부로 나오면 `signedIn()` 의 `request.app != null` 때문이다. 규칙은 App Check 를 볼 수 없으므로 되돌리지 말고
+> 뺀 채로 둔다. 외부 SDK·curl 차단은 콘솔의 App Check 시행이 맡는다.
 
 ## 5. 배포
 

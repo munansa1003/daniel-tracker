@@ -23,8 +23,8 @@ if (import.meta.env.DEV) {
   self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
 }
 
-// 서버가 사용자 대신 Firestore를 읽을 때(초대 확인, #135 교차 검수 3) 이 앱의 App Check 토큰을 함께 보내야
-// 보안 규칙(request.app != null)을 통과한다 — 그래서 인스턴스를 내보낸다. 키가 없으면 null.
+// 서버가 사용자 대신 Firestore를 읽을 때(초대 확인, #135 교차 검수 3) 이 앱의 App Check 토큰을 함께 보낸다
+// (콘솔에서 Firestore 의 App Check 시행을 켜면 토큰 없는 요청은 거절된다) — 그래서 인스턴스를 내보낸다. 키가 없으면 null.
 export let appCheck = null;
 if (RECAPTCHA_SITE_KEY) {
   try {

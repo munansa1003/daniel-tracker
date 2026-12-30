@@ -188,7 +188,10 @@ it("운영자: 모두 그대로 있고 수신함도 확인한다", async () => {
   expect(text()).toContain("AI 코칭");
   for (const v of [72, 15, 36]) expect(text()).toContain(`목표 ${v}`);
   await press("통계"); expect(btn("커뮤니티")).toBeTruthy();
-  await press("메뉴"); await press("설정 / 데이터"); await press("목표");
+  await press("메뉴");
+  // "기존 데이터 가져오기"는 뺐다(4걸음 e) — 새 규칙에서는 운영자도 옛 계정의 기록을 못 읽는다
+  expect([...document.querySelectorAll("[role=menuitem]")].map((b) => b.textContent)).toEqual(["설정 / 데이터", "🩹컨디션 기록", "CSV 내보내기", "로그아웃"]);
+  await press("설정 / 데이터"); await press("목표");
   expect(text()).toContain("에너지 균형 · 체중·근육 유지 (체지방 목표 도달 후)");
   await press("데이터");
   for (const t of ["자동 가져오기 (애플워치)", "인바디 체성분 자동 수신", "자동 수신분 일괄 삭제"]) expect(text()).toContain(t);

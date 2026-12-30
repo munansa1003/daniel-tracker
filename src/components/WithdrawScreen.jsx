@@ -33,14 +33,14 @@ export function WithdrawSheet({ open, onClose, onDownload, onStart }) {
         <ul style={list}>
           <li>식단·운동·체성분 기록과 몸 사진</li>
           <li>프로필, 목표, 직접 추가한 음식과 운동</li>
-          <li>알림 주소, AI 공유 링크, 이 기기에 남은 사본</li>
+          <li>회원 표시(가입한 메일 주소와 초대 코드)</li>
+          <li>알림 주소, 마지막 기록 날짜와 지난주 요약 같은 알림용 기록</li>
+          <li>AI 공유 링크, 이 기기에 남은 사본</li>
           <li>이 앱의 로그인 계정(구글 계정은 그대로예요)</li>
         </ul>
         <div style={{ fontSize: UI.fs.base, color: UI.warn, marginTop: 12 }}>지운 기록은 되돌릴 수 없어요.</div>
         <div style={head}>바로 지워지지 않는 것</div>
         <ul style={list}>
-          <li>회원 표시(가입한 메일 주소와 초대 코드)는 운영자가 지웁니다</li>
-          <li>알림을 켠 적이 있으면 마지막 기록 날짜와 지난주 요약이 알림 서버에 남아요</li>
           <li>다른 기기에도 로그인해 두었다면 거기서 먼저 로그아웃해 주세요. 그 기기에서 앱을 열면 지운 기록이 다시 올라갈 수 있어요</li>
           <li>다른 기기에 남은 사본과 내려받은 파일, 이미 보낸 글은 직접 지워 주세요</li>
         </ul>
@@ -62,9 +62,9 @@ export function WithdrawSheet({ open, onClose, onDownload, onStart }) {
 
 const STEP_TEXT = { server: "서버에 연결하고 있어요", records: "기록을 지우고 있어요", rest: "이 기기의 사본을 지우고 있어요", account: "로그인 계정을 지우고 있어요" };
 const LEFT_TEXT = {
-  push: "알림 주소는 못 지웠어요. 알림이 계속 오면 운영자에게 알려 주세요.",
+  push: "알림 주소와 알림용 기록은 못 지웠어요. 알림이 계속 오면 운영자에게 알려 주세요.",
   share: "AI 공유 링크는 못 지웠어요. 기한이 지나면 사라져요.",
-  member: "회원 표시(가입한 메일 주소와 초대 코드)는 운영자가 지웁니다.",
+  member: "회원 표시(가입한 메일 주소와 초대 코드)는 못 지웠어요. 운영자가 지웁니다.",
 };
 
 /* resume: 앞서 하다 만 탈퇴를 이어서 여는가 — 저절로 지우지 않고 누를 때까지 기다린다
